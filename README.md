@@ -114,6 +114,19 @@ Each phone project also gets Playwright's own page, unused there: one headless b
 - iPhone: Developer Mode on, this Mac trusted, Settings > Developer > Enable UI Automation on, and the phone unlocked for the run.
 - Android phone: developer options and USB debugging on, this Mac allowed, and for the `android-playwright` route, Chrome chosen in developer options > Select debug app with "Wait for debugger" off.
 
+### What a run puts on a phone, and what removes it
+
+Every run removes what it put on a phone when it ends, whether it passes, fails or is stopped with Ctrl-C or SIGTERM to `playwright-devices start` (shyden-labs/playwright-devices#73). After Ctrl-C, Playwright cuts a test's own teardown at its first wait, so the Android cleanup runs in `start`, outside the test process: the session lists each file it puts on the phone in a file `start` names (`PLAYWRIGHT_DEVICES_CLEANUP_LIST`), and `start` removes everything on that list after the test command ends, and again before the next run starts if a crash left a list behind. Nothing else on the phone is touched: no browser data is cleared.
+
+| Phone | What the run puts there | What removes it |
+| --- | --- | --- |
+| iPhone | The WebDriverAgent runner app, and the document copied into it for the file picker | `start` uninstalls the runner when the run ends, and also when a start fails after installing it |
+| iPhone | Its own Safari tab | The next run closes every Safari tab before it opens its own (shyden-labs/playwright-devices#76) |
+| Android | The document in `/sdcard/Download` and the photo in `/sdcard/Pictures`, each indexed for the pickers | Listed before they are pushed; the session deletes both when the test ends, and `start` deletes whatever is still listed, updating the index |
+| Android | `/data/local/tmp/dalvik-cache`, made by `uiautomator`, which reads the screen | `start` removes it before and after every run |
+| Android | `/data/local/tmp/chrome-command-line` and the DevTools port forward (CDP route) | Removed when Chrome is stopped; `start` removes the file before and after every run |
+| Android | Playwright's two driver apps (`android-playwright` route) | Uninstalled when the route disconnects, and by `start` if still installed |
+
 ## Installing it in a project
 
 The one-suite checks (shyden-labs/playwright-devices#16) and the desktop browsers are published to npm as `@shyden-labs/playwright-devices`, compiled to JavaScript with their types.

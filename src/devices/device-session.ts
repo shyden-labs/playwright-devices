@@ -77,13 +77,19 @@ export interface AndroidSessionOptions {
   baseURL: string;
   /** The journey's document and photo, on this Mac. */
   files: { document: string; photo: string };
+  /** Lists each file put on the phone for `start`'s cleanup (shyden-labs/playwright-devices#73). */
+  recordStaged?: (path: string) => Promise<void>;
 }
 
 /** Stages the journey's files on the phone (the pickers list only indexed files), and answers the session. */
-export async function androidSession({ page, adb, baseURL, files }: AndroidSessionOptions): Promise<DeviceSession> {
+export async function androidSession({ page, adb, baseURL, files, recordStaged }: AndroidSessionOptions): Promise<DeviceSession> {
   const screen = connectAndroidScreen({ adb });
-  const removeDocument = await stageAndroidFile(adb, files.document, '/sdcard/Download');
-  const removePhoto = await stageAndroidFile(adb, files.photo, '/sdcard/Pictures');
+  const removeDocument = await stageAndroidFile(adb, files.document, '/sdcard/Download', recordStaged);
+  // A photo that cannot be staged takes the staged document with it: a failed start leaves nothing on the phone (shyden-labs/playwright-devices#73).
+  const removePhoto = await stageAndroidFile(adb, files.photo, '/sdcard/Pictures', recordStaged).catch(async (error: unknown) => {
+    await removeDocument();
+    throw error;
+  });
   return {
     page: realInputPage(page, { input: screen, toScreen: androidScreenPointsOf(page, screen), baseURL }),
     nativeChoose: (option) => androidChooseOption(screen, option),
