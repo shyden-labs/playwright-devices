@@ -65,7 +65,12 @@ const PAGE_AREA_CEILING_MS = 5_000;
 const KEY_EVENTS = new Map([
   ['Enter', 'KEYCODE_ENTER'],
   ['Escape', 'KEYCODE_ESCAPE'],
+  ['Space', 'KEYCODE_SPACE'],
+  [' ', 'KEYCODE_SPACE'],
 ]);
+
+/** One letter, as Playwright names its key: typed through the input service, which shifts a capital. */
+const LETTER = /^[a-zA-Z]$/;
 
 /** Printable ASCII: all `adb shell input text` can type. */
 const TYPABLE = /^[\x20-\x7e]*$/;
@@ -134,11 +139,22 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
       await adb(androidSwipeArgs(from, to));
     },
 
-    /** Presses a key as Android's own key event (shyden-labs/playwright-devices#67); a key with none routed is refused, naming it. */
+    /**
+     * Presses a key as Android's own key event (shyden-labs/playwright-devices#67): Enter, Escape and Space; a single
+     * letter goes through the input service (shyden-labs/playwright-devices#104). Tab, which the on-screen keyboard
+     * lacks, and any key with none routed are refused, naming it, with nothing sent.
+     */
     async pressKey(key: string): Promise<void> {
+      if (LETTER.test(key)) {
+        await adb(['shell', 'input', 'text', inputTextArgument(key)]);
+        return;
+      }
+      if (key === 'Tab') {
+        throw new Error('the Android phone has no Tab key: its on-screen keyboard has none; move focus by a real tap instead');
+      }
       const code = KEY_EVENTS.get(key);
       if (code === undefined) {
-        throw new Error(`no key event routed for "${key}" on Android; keys routed: ${[...KEY_EVENTS.keys()].join(', ')}`);
+        throw new Error(`no key event routed for "${key}" on Android; keys routed: Enter, Escape, Space, a single letter`);
       }
       await adb(['shell', 'input', 'keyevent', code]);
     },

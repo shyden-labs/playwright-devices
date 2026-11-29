@@ -83,6 +83,13 @@ function graphemes(text: string): string[] {
   return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
 }
 
+/** Playwright key names and what the iPhone's on-screen keyboard types for them. */
+const IPHONE_KEYS = new Map([
+  ['Enter', '\n'],
+  ['Space', ' '],
+  [' ', ' '],
+]);
+
 export async function connectWda({ url, fetchFn = fetch, clock = realClock, requestCeilingMs = REQUEST_CEILING_MS }: WdaOptions) {
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
     const unanswered = new AbortController();
@@ -196,9 +203,9 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     },
 
     /**
-     * Presses a key on the on-screen keyboard, once it is listed (shyden-labs/playwright-devices#67).
-     * Only Enter is routed: it is the keyboard's return key. The iPhone's keyboard has no Escape key,
-     * and any other key is refused, naming it, with nothing sent.
+     * Presses a key on the on-screen keyboard, once it is listed (shyden-labs/playwright-devices#67): Enter as its
+     * return key, Space and single letters as its own keys (shyden-labs/playwright-devices#104). The iPhone's
+     * keyboard has no Escape or Tab key; those and any other key are refused, naming it, with nothing sent.
      */
     async pressKey(key: string): Promise<void> {
       if (key === 'Escape') {
@@ -206,13 +213,19 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
           'the iPhone has no Escape key: its on-screen keyboard has none; close what Escape would close by a real tap instead',
         );
       }
-      if (key !== 'Enter') throw new Error(`no real key on the iPhone for "${key}"; keys routed: Enter`);
+      if (key === 'Tab') {
+        throw new Error('the iPhone has no Tab key: its on-screen keyboard has none; move focus by a real tap instead');
+      }
+      const typed = IPHONE_KEYS.get(key) ?? (/^[a-zA-Z]$/.test(key) ? key : undefined);
+      if (typed === undefined) {
+        throw new Error(`no real key on the iPhone for "${key}"; keys routed: Enter, Space, a single letter`);
+      }
       await waitFor(
         keyboardShown,
         KEYBOARD_CEILING_MS,
-        `the on-screen keyboard did not show within ${KEYBOARD_CEILING_MS} ms; Enter was not pressed`,
+        `the on-screen keyboard did not show within ${KEYBOARD_CEILING_MS} ms; ${key} was not pressed`,
       );
-      await call('POST', `${base}/wda/keys`, { value: ['\n'] });
+      await call('POST', `${base}/wda/keys`, { value: [typed] });
     },
 
     /** The screen rectangle, in points, of the element with this accessibility id, once it is listed. */

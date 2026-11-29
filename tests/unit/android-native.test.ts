@@ -196,10 +196,33 @@ describe('real input on Android', () => {
     expect(device.calls).toEqual(['shell input swipe 640 669 640 356 400']);
   });
 
-  it('pressKey refuses a key it has no key event for, naming it and sending nothing', async () => {
+  it("pressKey sends Space as the phone's own key event and a letter through its input service (shyden-labs/playwright-devices#104)", async () => {
+    const device = fakeAdb([[]]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    await screen.pressKey('Space');
+    await screen.pressKey(' ');
+    await screen.pressKey('a');
+    await screen.pressKey('Z');
+    expect(device.calls).toEqual([
+      'shell input keyevent KEYCODE_SPACE',
+      'shell input keyevent KEYCODE_SPACE',
+      "shell input text 'a'",
+      "shell input text 'Z'",
+    ]);
+  });
+
+  it("pressKey refuses Tab, which the phone's keyboard has no key for, naming it and the phone and sending nothing", async () => {
     const device = fakeAdb([[]]);
     await expect(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).pressKey('Tab')).rejects.toThrow(
-      'no key event routed for "Tab" on Android; keys routed: Enter, Escape',
+      'the Android phone has no Tab key: its on-screen keyboard has none; move focus by a real tap instead',
+    );
+    expect(device.calls).toEqual([]);
+  });
+
+  it('pressKey refuses a key it has no key event for, naming it and sending nothing', async () => {
+    const device = fakeAdb([[]]);
+    await expect(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).pressKey('F5')).rejects.toThrow(
+      'no key event routed for "F5" on Android; keys routed: Enter, Escape, Space, a single letter',
     );
     expect(device.calls).toEqual([]);
   });
