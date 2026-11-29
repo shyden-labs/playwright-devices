@@ -1,0 +1,250 @@
+{
+  "config": {
+    "argv": [
+      "/Users/shyden/.local/share/node/v26.13.0/bin/node",
+      "/Users/shyden/Developer/Repos/pd-73/node_modules/.bin/playwright",
+      "test",
+      "--config",
+      "playwright.devices.config.ts",
+      "--project",
+      "android-cdp"
+    ],
+    "configFile": "/Users/shyden/Developer/Repos/pd-73/playwright.devices.config.ts",
+    "rootDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/pd-73/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "iphone",
+        "name": "iphone",
+        "testDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/pd-73/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-cdp",
+        "name": "android-cdp",
+        "testDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/pd-73/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-playwright",
+        "name": "android-playwright",
+        "testDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/Users/shyden/Developer/Repos/pd-73/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "android-cdp",
+        "testDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "snapshotDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "testIgnore": [],
+        "testMatch": "journey.spec.ts",
+        "timeout": 300000,
+        "use": {},
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "android-cdp"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "test-results/devices/android-cdp.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "journey.spec.ts",
+      "file": "journey.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "a page is read, tapped, typed into and scrolled by real input",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 300000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "android-cdp",
+              "projectName": "android-cdp",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 42897,
+                  "error": {
+                    "message": "Error: adb exec-out uiautomator dump /dev/tty failed: Command failed: adb -s 3b402284 exec-out uiautomator dump /dev/tty\n",
+                    "stack": "Error: adb exec-out uiautomator dump /dev/tty failed: Command failed: adb -s 3b402284 exec-out uiautomator dump /dev/tty\n\n    at /Users/shyden/Developer/Repos/pd-73/src/devices/phone-effects.ts:22:25",
+                    "location": {
+                      "file": "/Users/shyden/Developer/Repos/pd-73/src/devices/phone-effects.ts",
+                      "column": 25,
+                      "line": 22
+                    },
+                    "snippet": "\u001b[90m   at \u001b[39m../../src/devices/phone-effects.ts:22\n\n \u001b[90m 20 |\u001b[39m   \u001b[36mreturn\u001b[39m \u001b[36mnew\u001b[39m \u001b[33mPromise\u001b[39m((resolve\u001b[33m,\u001b[39m reject) \u001b[33m=>\u001b[39m {\n \u001b[90m 21 |\u001b[39m     execFile(file\u001b[33m,\u001b[39m args\u001b[33m,\u001b[39m { timeout\u001b[33m:\u001b[39m \u001b[33mCALL_CEILING_MS\u001b[39m\u001b[33m,\u001b[39m maxBuffer\u001b[33m:\u001b[39m \u001b[35m16\u001b[39m \u001b[33m*\u001b[39m \u001b[35m1024\u001b[39m \u001b[33m*\u001b[39m \u001b[35m1024\u001b[39m }\u001b[33m,\u001b[39m (error\u001b[33m,\u001b[39m stdout\u001b[33m,\u001b[39m stderr) \u001b[33m=>\u001b[39m {\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 22 |\u001b[39m       \u001b[36mif\u001b[39m (error) reject(\u001b[36mnew\u001b[39m \u001b[33mError\u001b[39m(\u001b[32m`${describe(error.killed === true)}: ${stderr || error.message}`\u001b[39m))\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                         \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 23 |\u001b[39m       \u001b[36melse\u001b[39m resolve(stdout)\u001b[33m;\u001b[39m\n \u001b[90m 24 |\u001b[39m     })\u001b[33m;\u001b[39m\n \u001b[90m 25 |\u001b[39m   })\u001b[33m;\u001b[39m"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/Users/shyden/Developer/Repos/pd-73/src/devices/phone-effects.ts",
+                        "column": 25,
+                        "line": 22
+                      },
+                      "message": "Error: adb exec-out uiautomator dump /dev/tty failed: Command failed: adb -s 3b402284 exec-out uiautomator dump /dev/tty\n\n\n   at ../../src/devices/phone-effects.ts:22\n\n  20 |   return new Promise((resolve, reject) => {\n  21 |     execFile(file, args, { timeout: CALL_CEILING_MS, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {\n> 22 |       if (error) reject(new Error(`${describe(error.killed === true)}: ${stderr || error.message}`));\n     |                         ^\n  23 |       else resolve(stdout);\n  24 |     });\n  25 |   });\n    at /Users/shyden/Developer/Repos/pd-73/src/devices/phone-effects.ts:22:25"
+                    },
+                    {
+                      "message": "Error: browserContext.close: Protocol error (Target.disposeBrowserContext): Failed to find context with id 8A405389B8954AFA0A51BC7AD6AF030C"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "open the page",
+                      "duration": 121
+                    },
+                    {
+                      "title": "tap",
+                      "duration": 4545
+                    },
+                    {
+                      "title": "type",
+                      "duration": 5307
+                    },
+                    {
+                      "title": "type into a field in one go",
+                      "duration": 4620
+                    },
+                    {
+                      "title": "tick and untick a box",
+                      "duration": 18516
+                    },
+                    {
+                      "title": "press Enter",
+                      "duration": 4582
+                    },
+                    {
+                      "title": "choose a colour",
+                      "duration": 3692,
+                      "error": {
+                        "message": "Error: adb exec-out uiautomator dump /dev/tty failed: Command failed: adb -s 3b402284 exec-out uiautomator dump /dev/tty\n",
+                        "stack": "Error: adb exec-out uiautomator dump /dev/tty failed: Command failed: adb -s 3b402284 exec-out uiautomator dump /dev/tty\n\n    at /Users/shyden/Developer/Repos/pd-73/src/devices/phone-effects.ts:22:25",
+                        "location": {
+                          "file": "/Users/shyden/Developer/Repos/pd-73/src/devices/phone-effects.ts",
+                          "column": 25,
+                          "line": 22
+                        },
+                        "snippet": "\u001b[90m   at \u001b[39m../../src/devices/phone-effects.ts:22\n\n \u001b[90m 20 |\u001b[39m   \u001b[36mreturn\u001b[39m \u001b[36mnew\u001b[39m \u001b[33mPromise\u001b[39m((resolve\u001b[33m,\u001b[39m reject) \u001b[33m=>\u001b[39m {\n \u001b[90m 21 |\u001b[39m     execFile(file\u001b[33m,\u001b[39m args\u001b[33m,\u001b[39m { timeout\u001b[33m:\u001b[39m \u001b[33mCALL_CEILING_MS\u001b[39m\u001b[33m,\u001b[39m maxBuffer\u001b[33m:\u001b[39m \u001b[35m16\u001b[39m \u001b[33m*\u001b[39m \u001b[35m1024\u001b[39m \u001b[33m*\u001b[39m \u001b[35m1024\u001b[39m }\u001b[33m,\u001b[39m (error\u001b[33m,\u001b[39m stdout\u001b[33m,\u001b[39m stderr) \u001b[33m=>\u001b[39m {\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 22 |\u001b[39m       \u001b[36mif\u001b[39m (error) reject(\u001b[36mnew\u001b[39m \u001b[33mError\u001b[39m(\u001b[32m`${describe(error.killed === true)}: ${stderr || error.message}`\u001b[39m))\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                         \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 23 |\u001b[39m       \u001b[36melse\u001b[39m resolve(stdout)\u001b[33m;\u001b[39m\n \u001b[90m 24 |\u001b[39m     })\u001b[33m;\u001b[39m\n \u001b[90m 25 |\u001b[39m   })\u001b[33m;\u001b[39m"
+                      }
+                    }
+                  ],
+                  "startTime": "2026-11-29T01:16:25.287Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/Users/shyden/Developer/Repos/pd-73/test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-cdp/error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/Users/shyden/Developer/Repos/pd-73/src/devices/phone-effects.ts",
+                    "column": 25,
+                    "line": 22
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "bf222bad70f76648f722-4eaca2caa34680506f52",
+          "file": "journey.spec.ts",
+          "line": 8,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-29T01:16:24.992Z",
+    "duration": 43834.411,
+    "expected": 0,
+    "skipped": 0,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

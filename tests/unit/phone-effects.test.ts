@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const execFile = vi.fn();
 vi.mock('node:child_process', () => ({ execFile }));
+const appendFile = vi.fn(() => Promise.resolve());
+vi.mock('node:fs/promises', () => ({ appendFile }));
 const webkit = { connectOverCDP: vi.fn(() => Promise.resolve('safari')) };
 const chromium = { connectOverCDP: vi.fn(() => Promise.resolve('chrome')) };
 const android = { devices: vi.fn(() => Promise.resolve(['phone'])) };
@@ -12,6 +14,7 @@ const chromeStart = {
   startChromeCold: vi.fn(() => Promise.resolve('started')),
   requireChromeDebugApp: vi.fn(() => Promise.resolve()),
   stopChromeAfterPlaywright: vi.fn(() => Promise.resolve()),
+  removePlaywrightDriver: vi.fn(() => Promise.resolve()),
 };
 vi.mock('../../src/devices/android-chrome-start.ts', () => chromeStart);
 
@@ -125,5 +128,19 @@ describe('REAL_EFFECTS', () => {
     expect(chromeStart.requireChromeDebugApp).toHaveBeenCalledWith(adb);
     await REAL_EFFECTS.stopChromeAfterPlaywright(adb);
     expect(chromeStart.stopChromeAfterPlaywright).toHaveBeenCalledWith(adb);
+    await REAL_EFFECTS.removePlaywrightDriver(adb);
+    expect(chromeStart.removePlaywrightDriver).toHaveBeenCalledWith(adb);
+  });
+
+  it('appends a line to a file through Node', async () => {
+    await REAL_EFFECTS.appendLine('/wda/list.txt', '/sdcard/Download/brief.txt');
+    expect(appendFile).toHaveBeenCalledWith('/wda/list.txt', '/sdcard/Download/brief.txt\n', 'utf8');
+  });
+
+  it("watches the screen dumps' folder through the phone's own adb (shyden-labs/playwright-devices#73)", async () => {
+    const adb = vi.fn(() => Promise.resolve(''));
+    const remove = await REAL_EFFECTS.dumpCacheRemover(adb);
+    await remove();
+    expect(adb).toHaveBeenCalledWith(['shell', 'rm', '-rf', '/data/local/tmp/dalvik-cache']);
   });
 });

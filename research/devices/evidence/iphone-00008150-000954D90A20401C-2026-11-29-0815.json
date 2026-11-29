@@ -1,0 +1,263 @@
+{
+  "config": {
+    "argv": [
+      "/Users/shyden/.local/share/node/v26.13.0/bin/node",
+      "/Users/shyden/Developer/Repos/pd-73/node_modules/.bin/playwright",
+      "test",
+      "--config",
+      "playwright.devices.config.ts",
+      "--project",
+      "iphone"
+    ],
+    "configFile": "/Users/shyden/Developer/Repos/pd-73/playwright.devices.config.ts",
+    "rootDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/pd-73/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "iphone",
+        "name": "iphone",
+        "testDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/pd-73/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-cdp",
+        "name": "android-cdp",
+        "testDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/pd-73/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-playwright",
+        "name": "android-playwright",
+        "testDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/Users/shyden/Developer/Repos/pd-73/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "iphone",
+        "testDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "snapshotDir": "/Users/shyden/Developer/Repos/pd-73/research/devices",
+        "testIgnore": [],
+        "testMatch": "journey.spec.ts",
+        "timeout": 300000,
+        "use": {},
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "iphone"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "test-results/devices/ios-webkit.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "journey.spec.ts",
+      "file": "journey.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "a page is read, tapped, typed into and scrolled by real input",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 300000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "iphone",
+              "projectName": "iphone",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 22759,
+                  "error": {
+                    "message": "TypeError: fetch failed",
+                    "stack": "TypeError: fetch failed",
+                    "cause": {
+                      "message": "SocketError: other side closed",
+                      "stack": "SocketError: other side closed"
+                    }
+                  },
+                  "errors": [
+                    {
+                      "message": "TypeError: fetch failed\n[cause]: SocketError: other side closed"
+                    },
+                    {
+                      "message": "TypeError: fetch failed\n[cause]: Error: connect ECONNREFUSED 127.0.0.1:8100"
+                    },
+                    {
+                      "message": "Error: browserContext.close: Protocol error (Target.disposeBrowserContext): Failed to find context with id 3641A6279296ABCC80664979F845DD0D"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "open the page",
+                      "duration": 215
+                    },
+                    {
+                      "title": "tap",
+                      "duration": 1128
+                    },
+                    {
+                      "title": "type",
+                      "duration": 2162
+                    },
+                    {
+                      "title": "type into a field in one go",
+                      "duration": 3310
+                    },
+                    {
+                      "title": "tick and untick a box",
+                      "duration": 2951
+                    },
+                    {
+                      "title": "press Enter",
+                      "duration": 2720
+                    },
+                    {
+                      "title": "choose a colour",
+                      "duration": 4530,
+                      "steps": [
+                        {
+                          "title": "native: choose \"Green\"",
+                          "duration": 1293
+                        }
+                      ]
+                    },
+                    {
+                      "title": "choose a file",
+                      "duration": 4725,
+                      "error": {
+                        "message": "TypeError: fetch failed",
+                        "stack": "TypeError: fetch failed",
+                        "cause": {
+                          "message": "SocketError: other side closed",
+                          "stack": "SocketError: other side closed"
+                        }
+                      },
+                      "steps": [
+                        {
+                          "title": "native: choose a file",
+                          "duration": 2506,
+                          "error": {
+                            "message": "TypeError: fetch failed",
+                            "stack": "TypeError: fetch failed",
+                            "cause": {
+                              "message": "SocketError: other side closed",
+                              "stack": "SocketError: other side closed"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "startTime": "2026-11-29T01:15:57.715Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/Users/shyden/Developer/Repos/pd-73/test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-iphone/error-context.md"
+                    }
+                  ]
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "bf222bad70f76648f722-d5aa91b8cc06db8bd5d5",
+          "file": "journey.spec.ts",
+          "line": 8,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-29T01:15:57.275Z",
+    "duration": 24523.047000000002,
+    "expected": 0,
+    "skipped": 0,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

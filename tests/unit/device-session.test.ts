@@ -136,6 +136,36 @@ describe('androidSession', () => {
     ]);
   });
 
+  it("lists both staged files for start's cleanup (shyden-labs/playwright-devices#73)", async () => {
+    const listed: string[] = [];
+    await androidSession({
+      page,
+      adb: fakeAdb().adb,
+      baseURL: 'http://127.0.0.1:4321',
+      files,
+      recordStaged: (path) => {
+        listed.push(path);
+        return Promise.resolve();
+      },
+    });
+    expect(listed).toEqual(['/sdcard/Download/device-journey.txt', '/sdcard/Pictures/device-journey.png']);
+  });
+
+  it('removes the staged document again when staging the photo fails, so a failed start leaves nothing on the phone (shyden-labs/playwright-devices#73)', async () => {
+    const device = fakeAdb();
+    const adb = (args: string[]) =>
+      args[0] === 'push' && args[1] === files.photo
+        ? Promise.reject(new Error('adb push failed: no space left on device'))
+        : device.adb(args);
+
+    await expect(androidSession({ page, adb, baseURL: 'http://127.0.0.1:4321', files })).rejects.toThrow('no space left on device');
+
+    expect(device.kept().slice(2)).toEqual([
+      'shell rm -f /sdcard/Download/device-journey.txt',
+      `${BROADCAST}/sdcard/Download/device-journey.txt`,
+    ]);
+  });
+
   it('routes each native step through uiautomator and adb input', async () => {
     const device = fakeAdb(['Green', 'Files', 'device-journey.txt']);
     const session = await androidSession({ page, adb: device.adb, baseURL: 'http://127.0.0.1:4321', files });

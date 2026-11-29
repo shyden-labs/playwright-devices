@@ -24,6 +24,22 @@ const POLL_MS = 250;
 /** The same ceiling as iOS's native pickers: the slowest measured opened in 26 s. */
 const NATIVE_CEILING_MS = 60_000;
 
+/**
+ * The folder Android's runtime makes for `uiautomator`, which the screen dumps run (measured on the OPPO CPH2653,
+ * 2026-11-29: one bare dump created it, an empty arm64 folder of 7 KB, and nothing removed it).
+ */
+export const DUMP_CACHE = '/data/local/tmp/dalvik-cache';
+
+/**
+ * Answers what removes the screen dumps' folder when a run ends: always, since a crashed or stopped run leaves it for
+ * the next (shyden-labs/playwright-devices#73).
+ */
+export function dumpCacheRemover(adb: Adb): Promise<() => Promise<void>> {
+  return Promise.resolve(async () => {
+    await adb(['shell', 'rm', '-rf', DUMP_CACHE]);
+  });
+}
+
 /** Chrome's page area, under its toolbar (measured on the OnePlus CPH2653, Chrome 157, 2026-11-20). */
 export const PAGE_AREA_ID = 'com.android.chrome:id/compositor_view_holder';
 
@@ -192,13 +208,23 @@ export async function androidClosePicker(screen: AndroidScreen): Promise<void> {
 }
 
 /** Asks the media scanner to index `path`, so the pickers list it. Assumed on Android 16 until the phone run measures it. */
-function indexCommand(path: string): string[] {
+export function indexCommand(path: string): string[] {
   return ['shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', `file://${path}`];
 }
 
-/** Pushes `localPath` into `folder` on the phone and has it indexed; answers the cleanup that removes it again. */
-export async function stageAndroidFile(adb: Adb, localPath: string, folder: string): Promise<() => Promise<void>> {
+/**
+ * Pushes `localPath` into `folder` on the phone and has it indexed; answers the cleanup that removes it again. The
+ * path goes to `record` first, `start`'s cleanup list, so a run stopped at any point is still cleaned
+ * (shyden-labs/playwright-devices#73).
+ */
+export async function stageAndroidFile(
+  adb: Adb,
+  localPath: string,
+  folder: string,
+  record: (path: string) => Promise<void> = () => Promise.resolve(),
+): Promise<() => Promise<void>> {
   const onPhone = `${folder}/${basename(localPath)}`;
+  await record(onPhone);
   await adb(['push', localPath, onPhone]);
   await adb(indexCommand(onPhone));
   return async () => {

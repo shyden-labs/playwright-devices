@@ -255,6 +255,20 @@ describe('the steps a person takes on Android', () => {
 });
 
 describe('stageAndroidFile', () => {
+  it("lists the path for start's cleanup before it pushes the file, so even a run killed mid-push is cleaned (shyden-labs/playwright-devices#73)", async () => {
+    const device = fakeAdb([[]]);
+    const listed: string[] = [];
+    const adb = (args: string[]) => {
+      if (args[0] === 'push') listed.push(`pushed after ${listed.length} listed`);
+      return device.adb(args);
+    };
+    await stageAndroidFile(adb, '/repo/fixtures/device-journey.png', '/sdcard/Pictures', (path) => {
+      listed.push(path);
+      return Promise.resolve();
+    });
+    expect(listed).toEqual(['/sdcard/Pictures/device-journey.png', 'pushed after 1 listed']);
+  });
+
   it('pushes the file, has it indexed so pickers list it, and removes both on cleanup', async () => {
     const device = fakeAdb([[]]);
     const remove = await stageAndroidFile(device.adb, '/repo/fixtures/device-journey.png', '/sdcard/Pictures');

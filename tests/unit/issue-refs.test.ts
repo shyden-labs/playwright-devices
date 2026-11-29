@@ -13,7 +13,9 @@ import { withoutCommentLines, withoutTsComments, withoutYamlComments } from './s
 
 const BARE_REF = /(?<![\w/&-])#\d+\b/g;
 
-const IGNORED = ['node_modules/**', 'coverage/**', '.vite/**', '.git/**', '.claude/**', '.superpowers/**'];
+// research/devices/evidence holds the runs' own output (12 MB of reports and logs on 29 November), not comments or
+// docs, and reading it all took the test past its 1 s limit (shyden-labs/playwright-devices#73).
+const IGNORED = ['node_modules/**', 'coverage/**', '.vite/**', '.git/**', '.claude/**', '.superpowers/**', 'research/devices/evidence/**'];
 
 const FILES = globSync(
   ['**/*.{ts,js,json,md}', '.github/**/*.{yml,md}', 'docker/node/Dockerfile', '.githooks/*', '.gitignore', '.npmrc', '.prettierignore'],
