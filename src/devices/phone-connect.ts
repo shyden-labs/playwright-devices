@@ -36,6 +36,8 @@ export interface ConnectEffects {
   copyToIphone(udid: string, runnerId: string, file: string): Promise<void>;
   /** The same for an iOS Simulator, which devicectl cannot reach. */
   copyToSimulator(udid: string, runnerId: string, file: string): Promise<void>;
+  /** Removes what `copyToSimulator` put there: a simulator's runner is not uninstalled when the run ends. */
+  removeFromSimulator(udid: string, runnerId: string, file: string): Promise<void>;
   startChrome(adb: Adb, port: number): Promise<{ stop: () => Promise<void> }>;
   requireChromeDebugApp(adb: Adb): Promise<void>;
   stopChromeAfterPlaywright(adb: Adb): Promise<void>;
@@ -86,13 +88,16 @@ async function thenAlways(first: () => Promise<void>, last: () => Promise<void>)
 async function connectIphone(env: NodeJS.ProcessEnv, baseURL: string, files: PhoneFiles, effects: ConnectEffects): Promise<Connection> {
   const udid = required(env, 'IOS_UDID', 'iphone');
   const runnerId = required(env, 'IOS_RUNNER_ID', 'iphone');
-  if (env.IOS_SIMULATOR === '1') await effects.copyToSimulator(udid, runnerId, files.document);
+  const simulator = env.IOS_SIMULATOR === '1';
+  if (simulator) await effects.copyToSimulator(udid, runnerId, files.document);
   else await effects.copyToIphone(udid, runnerId, files.document);
   const browser = await effects.webkitOverCDP(env.IWDP_URL ?? DEFAULTS.IWDP_URL);
   const page = await onlyTab(browser);
   const wda = await effects.connectWda(env.WDA_URL ?? DEFAULTS.WDA_URL);
   const file = { folder: env.IOS_FILE_FOLDER ?? DEFAULTS.IOS_FILE_FOLDER, label: parse(files.document).name };
-  return { session: iosSession({ page, wda, baseURL, file }), disconnect: () => browser.close() };
+  // On a real iPhone, `start` uninstalls the runner and its Documents with it; a simulator's copy is removed here (shyden-labs/playwright-devices#73).
+  const removeDocument = simulator ? () => effects.removeFromSimulator(udid, runnerId, files.document) : () => Promise.resolve();
+  return { session: iosSession({ page, wda, baseURL, file }), disconnect: () => thenAlways(() => browser.close(), removeDocument) };
 }
 
 /** Lists each staged file in the cleanup list `start` names, if it named one (shyden-labs/playwright-devices#73). */
