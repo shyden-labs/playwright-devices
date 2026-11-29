@@ -2,7 +2,7 @@
  * The real outside effects behind `connectPhone` (shyden-labs/playwright-devices#54):
  * Playwright's CDP and Android connections, WebDriverAgent, adb and devicectl.
  */
-import { appendFile } from 'node:fs/promises';
+import { appendFile, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
 import { _android, chromium, webkit } from '@playwright/test';
@@ -42,6 +42,12 @@ async function copyToSimulator(udid: string, runnerId: string, file: string): Pr
   await run('cp', [file, `${container}/Documents/${basename(file)}`], why);
 }
 
+async function removeFromSimulator(udid: string, runnerId: string, file: string): Promise<void> {
+  const why = () => `could not remove ${file} from the simulator ${udid}`;
+  const container = (await run('xcrun', ['simctl', 'get_app_container', udid, runnerId, 'data'], why)).trim();
+  await rm(`${container}/Documents/${basename(file)}`, { force: true });
+}
+
 export const REAL_EFFECTS: ConnectEffects = {
   webkitOverCDP: (url) => webkit.connectOverCDP(url),
   chromiumOverCDP: (url) => chromium.connectOverCDP(url),
@@ -50,6 +56,7 @@ export const REAL_EFFECTS: ConnectEffects = {
   adbFor,
   copyToIphone,
   copyToSimulator,
+  removeFromSimulator,
   startChrome: (adb, port) => startChromeCold({ adb, port }),
   requireChromeDebugApp: (adb) => requireChromeDebugApp(adb),
   stopChromeAfterPlaywright: (adb) => stopChromeAfterPlaywright(adb),

@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const execFile = vi.fn();
 vi.mock('node:child_process', () => ({ execFile }));
 const appendFile = vi.fn(() => Promise.resolve());
-vi.mock('node:fs/promises', () => ({ appendFile }));
+const rm = vi.fn(() => Promise.resolve());
+vi.mock('node:fs/promises', () => ({ appendFile, rm }));
 const webkit = { connectOverCDP: vi.fn(() => Promise.resolve('safari')) };
 const chromium = { connectOverCDP: vi.fn(() => Promise.resolve('chrome')) };
 const android = { devices: vi.fn(() => Promise.resolve(['phone'])) };
@@ -104,6 +105,22 @@ describe('REAL_EFFECTS', () => {
       'xcrun simctl get_app_container SIM org.example.WebDriverAgentRunner.xctrunner data',
       'cp /project/files/brief.txt /sim/Containers/Data/Application/ABC/Documents/brief.txt',
     ]);
+  });
+
+  it("removes the copied file from a simulator's runner container, and is quiet when it is already gone (shyden-labs/playwright-devices#73)", async () => {
+    answerNext(null, '/sim/Containers/Data/Application/ABC\n');
+    await REAL_EFFECTS.removeFromSimulator('SIM', 'org.example.WebDriverAgentRunner.xctrunner', '/project/files/brief.txt');
+    expect(execFile.mock.calls.map((call) => [call[0], ...(call[1] as string[])].join(' '))).toEqual([
+      'xcrun simctl get_app_container SIM org.example.WebDriverAgentRunner.xctrunner data',
+    ]);
+    expect(rm).toHaveBeenCalledWith('/sim/Containers/Data/Application/ABC/Documents/brief.txt', { force: true });
+  });
+
+  it('fails naming the file when the simulator cannot say where its runner is', async () => {
+    answerNext(new Error('exit 2'), '', 'No such file or directory');
+    await expect(REAL_EFFECTS.removeFromSimulator('SIM', 'r', '/project/files/brief.txt')).rejects.toThrow(
+      'could not remove /project/files/brief.txt from the simulator SIM: No such file or directory',
+    );
   });
 
   it('fails naming the file when the simulator has no such runner', async () => {

@@ -63,6 +63,10 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
       calls.push(`copy ${file} to simulator ${udid} ${runnerId}`);
       return Promise.resolve();
     },
+    removeFromSimulator: (udid, runnerId, file) => {
+      calls.push(`remove ${file} from simulator ${udid} ${runnerId}`);
+      return Promise.resolve();
+    },
     startChrome: (_adb, port) => {
       calls.push(`start chrome on ${port}`);
       return Promise.resolve({
@@ -116,6 +120,8 @@ describe('connectPhone on the iPhone', () => {
     ]);
     await connection.disconnect();
     expect(closes.safari).toHaveBeenCalledOnce();
+    // Uninstalling the runner at the end of the run removes the document on a real iPhone.
+    expect(calls).toHaveLength(3);
   });
 
   it('uses the addresses and the Files folder the environment names', async () => {
@@ -140,6 +146,19 @@ describe('connectPhone on the iPhone', () => {
     const { effects } = fakeEffects(calls);
     await connectPhone('iphone', { ...env, IOS_SIMULATOR: '1' }, BASE, files, effects);
     expect(calls[0]).toBe('copy /project/files/brief.txt to simulator U org.example.WebDriverAgentRunner.xctrunner');
+  });
+
+  it("removes the document from a simulator's runner on disconnect, even when Safari will not close (shyden-labs/playwright-devices#73)", async () => {
+    const calls: string[] = [];
+    const safari = {
+      contexts: () => [{ pages: () => [fakePage()] }],
+      close: () => Promise.reject(new Error('gone')),
+    } as unknown as Browser;
+    const { effects } = fakeEffects(calls, { webkitOverCDP: () => Promise.resolve(safari) });
+    const connection = await connectPhone('iphone', { ...env, IOS_SIMULATOR: '1' }, BASE, files, effects);
+
+    await expect(connection.disconnect()).rejects.toThrow('gone');
+    expect(calls.at(-1)).toBe('remove /project/files/brief.txt from simulator U org.example.WebDriverAgentRunner.xctrunner');
   });
 
   it('fails naming IOS_UDID when the run did not set it', async () => {
