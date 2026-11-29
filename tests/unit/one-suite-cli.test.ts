@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { defaultIo, main, parseArgs } from '../../src/one-suite/cli.ts';
 
-const report = (projects: string[], titles: string[], status = 'expected', spec = 'a.spec.ts') =>
+const report = (projects: string[], titles: string[], status = 'expected', spec = 'a.spec.ts', rootDir: string | null = '/repo') =>
   JSON.stringify({
-    config: { projects: projects.map((name) => ({ name })) },
+    config: { projects: projects.map((name) => ({ name })), ...(rootDir === null ? {} : { rootDir }) },
     suites: [
       {
         title: spec,
@@ -26,7 +26,7 @@ function run(args: string[], files: Record<string, string>) {
     if (body === undefined) throw new Error(`ENOENT: ${file}`);
     return body;
   };
-  const code = main(args, { read, log: (line) => out.push(line), error: (line) => err.push(line) });
+  const code = main(args, { read, log: (line) => out.push(line), error: (line) => err.push(line), cwd: () => '/repo' });
   return { code, out, err };
 }
 
@@ -175,6 +175,46 @@ describe('main', () => {
     expect(run(repeatedArgs, repeated).code).toBe(0);
   });
 
+  it('matches one test across reports whose configs keep their tests in different folders (shyden-labs/playwright-devices#85)', () => {
+    const folders = {
+      'desktop-list.json': report(['chromium'], ['reads'], 'expected', 'homepage.spec.ts', '/repo/tests/e2e'),
+      'desktop-run.json': report(['chromium'], ['reads'], 'expected', 'homepage.spec.ts', '/repo/tests/e2e'),
+      'phone-list.json': report(['ios-webkit'], ['reads'], 'expected', 'e2e/homepage.spec.ts', '/repo/tests'),
+      'phone-run.json': report(['ios-webkit'], ['reads'], 'expected', 'e2e/homepage.spec.ts', '/repo/tests'),
+    };
+    const folderArgs = ['--group', 'desktop=chromium', '--group', 'phones=ios-webkit'].concat([
+      '--list',
+      'desktop-list.json',
+      '--list',
+      'phone-list.json',
+      '--report',
+      'desktop-run.json',
+      '--report',
+      'phone-run.json',
+    ]);
+    expect(run(folderArgs, folders)).toEqual({
+      code: 0,
+      out: ['one-suite: chromium: 1 tests', 'one-suite: ios-webkit: 1 tests'],
+      err: [],
+    });
+  });
+
+  it('keeps the ids of a report that names no config.rootDir, and says so once for that file', () => {
+    const bare = {
+      'list.json': report(['chromium'], ['reads', 'taps'], 'expected', 'a.spec.ts', null),
+      'run.json': report(['chromium'], ['reads', 'taps']),
+    };
+    const bareArgs = ['--group', 'desktop=chromium', '--list', 'list.json', '--report', 'run.json'];
+    expect(run(bareArgs, bare)).toEqual({
+      code: 0,
+      out: [
+        'one-suite: list.json names no config.rootDir, so its test ids stay as its own config gives them',
+        'one-suite: chromium: 2 tests',
+      ],
+      err: [],
+    });
+  });
+
   it('fails closed, naming the file, when a report cannot be read or is not JSON', () => {
     expect(run(args, { 'list.json': files['list.json'] })).toEqual({
       code: 1,
@@ -193,6 +233,7 @@ describe('main', () => {
       error: (line) => {
         expect(line).toBe('one-suite: cannot read list.json: disk gone');
       },
+      cwd: () => '/repo',
     });
     expect(code).toBe(1);
   });
@@ -205,5 +246,9 @@ describe('main', () => {
 describe('defaultIo', () => {
   it('reads a file as text', () => {
     expect(JSON.parse(defaultIo.read('tests/fixtures/one-suite/android-playwright-report.json'))).toHaveProperty('suites');
+  });
+
+  it("gives the process's own folder as the repository", () => {
+    expect(defaultIo.cwd()).toBe(process.cwd());
   });
 });

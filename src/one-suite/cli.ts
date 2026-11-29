@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import type { JSONReport } from '@playwright/test/reporter';
 import { runIfEntry } from '../../scripts/cli.ts';
-import { checkOneSuite, testsByTarget, type TargetTests } from './check.ts';
+import { checkOneSuite, repoFolder, testsByTarget, type TargetTests } from './check.ts';
 
 export interface NamedFile {
   file: string;
@@ -33,6 +33,8 @@ export interface Io {
   read: (file: string) => string;
   log: (line: string) => void;
   error: (line: string) => void;
+  /** The repository: every test id starts from here. */
+  cwd: () => string;
 }
 
 const USAGE = 'usage: one-suite --group <name>=<target>,... --list <file>[=<target>] --report <file>[=<target>] [--assertions <file>]';
@@ -63,7 +65,12 @@ export function parseArgs(argv: string[]): Args {
   return args;
 }
 
-export const defaultIo: Io = { read: (file) => readFileSync(file, 'utf8'), log: console.log, error: console.error };
+export const defaultIo: Io = {
+  read: (file) => readFileSync(file, 'utf8'),
+  log: console.log,
+  error: console.error,
+  cwd: () => process.cwd(),
+};
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -83,7 +90,11 @@ function targetsOf(io: Io, files: NamedFile[]): Map<string, TargetTests> {
   const combined = new Map<string, TargetTests>();
   const seenIn = new Map<string, string>();
   for (const { file, target } of files) {
-    for (const [name, { tests }] of testsByTarget(readJson(io, file) as JSONReport, target)) {
+    const report = readJson(io, file) as JSONReport;
+    const rootDir = (report.config as Partial<JSONReport['config']> | undefined)?.rootDir;
+    if (rootDir === undefined) io.log(`one-suite: ${file} names no config.rootDir, so its test ids stay as its own config gives them`);
+    const folder = rootDir === undefined ? '' : repoFolder(io.cwd(), rootDir);
+    for (const [name, { tests }] of testsByTarget(report, target, folder)) {
       for (const test of tests) {
         const key = `${name}\u0000${test.id}`;
         const earlier = seenIn.get(key);
