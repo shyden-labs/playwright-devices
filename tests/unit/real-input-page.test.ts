@@ -321,7 +321,21 @@ describe('realInputPage', () => {
 
     await page.getByRole('button').tap();
 
-    expect(calls).toEqual(['finger drag 200,575 to 200,725', 'wda tap 20,610']);
+    // Aimed relative to what shows, as every toScreen takes boxes (shyden-labs/playwright-devices#101).
+    expect(calls).toEqual(['finger drag 200,175 to 200,325', 'wda tap 20,610']);
+  });
+
+  it('aims each drag relative to what shows once a drag has panned it, never below the keyboard', async () => {
+    // pixel_tablet emulator, PR shyden-labs/playwright-devices#110's round: drag 1 panned what shows 0 to 178;
+    // drags 2 to 5 were aimed 178 px low, under the keyboard, and the page saw none of them.
+    const panned = { left: 50, top: 178, width: 1280, height: 312 };
+    const below = { x: 16, y: 691.65625, width: 873.59375, height: 43 };
+    const shows = { x: 16, y: 300, width: 873.59375, height: 43 };
+    const { calls, page } = build(inTurn([below, below, shows, shows, shows]), panned);
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.796875,421.5']);
   });
 
   it('taps a target whose centre sits on the edge of what shows without dragging', async () => {
@@ -446,13 +460,30 @@ describe('readPlace', () => {
 
   it("reads the element's centre and the visual viewport in the same page coordinates", () => {
     vi.stubGlobal('window', {
-      visualViewport: { offsetLeft: 4, offsetTop: 92, width: 382, height: 310.5 },
+      scrollX: 0,
+      scrollY: 500,
+      visualViewport: { offsetLeft: 4, offsetTop: 92, pageLeft: 4, pageTop: 592, width: 382, height: 310.5 },
       innerWidth: 390,
       innerHeight: 580,
     });
     const element = { getBoundingClientRect: () => ({ top: 257, height: 42 }) } as unknown as Element;
 
     expect(readPlace(element)).toEqual({ centreY: 278, view: { left: 4, top: 92, width: 382, height: 310.5 } });
+  });
+
+  it("reads the top of what shows in the element's own frame on Safari, where a client rect is relative to what shows", () => {
+    // iPhone 18 Pro simulator, PR shyden-labs/playwright-devices#110's round: offsetTop, pageTop and scrollY were
+    // equal throughout, and Colour's centre at 295.6 showed, though it lay above offsetTop (303).
+    vi.stubGlobal('window', {
+      scrollX: 0,
+      scrollY: 303,
+      visualViewport: { offsetLeft: 0, offsetTop: 303, pageLeft: 0, pageTop: 303, width: 402, height: 411 },
+      innerWidth: 402,
+      innerHeight: 714,
+    });
+    const element = { getBoundingClientRect: () => ({ top: 274.578125, height: 42 }) } as unknown as Element;
+
+    expect(readPlace(element)).toEqual({ centreY: 295.578125, view: { left: 0, top: 0, width: 402, height: 411 } });
   });
 
   it('falls back to the whole window where there is no visual viewport', () => {
