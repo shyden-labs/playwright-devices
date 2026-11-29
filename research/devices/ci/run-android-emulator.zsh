@@ -47,9 +47,10 @@ for route in android-playwright android-cdp; do
     adb -s $serial shell input keyevent KEYCODE_BACK
   fi
 done
-# Where the Colour tap lands after typing (shyden-labs/playwright-devices#38); measures, never fails the job.
+# Where the Colour tap lands after typing (shyden-labs/playwright-devices#38). A failure fails the job, as on
+# the iOS simulators (shyden-labs/playwright-devices#102, Shyden 2026-11-29).
 for route in android-playwright android-cdp; do
-  DEVICE_SPEC=colour-tap.probe.ts zsh $repo/research/devices/run-journey.zsh android $serial $route || true
+  DEVICE_SPEC=colour-tap.probe.ts zsh $repo/research/devices/run-journey.zsh android $serial $route || result=1
 done
 # Any update that still landed during the routes (shyden-labs/playwright-devices#45). Name and update time
 # only: run 45042398426's diff listed packages whose object hash changed when their process restarted.
