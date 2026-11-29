@@ -29,7 +29,12 @@ export interface Place {
   view: { left: number; top: number; width: number; height: number };
 }
 
-/** Reads `element`'s place inside the page (passed to `locator.evaluate`). */
+/**
+ * Reads `element`'s place inside the page (passed to `locator.evaluate`). A client rect starts at the page's
+ * scroll position, so what shows starts `pageTop - scrollY` below it: on Chrome that is offsetTop, as its rects
+ * are relative to the layout viewport; on Safari 0, as its rects are relative to what shows and scrollY moves
+ * with it (iPhone 18 Pro simulator, shyden-labs/playwright-devices#101).
+ */
 export function readPlace(element: Element): Place {
   const rect = element.getBoundingClientRect();
   const visual = window.visualViewport;
@@ -38,7 +43,7 @@ export function readPlace(element: Element): Place {
     view:
       visual === null
         ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
-        : { left: visual.offsetLeft, top: visual.offsetTop, width: visual.width, height: visual.height },
+        : { left: visual.pageLeft - window.scrollX, top: visual.pageTop - window.scrollY, width: visual.width, height: visual.height },
   };
 }
 
@@ -184,9 +189,11 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
         `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}), after ${MAX_DRAGS} finger drags`,
       );
     }
-    const x = view.left + view.width / 2;
-    const near = view.top + view.height * DRAG_NEAR;
-    const far = view.top + view.height * DRAG_FAR;
+    // Relative to what shows, as every toScreen takes boxes: aimed from the page's own top, each drag after
+    // a pan landed that far low, under the keyboard (pixel_tablet emulator, shyden-labs/playwright-devices#101).
+    const x = view.width / 2;
+    const near = view.height * DRAG_NEAR;
+    const far = view.height * DRAG_FAR;
     // Below what shows: the finger pushes the page up; above: down.
     const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
     const from = await screenAt(x, fromY);
