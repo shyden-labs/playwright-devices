@@ -69,9 +69,8 @@ function blockerOf(repo: string, entry: number | string): Blocker {
 
 /** The blockers as the read-back prints them, in a stable order: `#N` in this repository, `owner/name#N` elsewhere. */
 function blockerList(repo: string, blockers: Blocker[]): string {
-  const sorted = [...blockers].sort((a, b) =>
-    a.repo === b.repo ? a.number - b.number : a.repo === repo ? -1 : b.repo === repo ? 1 : a.repo.localeCompare(b.repo),
-  );
+  const ownFirst = (b: Blocker) => (b.repo === repo ? '' : b.repo);
+  const sorted = [...blockers].sort((a, b) => ownFirst(a).localeCompare(ownFirst(b)) || a.number - b.number);
   if (sorted.length === 0) return 'nothing';
   return sorted.map((b) => (b.repo === repo ? `#${b.number}` : `${b.repo}#${b.number}`)).join(', ');
 }

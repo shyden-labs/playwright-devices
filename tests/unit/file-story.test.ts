@@ -65,6 +65,7 @@ describe('parseStory', () => {
       JSON.stringify({ ...STORY, blockedBy: ['12'] }),
       'file-story: blockedBy entry "12" is not an issue number or <owner>/<name>#<number>',
     ],
+    ['blockers that are not a list', JSON.stringify({ ...STORY, blockedBy: 12 }), 'file-story: blockedBy must list issue numbers'],
     [
       'a blocker in another repository without its number',
       JSON.stringify({ ...STORY, blockedBy: ['shyden-labs/repo-template#'] }),
