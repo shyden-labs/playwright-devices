@@ -251,6 +251,52 @@ describe('group-only tests', () => {
     }
   });
 
+  // Shyden's ruling, 2026-11-29 (shyden.co.uk#1187): a group-only reason must name an input or feature that differs
+  // by device, from the words shyden.co.uk's own check accepted (shyden-labs/playwright-devices#88).
+  it.each([
+    'needs a keyboard',
+    'uses a key press',
+    'a shortcut',
+    'needs a mouse',
+    'the wheel scrolls',
+    'hover menus',
+    'a fine pointer',
+    'the cursor',
+    'needs touch',
+    'a tap',
+    'a swipe',
+    'pinch-zoom',
+    'a finger drag',
+    'orientation lock',
+    'rotates the view',
+    'portrait only',
+    'Landscape layout',
+    'fullscreen video',
+    'full screen video',
+    'the file picker',
+    'a download',
+    'the back button',
+    'the back key',
+    'the safe area',
+    'under the notch',
+    'vibrates',
+    'the camera',
+    'printing',
+  ])('passes a group-only reason naming an input or feature that differs by device: "%s"', (reason) => {
+    const listed = listedSplit(groupOnly(['phones'], reason), [{ title: 'reads' }]);
+    expect(checkOneSuite({ listed, ran: listed, groups: GROUPS }).problems).toEqual([]);
+  });
+
+  it.each(['flaky on the laptop', 'slow there', 'a tapestry of steps'])(
+    'fails a group-only reason that names no input or feature that differs by device: "%s"',
+    (reason) => {
+      const listed = listedSplit(groupOnly(['phones'], reason), [{ title: 'reads' }]);
+      expect(checkOneSuite({ listed, ran: listed, groups: GROUPS }).problems).toEqual([
+        `"journey.spec.ts › pinches" is tagged @phones but its group-only reason "${reason}" names no input or feature that differs by device (such as keyboard, mouse, touch, orientation, file picker or camera)`,
+      ]);
+    },
+  );
+
   it('fails a test tagged for one group that is also listed for another', () => {
     const tagged = groupOnly(['phones'], 'touch only');
     const listed = listedSplit(tagged, tagged);
