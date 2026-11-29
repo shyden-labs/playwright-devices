@@ -1,0 +1,14 @@
+== before 2026-11-29 07:25:39 WIB
+/dev/block/dm-83 482217020 13533736 468552212   3% /data/user/0
+11	/sdcard/Download
+15	/sdcard/Pictures
+4	/data/local/tmp
+/sdcard/Download:
+update
+
+/sdcard/Pictures:
+Screenshots
+android packages:
+  none
+iphone TotalDataAvailable: 486190895104
+iphone apps:
