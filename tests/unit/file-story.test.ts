@@ -32,6 +32,14 @@ const STORY: Story = {
 };
 
 describe('parseStory', () => {
+  // Issue shyden-labs/playwright-devices#98.
+  it('reads a blocker in another repository as <owner>/<name>#<number>', () => {
+    expect(parseStory(JSON.stringify({ ...STORY, blockedBy: [12, 'shyden-labs/repo-template#229'] })).blockedBy).toEqual([
+      12,
+      'shyden-labs/repo-template#229',
+    ]);
+  });
+
   it('reads a complete story', () => {
     expect(parseStory(JSON.stringify(STORY))).toEqual(STORY);
   });
@@ -55,7 +63,12 @@ describe('parseStory', () => {
     [
       'a blocker that is not an issue number',
       JSON.stringify({ ...STORY, blockedBy: ['12'] }),
-      'file-story: blockedBy must list issue numbers',
+      'file-story: blockedBy entry "12" is not an issue number or <owner>/<name>#<number>',
+    ],
+    [
+      'a blocker in another repository without its number',
+      JSON.stringify({ ...STORY, blockedBy: ['shyden-labs/repo-template#'] }),
+      'file-story: blockedBy entry "shyden-labs/repo-template#" is not an issue number or <owner>/<name>#<number>',
     ],
     ['a parent that is not an issue number', JSON.stringify({ ...STORY, parent: 0 }), 'file-story: parent must be an issue number'],
     ['a status that is not text', JSON.stringify({ ...STORY, status: 3 }), 'file-story: status must be the name of a Status option'],
@@ -190,7 +203,7 @@ describe('main', () => {
     {},
     {},
     readBack(over.readBack),
-    over.blockers ?? [{ number: 12 }],
+    over.blockers ?? [{ number: 12, repository_url: 'https://api.github.com/repos/shyden-labs/app' }],
     over.parent ?? { number: 7 },
   ];
 
@@ -296,7 +309,10 @@ describe('main', () => {
       {},
       {},
       readBack(),
-      [{ number: 12 }, { number: 13 }],
+      [
+        { number: 12, repository_url: 'https://api.github.com/repos/shyden-labs/app' },
+        { number: 13, repository_url: 'https://api.github.com/repos/shyden-labs/app' },
+      ],
       { number: 7 },
     );
     expect(main(['PVT_1', 'App Stories', write({ ...STORY, blockedBy: [13, 12] })])).toBe(0);
@@ -320,6 +336,47 @@ describe('main', () => {
     expect(main(['PVT_1', 'App Stories', write({ ...STORY, blockedBy: [], parent: null })])).toBe(0);
     expect(out.at(-1)).toBe(
       'file-story: read back: board App Stories, Estimate 3, Priority P2, Status Todo, blocked by nothing, parent none\n',
+    );
+  });
+
+  // Issue shyden-labs/playwright-devices#98: a blocker in another repository is linked by that repository's issue id
+  // and read back with its repository.
+  it('links a blocker in another repository and reads it back with its repository', () => {
+    reply(
+      board(),
+      [],
+      { number: 42, id: 4200, node_id: 'I_42' },
+      { data: { addProjectV2ItemById: { item: { id: 'PVTI_42' } } } },
+      {},
+      {},
+      {},
+      { id: 22900 },
+      {},
+      { id: 1200 },
+      {},
+      readBack(),
+      [
+        { number: 229, repository_url: 'https://api.github.com/repos/shyden-labs/repo-template' },
+        { number: 12, repository_url: 'https://api.github.com/repos/shyden-labs/app' },
+      ],
+    );
+    expect(main(['PVT_1', 'App Stories', write({ ...STORY, blockedBy: ['shyden-labs/repo-template#229', 12], parent: null })])).toBe(0);
+    const args = gh.mock.calls.map((c) => (c[1] as string[]).filter((a) => !a.startsWith('query=')));
+    expect(args.slice(7, 11)).toEqual([
+      ['api', 'repos/shyden-labs/repo-template/issues/229'],
+      ['api', '-X', 'POST', 'repos/shyden-labs/app/issues/42/dependencies/blocked_by', '-F', 'issue_id=22900'],
+      ['api', 'repos/shyden-labs/app/issues/12'],
+      ['api', '-X', 'POST', 'repos/shyden-labs/app/issues/42/dependencies/blocked_by', '-F', 'issue_id=1200'],
+    ]);
+    expect(out.at(-1)).toBe(
+      'file-story: read back: board App Stories, Estimate 3, Priority P2, Status Todo, blocked by #12, shyden-labs/repo-template#229, parent none\n',
+    );
+  });
+
+  it('fails, naming it, when a blocker reads back from another repository', () => {
+    reply(...filing({ blockers: [{ number: 12, repository_url: 'https://api.github.com/repos/shyden-labs/other' }] }));
+    expect(() => main(['PVT_1', 'App Stories', write(STORY)])).toThrow(
+      'file-story: shyden-labs/app#40 was filed, but blocked by read back as shyden-labs/other#12, not #12',
     );
   });
 

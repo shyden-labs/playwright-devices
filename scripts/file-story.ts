@@ -27,7 +27,8 @@ export interface Story {
   estimate: number;
   priority: string;
   status: string;
-  blockedBy: number[];
+  /** Issue numbers in this story's repository, or `<owner>/<name>#<number>` in another (issue shyden-labs/playwright-devices#98). */
+  blockedBy: (number | string)[];
   parent: number | null;
 }
 
@@ -50,6 +51,31 @@ function fail(message: string): never {
 
 const isNumber = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0;
 
+const OTHER_REPO_ISSUE = /^([^/\s#]+\/[^/\s#]+)#([1-9]\d*)$/;
+const isBlocker = (value: unknown): value is number | string =>
+  isNumber(value) || (typeof value === 'string' && OTHER_REPO_ISSUE.test(value));
+
+interface Blocker {
+  repo: string;
+  number: number;
+}
+
+/** A blocker entry as the repository and number it names; a bare number is in the story's own repository. */
+function blockerOf(repo: string, entry: number | string): Blocker {
+  if (typeof entry === 'number') return { repo, number: entry };
+  const [, other, number] = OTHER_REPO_ISSUE.exec(entry) as RegExpExecArray & [string, string, string];
+  return { repo: other, number: Number(number) };
+}
+
+/** The blockers as the read-back prints them, in a stable order: `#N` in this repository, `owner/name#N` elsewhere. */
+function blockerList(repo: string, blockers: Blocker[]): string {
+  const sorted = [...blockers].sort((a, b) =>
+    a.repo === b.repo ? a.number - b.number : a.repo === repo ? -1 : b.repo === repo ? 1 : a.repo.localeCompare(b.repo),
+  );
+  if (sorted.length === 0) return 'nothing';
+  return sorted.map((b) => (b.repo === repo ? `#${b.number}` : `${b.repo}#${b.number}`)).join(', ');
+}
+
 /** The story file, checked before anything is written. */
 export function parseStory(text: string): Story {
   let raw: unknown;
@@ -68,8 +94,12 @@ export function parseStory(text: string): Story {
   if (!PRIORITIES.has(s.priority as string)) fail(`priority ${String(s.priority)} is not P0 to P5`);
   const status = s.status ?? 'Todo';
   if (typeof status !== 'string') fail('status must be the name of a Status option');
-  const blockedBy = s.blockedBy ?? [];
-  if (!Array.isArray(blockedBy) || !blockedBy.every(isNumber)) fail('blockedBy must list issue numbers');
+  const rawBlockedBy: unknown = s.blockedBy ?? [];
+  if (!Array.isArray(rawBlockedBy)) fail('blockedBy must list issue numbers');
+  const blockedBy: unknown[] = rawBlockedBy;
+  for (const entry of blockedBy) {
+    if (!isBlocker(entry)) fail(`blockedBy entry ${JSON.stringify(entry)} is not an issue number or <owner>/<name>#<number>`);
+  }
   const parent = s.parent ?? null;
   if (parent !== null && !isNumber(parent)) fail('parent must be an issue number');
   const body = s.body ?? '';
@@ -90,7 +120,7 @@ export function parseStory(text: string): Story {
     estimate: s.estimate as number,
     priority: s.priority as string,
     status,
-    blockedBy,
+    blockedBy: blockedBy as (number | string)[],
     parent,
   };
 }
@@ -141,8 +171,6 @@ interface Card {
   status: { name: string } | null;
 }
 
-const list = (numbers: number[]) => (numbers.length === 0 ? 'nothing' : numbers.map((n) => `#${n}`).join(', '));
-
 export function main(args: string[]): number {
   const [id, title, file, ...rest] = args;
   if (id === undefined || title === undefined || file === undefined || rest.length > 0) {
@@ -190,8 +218,9 @@ export function main(args: string[]): number {
   for (const f of [fields.priority, fields.status]) {
     gh(['api', 'graphql', '-f', `query=${SET_OPTION}`, ...on, '-f', `field=${f.field}`, '-f', `option=${f.option}`]);
   }
-  for (const blocker of story.blockedBy) {
-    const blockerId = (gh(['api', `repos/${story.repo}/issues/${blocker}`]) as { id: number }).id;
+  const wanted = story.blockedBy.map((entry) => blockerOf(story.repo, entry));
+  for (const blocker of wanted) {
+    const blockerId = (gh(['api', `repos/${blocker.repo}/issues/${blocker.number}`]) as { id: number }).id;
     gh(['api', '-X', 'POST', `repos/${story.repo}/issues/${issue.number}/dependencies/blocked_by`, '-F', `issue_id=${blockerId}`]);
   }
   if (story.parent !== null) {
@@ -205,9 +234,9 @@ export function main(args: string[]): number {
     }
   ).data.repository.issue.projectItems.nodes;
   const back = cards.find((card) => card.project.id === id) ?? fail(`${ref} was filed, but it has no card on ${title} (${id})`);
-  const blockers = (gh(['api', `repos/${story.repo}/issues/${issue.number}/dependencies/blocked_by`]) as { number: number }[])
-    .map((b) => b.number)
-    .sort((a, b) => a - b);
+  const blockers = (
+    gh(['api', `repos/${story.repo}/issues/${issue.number}/dependencies/blocked_by`]) as { number: number; repository_url: string }[]
+  ).map((b) => ({ repo: b.repository_url.replace(/^https:\/\/api\.github\.com\/repos\//, ''), number: b.number }));
   // The parent is read back only when the story set one.
   const readParent = (wanted: number) => {
     const got = (gh(['api', `repos/${story.repo}/issues/${issue.number}/parent`]) as { number: number }).number;
@@ -219,16 +248,16 @@ export function main(args: string[]): number {
     back.estimate?.number === story.estimate ? '' : `Estimate read back as ${back.estimate?.number ?? 'none'}, not ${story.estimate}`,
     back.priority?.name === story.priority ? '' : `Priority read back as ${back.priority?.name ?? 'none'}, not ${story.priority}`,
     back.status?.name === story.status ? '' : `Status read back as ${back.status?.name ?? 'none'}, not ${story.status}`,
-    list(blockers) === list([...story.blockedBy].sort((a, b) => a - b))
+    blockerList(story.repo, blockers) === blockerList(story.repo, wanted)
       ? ''
-      : `blocked by read back as ${list(blockers)}, not ${list(story.blockedBy)}`,
+      : `blocked by read back as ${blockerList(story.repo, blockers)}, not ${blockerList(story.repo, wanted)}`,
     parentProblem,
   ].filter((p) => p !== '');
   if (problems.length > 0) fail(`${ref} was filed, but ${problems.join('; ')}`);
   const parentLabel = parent === null ? 'none' : `#${parent}`;
   process.stdout.write(
     `file-story: read back: board ${back.project.title}, Estimate ${story.estimate}, Priority ${story.priority}, ` +
-      `Status ${story.status}, blocked by ${list(blockers)}, parent ${parentLabel}\n`,
+      `Status ${story.status}, blocked by ${blockerList(story.repo, blockers)}, parent ${parentLabel}\n`,
   );
   return 0;
 }
