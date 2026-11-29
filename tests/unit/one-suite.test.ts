@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
-import type { JSONReport, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
+import type { FullConfig, JSONReport, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
 import { describe, expect, it } from 'vitest';
 import { AssertionCounter } from '../../src/one-suite/assertion-counter.ts';
-import { checkOneSuite, testsByTarget, type TargetTests } from '../../src/one-suite/check.ts';
+import { checkOneSuite, repoFolder, testsByTarget, type TargetTests } from '../../src/one-suite/check.ts';
 
 interface Made {
   title: string;
@@ -115,6 +115,26 @@ describe('testsByTarget', () => {
         .get('chromium')
         ?.tests.map((t) => t.id),
     ).toEqual(['a.spec.ts › inner']);
+  });
+});
+
+describe('test ids from the repository (shyden-labs/playwright-devices#85)', () => {
+  // Found by Shyden Site adopting 0.2.3: its desktop config's tests live in ./tests/e2e and its phone config's in
+  // ./tests, so one test was "homepage.spec.ts › …" in one report and "e2e/homepage.spec.ts › …" in the other.
+  it('starts each id with the folder given, so configs with different test folders name a test alike', () => {
+    const inFile = (made: JSONReport, file: string): JSONReport => ({
+      ...made,
+      suites: made.suites.map((suite) => ({ ...suite, title: file, file })),
+    });
+    const desktop = testsByTarget(inFile(report(['chromium'], [{ title: 'reads' }]), 'homepage.spec.ts'), '', 'tests/e2e');
+    const phones = testsByTarget(inFile(report(['ios-webkit'], [{ title: 'reads' }]), 'e2e/homepage.spec.ts'), '', 'tests');
+    expect(desktop.get('chromium')?.tests.map((t) => t.id)).toEqual(['tests/e2e/homepage.spec.ts › reads']);
+    expect(phones.get('ios-webkit')?.tests.map((t) => t.id)).toEqual(['tests/e2e/homepage.spec.ts › reads']);
+  });
+
+  it("gives a config's test folder from the repository, with forward slashes, and nothing for the repository itself", () => {
+    expect(repoFolder('/repo', '/repo/tests/e2e')).toBe('tests/e2e');
+    expect(repoFolder('/repo', '/repo')).toBe('');
   });
 });
 
@@ -298,6 +318,28 @@ describe('AssertionCounter', () => {
         body: `${JSON.stringify({ 'ios-webkit': { 'journey.spec.ts › reads': 2 }, chromium: { 'journey.spec.ts › outer › reads': 1 } }, null, 2)}\n`,
       },
     ]);
+  });
+
+  it("starts each id with the config's test folder from the repository, as one-suite's reports do (shyden-labs/playwright-devices#85)", () => {
+    const written: string[] = [];
+    const counter = new AssertionCounter(
+      { outputFile: 'c.json', unnamedTarget: 'x' },
+      (_file, body) => written.push(body),
+      () => '/repo',
+    );
+    counter.onBegin({ rootDir: '/repo/tests/e2e' } as FullConfig);
+    counter.onStepEnd(testCase('chromium', ['homepage.spec.ts', 'reads']), {} as TestResult, step('expect'));
+    counter.onEnd();
+    expect(JSON.parse(written[0] ?? '{}')).toEqual({ chromium: { 'tests/e2e/homepage.spec.ts › reads': 1 } });
+  });
+
+  it("reads the repository as the process's own folder when Playwright makes the counter", () => {
+    const written: string[] = [];
+    const counter = new AssertionCounter({ outputFile: 'c.json', unnamedTarget: 'x' }, (_file, body) => written.push(body));
+    counter.onBegin({ rootDir: `${process.cwd()}/tests` } as FullConfig);
+    counter.onTestEnd(testCase('chromium', ['a.spec.ts', 'reads']));
+    counter.onEnd();
+    expect(JSON.parse(written[0] ?? '{}')).toEqual({ chromium: { 'tests/a.spec.ts › reads': 0 } });
   });
 
   it('counts an expect.poll once however many attempts it made, as Playwright nests each attempt under the poll', () => {

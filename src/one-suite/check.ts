@@ -8,6 +8,7 @@
  * run, and JSON reports give what it ran. Phones and desktop browsers run separately, so each may be
  * its own report; a report with no project names (a device run) is named by the caller.
  */
+import { relative, sep } from 'node:path';
 import type { JSONReport, JSONReportSuite, JSONReportTest } from '@playwright/test/reporter';
 
 export interface ReportedTest {
@@ -39,8 +40,25 @@ export interface OneSuiteResult {
   problems: string[];
 }
 
-/** Every test in a report, by target: its project name, or `unnamedTarget` for a project with none. */
-export function testsByTarget(report: JSONReport, unnamedTarget: string): Map<string, TargetTests> {
+/**
+ * A config's test folder (its rootDir) from the repository, with forward slashes; empty for the repository itself.
+ * Playwright names spec files from each config's rootDir, so two configs name one test alike only from the repository
+ * (shyden-labs/playwright-devices#85).
+ */
+export function repoFolder(cwd: string, rootDir: string): string {
+  return relative(cwd, rootDir).split(sep).join('/');
+}
+
+/** `file` from the repository, given its config's `folder` from `repoFolder`. */
+export function fromRepo(folder: string, file: string): string {
+  return folder === '' ? file : `${folder}/${file}`;
+}
+
+/**
+ * Every test in a report, by target: its project name, or `unnamedTarget` for a project with none. Each id starts
+ * with `folder`, the config's test folder from the repository.
+ */
+export function testsByTarget(report: JSONReport, unnamedTarget: string, folder = ''): Map<string, TargetTests> {
   const targets = new Map<string, TargetTests>();
   const visit = (suite: JSONReportSuite, path: string[]): void => {
     for (const spec of suite.specs) {
@@ -54,7 +72,7 @@ export function testsByTarget(report: JSONReport, unnamedTarget: string): Map<st
     // An untitled describe adds nothing to the id, as in Playwright's titlePath, which the assertion counter reads.
     for (const child of suite.suites ?? []) visit(child, child.title === '' ? path : [...path, child.title]);
   };
-  for (const file of report.suites) visit(file, [file.file]);
+  for (const file of report.suites) visit(file, [fromRepo(folder, file.file)]);
   return targets;
 }
 
