@@ -2,10 +2,12 @@
  * The real outside effects behind `connectPhone` (shyden-labs/playwright-devices#54):
  * Playwright's CDP and Android connections, WebDriverAgent, adb and devicectl.
  */
+import { appendFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
 import { _android, chromium, webkit } from '@playwright/test';
-import { requireChromeDebugApp, startChromeCold, stopChromeAfterPlaywright } from './android-chrome-start.ts';
+import { removePlaywrightDriver, requireChromeDebugApp, startChromeCold, stopChromeAfterPlaywright } from './android-chrome-start.ts';
+import { dumpCacheRemover } from './android-native.ts';
 import type { Adb } from './finger-scroll.ts';
 import type { ConnectEffects } from './phone-connect.ts';
 import { connectWda } from './wda-client.ts';
@@ -51,4 +53,7 @@ export const REAL_EFFECTS: ConnectEffects = {
   startChrome: (adb, port) => startChromeCold({ adb, port }),
   requireChromeDebugApp: (adb) => requireChromeDebugApp(adb),
   stopChromeAfterPlaywright: (adb) => stopChromeAfterPlaywright(adb),
+  removePlaywrightDriver: (adb) => removePlaywrightDriver(adb),
+  appendLine: (file, line) => appendFile(file, `${line}\n`, 'utf8'),
+  dumpCacheRemover: (adb) => dumpCacheRemover(adb),
 };

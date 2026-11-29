@@ -39,6 +39,12 @@ export interface ConnectEffects {
   startChrome(adb: Adb, port: number): Promise<{ stop: () => Promise<void> }>;
   requireChromeDebugApp(adb: Adb): Promise<void>;
   stopChromeAfterPlaywright(adb: Adb): Promise<void>;
+  /** Uninstalls the driver apps Playwright's Android support leaves on the phone. */
+  removePlaywrightDriver(adb: Adb): Promise<void>;
+  /** Appends one line to a file on this Mac. */
+  appendLine(file: string, line: string): Promise<void>;
+  /** Answers what removes the screen dumps' folder when the run ends. */
+  dumpCacheRemover(adb: Adb): Promise<() => Promise<void>>;
 }
 
 export interface Connection {
@@ -89,23 +95,34 @@ async function connectIphone(env: NodeJS.ProcessEnv, baseURL: string, files: Pho
   return { session: iosSession({ page, wda, baseURL, file }), disconnect: () => browser.close() };
 }
 
+/** Lists each staged file in the cleanup list `start` names, if it named one (shyden-labs/playwright-devices#73). */
+function cleanupRecorder(env: NodeJS.ProcessEnv, effects: ConnectEffects): (path: string) => Promise<void> {
+  const list = env.PLAYWRIGHT_DEVICES_CLEANUP_LIST;
+  return list === undefined || list === '' ? () => Promise.resolve() : (path) => effects.appendLine(list, path);
+}
+
 async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files: PhoneFiles, effects: ConnectEffects): Promise<Connection> {
   const adb = effects.adbFor(required(env, 'ANDROID_SERIAL', 'android'));
   const port = Number(env.ANDROID_CDP_PORT ?? DEFAULTS.ANDROID_CDP_PORT);
+  const removeDumpCache = await effects.dumpCacheRemover(adb);
   const chrome = await effects.startChrome(adb, port);
   const browser = await effects.chromiumOverCDP(`http://127.0.0.1:${port}`);
   const [context] = browser.contexts();
   if (context === undefined) throw new Error('Chrome on the phone offered no browser context');
   const page = await context.newPage();
   return {
-    session: await androidSession({ page, adb, baseURL, files }),
+    session: await androidSession({ page, adb, baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
     disconnect: () =>
       thenAlways(
-        async () => {
-          await page.close();
-          await browser.close();
-        },
-        () => chrome.stop(),
+        () =>
+          thenAlways(
+            async () => {
+              await page.close();
+              await browser.close();
+            },
+            () => chrome.stop(),
+          ),
+        removeDumpCache,
       ),
   };
 }
@@ -118,20 +135,25 @@ async function connectAndroidPlaywright(
 ): Promise<Connection> {
   const serial = required(env, 'ANDROID_SERIAL', 'android');
   const adb = effects.adbFor(serial);
+  const removeDumpCache = await effects.dumpCacheRemover(adb);
   await effects.requireChromeDebugApp(adb);
   const device = (await effects.androidDevices()).find((found) => found.serial() === serial);
   if (device === undefined) throw new Error(`Playwright lists no Android device ${serial}`);
   const context = await device.launchBrowser();
   const page = await context.newPage();
   return {
-    session: await androidSession({ page, adb, baseURL, files }),
+    session: await androidSession({ page, adb, baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
     disconnect: () =>
       thenAlways(
         async () => {
           await context.close();
           await device.close();
         },
-        () => effects.stopChromeAfterPlaywright(adb),
+        () =>
+          thenAlways(
+            () => effects.stopChromeAfterPlaywright(adb),
+            () => thenAlways(() => effects.removePlaywrightDriver(adb), removeDumpCache),
+          ),
       ),
   };
 }

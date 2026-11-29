@@ -1,0 +1,23 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (1.2m)
+
+
+  1) [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+
+    Error: a deliberate failure after the journey (shyden-labs/playwright-devices#73 measurement)
+
+      75 |
+      76 | test.afterEach(() => {
+    > 77 |   throw new Error('a deliberate failure after the journey (shyden-labs/playwright-devices#73 measurement)');
+         |         ^
+      78 | });
+      79 |
+        at /Users/shyden/Developer/Repos/pd-73/research/devices/journey.spec.ts:77:9
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-cdp/error-context.md
+
+  1 failed
+    [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: android-cdp-3b402284 exit=1
