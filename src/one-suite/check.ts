@@ -179,6 +179,47 @@ function testsWithGroups(
   return byId;
 }
 
+/**
+ * Words a group-only reason must name one of: an input or feature that differs by device. Shyden ruled on
+ * 2026-11-29 (shyden.co.uk#1187) that one-suite takes over shyden.co.uk's own check, with its words; so
+ * "flaky on the laptop" or "slow there" excuse nothing (shyden-labs/playwright-devices#88). Whole words, any case;
+ * a `*` word takes any ending.
+ */
+const DEVICE_WORDS = [
+  'keyboard',
+  'key press',
+  'shortcut',
+  'mouse',
+  'wheel',
+  'hover',
+  'pointer',
+  'cursor',
+  'touch',
+  'tap',
+  'swipe',
+  'pinch',
+  'finger',
+  'orientation',
+  'rotat*',
+  'portrait',
+  'landscape',
+  'fullscreen',
+  'full screen',
+  'file picker',
+  'download',
+  'back button',
+  'back key',
+  'safe area',
+  'notch',
+  'vibrat*',
+  'camera',
+  'print*',
+];
+const DEVICE_WORD = new RegExp(
+  `\\b(?:${DEVICE_WORDS.map((word) => word.replaceAll(' ', String.raw`\s+`).replaceAll('*', String.raw`\w*`)).join('|')})\\b`,
+  'i',
+);
+
 /** One test's group-only problems. */
 function groupOnlyProblemsOf(id: string, test: ReportedTest, inGroups: Set<string>, all: string[]): string[] {
   // Playwright's JSON report writes tags without their '@' (shyden-labs/playwright-devices#39).
@@ -190,6 +231,11 @@ function groupOnlyProblemsOf(id: string, test: ReportedTest, inGroups: Set<strin
   const reason = test.annotations.find((a) => a.type === 'group-only')?.description?.trim() ?? '';
   return tagged.flatMap((group) => [
     ...(reason === '' ? [`"${id}" is tagged @${group} but gives no group-only reason (annotation type "group-only")`] : []),
+    ...(reason !== '' && !DEVICE_WORD.test(reason)
+      ? [
+          `"${id}" is tagged @${group} but its group-only reason "${reason}" names no input or feature that differs by device (such as keyboard, mouse, touch, orientation, file picker or camera)`,
+        ]
+      : []),
     ...all
       .filter((other) => other !== group && inGroups.has(other))
       .map((other) => `"${id}" is tagged @${group} but is also listed for the ${other} group`),
