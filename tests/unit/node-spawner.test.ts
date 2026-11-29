@@ -120,6 +120,15 @@ describe('NODE_SPAWNER.request', () => {
     });
   });
 
+  it('waits the default 2 s, or the ceiling a slow request names (shyden-labs/playwright-devices#76)', async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response('{}')));
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    await NODE_SPAWNER.request('GET', 'http://127.0.0.1:8100/status');
+    await NODE_SPAWNER.request('POST', 'http://127.0.0.1:8100/session', {}, 20_000);
+    expect(timeout.mock.calls).toEqual([[2_000], [20_000]]);
+    timeout.mockRestore();
+  });
+
   it('sends no body when none is given', async () => {
     const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(new Response('ready')));
     vi.stubGlobal('fetch', fetchFn);

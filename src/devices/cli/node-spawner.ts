@@ -46,10 +46,10 @@ export const NODE_SPAWNER: Spawner = {
         else resolve({ code: typeof error.code === 'number' ? error.code : NOT_FOUND, stdout, stderr });
       });
     }),
-  async request(method, url, body) {
+  async request(method, url, body, ceilingMs = REQUEST_CEILING_MS) {
     const sent = body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } };
     try {
-      return await (await fetch(url, { method, ...sent, signal: AbortSignal.timeout(REQUEST_CEILING_MS) })).text();
+      return await (await fetch(url, { method, ...sent, signal: AbortSignal.timeout(ceilingMs) })).text();
     } catch {
       return null;
     }
