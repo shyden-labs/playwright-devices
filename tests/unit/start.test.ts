@@ -33,6 +33,8 @@ interface Script {
 /** A Spawner that records every call in order and answers from `script`; its clock moves only when start sleeps. */
 function fakeSpawner(script: Script) {
   const calls: string[] = [];
+  /** The ceiling each request named, by its call line; absent for the default. */
+  const ceilings = new Map<string, number>();
   const printed: string[] = [];
   const killed: string[] = [];
   const controller = new AbortController();
@@ -82,8 +84,10 @@ function fakeSpawner(script: Script) {
         return Promise.resolve({ code: 0, stdout: script.adbDevices ?? 'List of devices attached\nS\tdevice\n\n', stderr: '' });
       return Promise.resolve({ code: 0, stdout: '', stderr: '' });
     },
-    request(method, url, body) {
-      calls.push(`${method} ${url}${body === undefined ? '' : ` ${JSON.stringify(body)}`}`);
+    request(method, url, body, ceilingMs) {
+      const line = `${method} ${url}${body === undefined ? '' : ` ${JSON.stringify(body)}`}`;
+      calls.push(line);
+      if (ceilingMs !== undefined) ceilings.set(line, ceilingMs);
       if (url.endsWith('/status')) {
         statusLooks += 1;
         return Promise.resolve(statusLooks >= (script.wdaReadyFromLook ?? 1) ? '{"value":{"ready":true},"ready":true}' : null);
@@ -132,7 +136,7 @@ function fakeSpawner(script: Script) {
       printed.push(line);
     },
   };
-  return { spawner, calls, printed, killed, signal: controller.signal, clock: () => now };
+  return { spawner, calls, ceilings, printed, killed, signal: controller.signal, clock: () => now };
 }
 
 function options(over: Partial<StartOptions>, signal: AbortSignal): StartOptions {
@@ -202,6 +206,14 @@ describe('start iphone', () => {
       ...LEAVE_SAFARI,
     ]);
     expect(fake.calls[from + 10]).toBe('spawn ios_webkit_debug_proxy -c U:9222 > /logs/iwdp-2026-11-26-0100-42.log');
+  });
+
+  it("gives the Safari session 20 s, past WebDriverAgent's own 10 s wait for Safari to settle (shyden-labs/playwright-devices#76)", async () => {
+    // Measured 2026-11-29 07:41 WIB: WebDriverAgent relaunched Safari, then waited for it to idle, and the 2 s
+    // request ceiling gave up first; at 07:29 and 07:37 the same session took 2.5 s and 1.4 s.
+    const fake = fakeSpawner({});
+    await start(options({}, fake.signal), fake.spawner);
+    expect([...fake.ceilings]).toEqual([[SAFARI_SESSION, 20_000]]);
   });
 
   it('fails naming it when Safari shows no tab button, and stops everything', async () => {

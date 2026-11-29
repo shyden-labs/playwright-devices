@@ -30,6 +30,11 @@ const POLL_MS = 1_000;
 /** Safari's tab menu and its confirmation showed within about a second of the tap (iPhone Air, 2026-11-29). */
 const MENU_CEILING_S = 5;
 const SAFARI = 'com.apple.mobilesafari';
+/**
+ * WebDriverAgent relaunches Safari for its session, then waits up to 10 s for it to settle: measured 2026-11-29,
+ * 2.5 s and 1.4 s, and once past the 2 s request ceiling (shyden-labs/playwright-devices#76).
+ */
+const SAFARI_SESSION_CEILING_MS = 20_000;
 /** The long-pressed tab button's menu always offers "New Tab"; it shows the menu is up. */
 const TAB_MENU = "label == 'New Tab' AND type == 'XCUIElementTypeButton'";
 /** With two tabs "Close Both Tabs", with more "Close All N Tabs"; the confirmation repeats the label. */
@@ -135,7 +140,12 @@ function session(options: StartOptions, spawner: Spawner) {
    * background tab never answers, so two tabs hung the start for 30 s (shyden-labs/playwright-devices#76).
    */
   async function closeSafariTabs(): Promise<void> {
-    const opened = await spawner.request('POST', `${WDA}/session`, { capabilities: { alwaysMatch: { bundleId: SAFARI } } });
+    const opened = await spawner.request(
+      'POST',
+      `${WDA}/session`,
+      { capabilities: { alwaysMatch: { bundleId: SAFARI } } },
+      SAFARI_SESSION_CEILING_MS,
+    );
     if (opened === null) {
       throw new NotStarted(`WebDriverAgent opened no Safari session at ${WDA}/session, so the tabs open before the run cannot be closed`);
     }
