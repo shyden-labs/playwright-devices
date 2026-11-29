@@ -87,6 +87,11 @@ jobs:
         env:
           DEVICE_SPEC: colour-tap.probe.ts
         run: zsh research/devices/run-journey.zsh ios-sim ${{ steps.sim.outputs.udid }}
+      # Where WebDriverAgent lists the marker near Safari's lowered bar (shyden-labs/playwright-devices#103).
+      - if: always() && steps.setup.outcome == 'success'
+        env:
+          DEVICE_SPEC: marker-near-bar.probe.ts
+        run: zsh research/devices/run-journey.zsh ios-sim ${{ steps.sim.outputs.udid }}
       # This run's evidence only (the folder also holds the committed evidence), and the WebDriverAgent
       # log, which exists only once setup got as far as starting it.
       - if: always()
