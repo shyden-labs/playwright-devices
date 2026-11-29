@@ -18,7 +18,14 @@ const report = (projects: string[], titles: string[], status = 'expected', spec 
     ],
   });
 
-function run(args: string[], files: Record<string, string>) {
+/** A report written in another checkout (a container, another machine): its rootDir and config file are its own paths. */
+const elsewhere = (spec: string, rootDir: string, configFile?: string) => {
+  const body = JSON.parse(report(['chromium'], ['reads'], 'expected', spec, rootDir)) as { config: Record<string, unknown> };
+  if (configFile !== undefined) body.config.configFile = configFile;
+  return JSON.stringify(body);
+};
+
+function run(args: string[], files: Record<string, string>, here: string[] = []) {
   const out: string[] = [];
   const err: string[] = [];
   const read = (file: string) => {
@@ -26,7 +33,8 @@ function run(args: string[], files: Record<string, string>) {
     if (body === undefined) throw new Error(`ENOENT: ${file}`);
     return body;
   };
-  const code = main(args, { read, log: (line) => out.push(line), error: (line) => err.push(line), cwd: () => '/repo' });
+  const exists = (path: string) => here.includes(path);
+  const code = main(args, { read, exists, log: (line) => out.push(line), error: (line) => err.push(line), cwd: () => '/repo' });
   return { code, out, err };
 }
 
@@ -199,6 +207,49 @@ describe('main', () => {
     });
   });
 
+  const hostArgs = ['--group', 'desktop=chromium', '--list', 'list.json', '--report', 'run.json'];
+
+  it('names the tests of a report written in a container from its config file found here, at the repository root (shyden-labs/playwright-devices#93)', () => {
+    const container = {
+      'list.json': report(['chromium'], ['reads'], 'expected', 'chrome.spec.ts', '/repo/tests/e2e'),
+      'run.json': elsewhere('chrome.spec.ts', '/__w/site/site/tests/e2e', '/__w/site/site/playwright.config.ts'),
+    };
+    expect(run(hostArgs, container, ['/repo/playwright.config.ts'])).toEqual({ code: 0, out: ['one-suite: chromium: 1 tests'], err: [] });
+  });
+
+  it('finds a config in a sub-folder by the longest ending of its path that is here (shyden-labs/playwright-devices#93)', () => {
+    const nested = {
+      'list.json': report(['chromium'], ['reads'], 'expected', 'chrome.spec.ts', '/repo/apps/web/tests'),
+      'run.json': elsewhere('chrome.spec.ts', '/build/site/apps/web/tests', '/build/site/apps/web/playwright.config.ts'),
+    };
+    const here = ['/repo/playwright.config.ts', '/repo/web/playwright.config.ts', '/repo/apps/web/playwright.config.ts'];
+    expect(run(hostArgs, nested, here)).toEqual({ code: 0, out: ['one-suite: chromium: 1 tests'], err: [] });
+  });
+
+  it('fails naming the report, its rootDir and its config file when that config is not here (shyden-labs/playwright-devices#93)', () => {
+    const lost = {
+      'list.json': report(['chromium'], ['reads'], 'expected', 'chrome.spec.ts', '/repo/tests/e2e'),
+      'run.json': elsewhere('chrome.spec.ts', '/__w/site/site/tests/e2e', '/__w/site/site/playwright.config.ts'),
+    };
+    expect(run(hostArgs, lost)).toEqual({
+      code: 1,
+      out: [],
+      err: [
+        'one-suite: run.json was written outside this checkout (/repo): its rootDir is /__w/site/site/tests/e2e, and its config file /__w/site/site/playwright.config.ts is not found here by any ending of its path',
+      ],
+    });
+  });
+
+  it('fails the same way when a report written outside this checkout names no config file (shyden-labs/playwright-devices#93)', () => {
+    const bare = {
+      'list.json': report(['chromium'], ['reads'], 'expected', 'chrome.spec.ts', '/repo/tests/e2e'),
+      'run.json': elsewhere('chrome.spec.ts', '/__w/site/site/tests/e2e'),
+    };
+    expect(run(hostArgs, bare).err).toEqual([
+      'one-suite: run.json was written outside this checkout (/repo): its rootDir is /__w/site/site/tests/e2e, and it names no config file to find here',
+    ]);
+  });
+
   it('keeps the ids of a report that names no config.rootDir, and says so once for that file', () => {
     const bare = {
       'list.json': report(['chromium'], ['reads', 'taps'], 'expected', 'a.spec.ts', null),
@@ -233,6 +284,7 @@ describe('main', () => {
       error: (line) => {
         expect(line).toBe('one-suite: cannot read list.json: disk gone');
       },
+      exists: () => false,
       cwd: () => '/repo',
     });
     expect(code).toBe(1);
@@ -246,6 +298,11 @@ describe('main', () => {
 describe('defaultIo', () => {
   it('reads a file as text', () => {
     expect(JSON.parse(defaultIo.read('tests/fixtures/one-suite/android-playwright-report.json'))).toHaveProperty('suites');
+  });
+
+  it('says whether a path is on this machine', () => {
+    expect(defaultIo.exists('package.json')).toBe(true);
+    expect(defaultIo.exists('no-such-file.json')).toBe(false);
   });
 
   it("gives the process's own folder as the repository", () => {
