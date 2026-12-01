@@ -26,9 +26,11 @@ export interface MarkerPlace {
 /**
  * WebDriverAgent reports whole points and rounds a fractional rectangle
  * outward, adding up to a point at each edge: with the keyboard up the iPhone
- * Air read the marker as 100 by 102 (2026-11-20).
+ * Air read the marker as 100 by 102 (2026-11-20). The iPhone Duo simulator pads
+ * it by up to 3: 100 by 103 at every height tried, far from Safari's bar too
+ * (shyden-labs/playwright-devices#103, measured 2026-11-30).
  */
-const ROUNDING_POINTS = 2;
+const ROUNDING_POINTS = 3;
 
 export function screenMap(place: MarkerPlace, onScreen: Box) {
   if (Math.abs(onScreen.width - onScreen.height) > ROUNDING_POINTS) {
