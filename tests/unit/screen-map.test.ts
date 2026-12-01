@@ -26,9 +26,17 @@ describe('screenMap', () => {
     expect(map.centreOf({ x: 16, y: 355, width: 265, height: 44 })).toEqual({ x: 148.5, y: 442 });
   });
 
-  it('refuses a marker whose sides differ by more than that rounding (2 points), naming where it was read', () => {
-    expect(() => screenMap({ cssLeft: 0, cssTop: 0 }, { x: 0, y: 7, width: 100, height: 103 })).toThrow(
-      'the marker read back 100 by 103 points at (0, 7), not square: the page is zoomed or the marker is clipped',
+  it('allows the 3 points the iPhone Duo simulator pads the marker by', () => {
+    // Measured on the iPhone Duo simulator, 2026-11-30 (shyden-labs/playwright-devices#103): drawn at CSS top 503.14,
+    // listed 100 by 103 at (16, 502).
+    const map = screenMap({ cssLeft: 16, cssTop: 503.140625 }, { x: 16, y: 502, width: 100, height: 103 });
+
+    expect(map.centreOf({ x: 16, y: 503.140625, width: 265, height: 42 })).toEqual({ x: 148.5, y: 523 });
+  });
+
+  it('refuses a marker whose sides differ by more than that rounding (3 points), naming where it was read', () => {
+    expect(() => screenMap({ cssLeft: 0, cssTop: 0 }, { x: 0, y: 7, width: 100, height: 104 })).toThrow(
+      'the marker read back 100 by 104 points at (0, 7), not square: the page is zoomed or the marker is clipped',
     );
   });
 });
