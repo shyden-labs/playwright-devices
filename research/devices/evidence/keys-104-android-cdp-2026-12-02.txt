@@ -1,0 +1,8 @@
+run-journey: probing android-cdp-3b402284 with research/devices/probes/run-keys.ts
+
+Running 1 test using 1 worker
+
+keys probe: Tab -> the Android phone has no Tab key: its on-screen keyboard has none; move focus by a real tap instead
+  ✓  1 [android-cdp] › research/devices/probes/keys.probe.ts:8:1 › Space and a letter reach the page through the phone keyboard; Tab is refused by name (12.0s)
+
+  1 passed (13.2s)

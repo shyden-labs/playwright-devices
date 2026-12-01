@@ -1,0 +1,8 @@
+run-journey: probing iphone-00008150-000954D90A20401C with research/devices/probes/run-keys.ts
+
+Running 1 test using 1 worker
+
+keys probe: Tab -> the iPhone has no Tab key: its on-screen keyboard has none; move focus by a real tap instead
+  ✓  1 [iphone] › research/devices/probes/keys.probe.ts:8:1 › Space and a letter reach the page through the phone keyboard; Tab is refused by name (5.7s)
+
+  1 passed (7.0s)
