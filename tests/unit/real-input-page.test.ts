@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hasFocus, readPlace, realInputPage, type Place, type RealInput } from '../../src/devices/real-input-page.ts';
+import { hasFocus, readPlace, readView, realInputPage, type Place, type RealInput } from '../../src/devices/real-input-page.ts';
 import type { Box } from '../../src/devices/screen-map.ts';
 import type { ScreenPoint, WdaClock } from '../../src/devices/wda-client.ts';
 
@@ -94,6 +94,7 @@ function fakePage(
     keyboard: { type: () => Promise.resolve(), press: () => Promise.resolve() },
     mouse: { click: () => Promise.resolve() },
     touchscreen: { tap: () => Promise.resolve() },
+    evaluate: () => Promise.resolve(typeof view === 'function' ? view() : view),
   };
   return page as unknown as Page;
 }
@@ -444,12 +445,80 @@ describe('realInputPage', () => {
   it.each([
     ['locator fill', (page: Page) => page.getByLabel('Name').fill('x'), 'fill'],
     ['keyboard down', (page: Page) => page.keyboard.down('Shift'), 'keyboard.down'],
-    ['mouse', (page: Page) => page.mouse.click(1, 2), 'mouse.click'],
-    ['touchscreen', (page: Page) => page.touchscreen.tap(1, 2), 'touchscreen.tap'],
+    ['mouse move', (page: Page) => page.mouse.move(1, 2), 'mouse.move'],
   ])('refuses %s, which is not routed to real input yet, rather than fake it', (_name, act, method) => {
     const { page } = build();
 
     expect(() => act(page)).toThrow(`not routed to real input yet: ${method}`);
+  });
+});
+
+describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
+  it('makes mouse.click(x, y) one real tap at that page point, through the page-to-screen map', async () => {
+    const { calls, page } = build();
+
+    await page.mouse.click(120, 300);
+
+    expect(calls).toEqual(['wda tap 120,400']);
+  });
+
+  it('makes touchscreen.tap(x, y) the same real tap', async () => {
+    const { calls, page } = build();
+
+    await page.touchscreen.tap(5, 6);
+
+    expect(calls).toEqual(['wda tap 5,106']);
+  });
+
+  it('takes the point relative to what shows, as Playwright does, after the page has panned', async () => {
+    const { calls, page } = build(undefined, { left: 0, top: 200, width: 400, height: 300 });
+
+    await page.mouse.click(10, 250);
+
+    expect(calls).toEqual(['wda tap 10,350']);
+  });
+
+  it.each([
+    ['above', 10, -1],
+    ['below', 10, 801],
+    ['left of', -1, 10],
+    ['right of', 401, 10],
+  ])('refuses a point %s what shows, naming the point and what shows, and taps nothing', async (_where, x, y) => {
+    const { calls, page } = build();
+
+    await expect(page.mouse.click(x, y)).rejects.toThrow(`cannot tap page point (${x}, ${y}): outside what shows (x 0 to 400, y 0 to 800)`);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['a right click', { button: 'right' as const }],
+    ['a double click', { clickCount: 2 }],
+    ['a held click', { delay: 50 }],
+  ])('refuses %s, which one finger tap cannot make', async (_name, options) => {
+    const { calls, page } = build();
+
+    await expect(page.mouse.click(1, 2, options)).rejects.toThrow(
+      `not routed to real input yet: mouse.click with ${JSON.stringify(options)}`,
+    );
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('readView', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('reads the size of what shows from the visual viewport, which the keyboard shrinks', () => {
+    vi.stubGlobal('window', { innerWidth: 400, innerHeight: 800, visualViewport: { width: 400, height: 424 } });
+
+    expect(readView()).toEqual({ width: 400, height: 424 });
+  });
+
+  it('falls back to the window size where there is no visual viewport', () => {
+    vi.stubGlobal('window', { innerWidth: 400, innerHeight: 800, visualViewport: null });
+
+    expect(readView()).toEqual({ width: 400, height: 800 });
   });
 });
 
