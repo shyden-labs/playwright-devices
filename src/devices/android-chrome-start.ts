@@ -13,7 +13,7 @@ import type { WdaClock } from './wda-client.ts';
 import { realClock } from './clock.ts';
 
 const CHROME = 'com.android.chrome';
-const COMMAND_LINE = '/data/local/tmp/chrome-command-line';
+export const COMMAND_LINE = '/data/local/tmp/chrome-command-line';
 /** Playwright's Android launch flags that skip Chrome's first-run screen; the leading `_` stands for the program name. */
 const FIRST_RUN_FLAGS = '_ --disable-fre --no-default-browser-check --no-first-run';
 /** The socket appeared 452-528 ms after `am start` in 20 cold starts; 30 s leaves room for a busy phone. */
@@ -134,6 +134,20 @@ async function refuseFirstRunScreen(adb: Adb): Promise<void> {
 export async function stopChromeAfterPlaywright(adb: Adb): Promise<void> {
   await adb(['shell', 'am', 'force-stop', CHROME]);
   await adb(['shell', 'rm', '-f', COMMAND_LINE]);
+}
+
+/** The driver apps Playwright's Android support installs on the phone and leaves there after it closes. */
+export const PLAYWRIGHT_DRIVER = 'com.microsoft.playwright.androiddriver';
+export const PLAYWRIGHT_DRIVER_APPS = [PLAYWRIGHT_DRIVER, `${PLAYWRIGHT_DRIVER}.test`];
+
+/** Uninstalls the driver apps Playwright's Android support left on the phone, only those it lists. */
+export async function removePlaywrightDriver(adb: Adb): Promise<void> {
+  const listed = new Set(
+    (await adb(['shell', 'pm', 'list', 'packages', PLAYWRIGHT_DRIVER])).split('\n').map((line) => line.trim().replace(/^package:/, '')),
+  );
+  for (const app of PLAYWRIGHT_DRIVER_APPS.filter((name) => listed.has(name))) {
+    await adb(['shell', 'pm', 'uninstall', app]);
+  }
 }
 
 /** Refuses at once when Chrome is not the debug app: Playwright's Android launch would hang. */

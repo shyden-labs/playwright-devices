@@ -112,7 +112,9 @@ fi
 out=$evidence/$label-$stamp.txt
 print "run-journey: $label, route $route, output $out"
 set +e
-(cd $repo && JOURNEY_REPORT=$route $launcher npx playwright test --config playwright.devices.config.ts --project $project) 2>&1 | tee $out
+# tee ignores Ctrl-C, so the run's teardown (which removes what it put on the phone) can still write its output
+# (shyden-labs/playwright-devices#73).
+(cd $repo && JOURNEY_REPORT=$route $launcher npx playwright test --config playwright.devices.config.ts --project $project) 2>&1 | (trap '' INT; tee $out)
 result=${pipestatus[1]}
 set -e
 cp $repo/test-results/devices/$route.json $evidence/$label-$stamp.json

@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const execFile = vi.fn();
 vi.mock('node:child_process', () => ({ execFile }));
+const appendFile = vi.fn(() => Promise.resolve());
+const rm = vi.fn(() => Promise.resolve());
+vi.mock('node:fs/promises', () => ({ appendFile, rm }));
 const webkit = { connectOverCDP: vi.fn(() => Promise.resolve('safari')) };
 const chromium = { connectOverCDP: vi.fn(() => Promise.resolve('chrome')) };
 const android = { devices: vi.fn(() => Promise.resolve(['phone'])) };
@@ -12,6 +15,7 @@ const chromeStart = {
   startChromeCold: vi.fn(() => Promise.resolve('started')),
   requireChromeDebugApp: vi.fn(() => Promise.resolve()),
   stopChromeAfterPlaywright: vi.fn(() => Promise.resolve()),
+  removePlaywrightDriver: vi.fn(() => Promise.resolve()),
 };
 vi.mock('../../src/devices/android-chrome-start.ts', () => chromeStart);
 
@@ -103,6 +107,22 @@ describe('REAL_EFFECTS', () => {
     ]);
   });
 
+  it("removes the copied file from a simulator's runner container, and is quiet when it is already gone (shyden-labs/playwright-devices#73)", async () => {
+    answerNext(null, '/sim/Containers/Data/Application/ABC\n');
+    await REAL_EFFECTS.removeFromSimulator('SIM', 'org.example.WebDriverAgentRunner.xctrunner', '/project/files/brief.txt');
+    expect(execFile.mock.calls.map((call) => [call[0], ...(call[1] as string[])].join(' '))).toEqual([
+      'xcrun simctl get_app_container SIM org.example.WebDriverAgentRunner.xctrunner data',
+    ]);
+    expect(rm).toHaveBeenCalledWith('/sim/Containers/Data/Application/ABC/Documents/brief.txt', { force: true });
+  });
+
+  it('fails naming the file when the simulator cannot say where its runner is', async () => {
+    answerNext(new Error('exit 2'), '', 'No such file or directory');
+    await expect(REAL_EFFECTS.removeFromSimulator('SIM', 'r', '/project/files/brief.txt')).rejects.toThrow(
+      'could not remove /project/files/brief.txt from the simulator SIM: No such file or directory',
+    );
+  });
+
   it('fails naming the file when the simulator has no such runner', async () => {
     answerNext(new Error('exit 2'), '', 'No such file or directory');
     await expect(REAL_EFFECTS.copyToSimulator('SIM', 'r', '/project/files/brief.txt')).rejects.toThrow(
@@ -125,5 +145,19 @@ describe('REAL_EFFECTS', () => {
     expect(chromeStart.requireChromeDebugApp).toHaveBeenCalledWith(adb);
     await REAL_EFFECTS.stopChromeAfterPlaywright(adb);
     expect(chromeStart.stopChromeAfterPlaywright).toHaveBeenCalledWith(adb);
+    await REAL_EFFECTS.removePlaywrightDriver(adb);
+    expect(chromeStart.removePlaywrightDriver).toHaveBeenCalledWith(adb);
+  });
+
+  it('appends a line to a file through Node', async () => {
+    await REAL_EFFECTS.appendLine('/wda/list.txt', '/sdcard/Download/brief.txt');
+    expect(appendFile).toHaveBeenCalledWith('/wda/list.txt', '/sdcard/Download/brief.txt\n', 'utf8');
+  });
+
+  it("watches the screen dumps' folder through the phone's own adb (shyden-labs/playwright-devices#73)", async () => {
+    const adb = vi.fn(() => Promise.resolve(''));
+    const remove = await REAL_EFFECTS.dumpCacheRemover(adb);
+    await remove();
+    expect(adb).toHaveBeenCalledWith(['shell', 'rm', '-rf', '/data/local/tmp/dalvik-cache']);
   });
 });

@@ -62,8 +62,28 @@ describe('pressKey (shyden-labs/playwright-devices#67)', () => {
     await expect(client.pressKey('Escape')).rejects.toThrow(
       'the iPhone has no Escape key: its on-screen keyboard has none; close what Escape would close by a real tap instead',
     );
-    await expect(client.pressKey('Tab')).rejects.toThrow('no real key on the iPhone for "Tab"; keys routed: Enter');
+    await expect(client.pressKey('Tab')).rejects.toThrow(
+      'the iPhone has no Tab key: its on-screen keyboard has none; move focus by a real tap instead',
+    );
+    await expect(client.pressKey('F5')).rejects.toThrow('no real key on the iPhone for "F5"; keys routed: Enter, Space, a single letter');
     expect(wda.calls.filter((c) => c.path === '/session/s1/wda/keys')).toEqual([]);
+  });
+
+  it('presses Space and a letter on the on-screen keyboard (shyden-labs/playwright-devices#104)', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{ ELEMENT: 'kb' }], 'POST /session/s1/wda/keys': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.pressKey('Space');
+    await client.pressKey(' ');
+    await client.pressKey('a');
+    await client.pressKey('Z');
+
+    expect(wda.calls.filter((c) => c.path === '/session/s1/wda/keys').map((c) => c.body)).toEqual([
+      { value: [' '] },
+      { value: [' '] },
+      { value: ['a'] },
+      { value: ['Z'] },
+    ]);
   });
 });
 

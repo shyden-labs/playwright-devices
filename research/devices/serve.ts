@@ -36,10 +36,14 @@ export function journeyHosts(env: NodeJS.ProcessEnv, interfaces: NodeJS.Dict<Net
   return { listen: lan, url: lan };
 }
 
-/** Starts serving `htmlPath` where `journeyHosts` says, on a free port; answers the page's URL and how to stop. */
-export async function startJourneyServer(htmlPath: string): Promise<{ baseURL: string; close: () => Promise<void> }> {
+/**
+ * Serves the journey where `journeyHosts` says, on a free port, and answers the page's URL and how to
+ * stop. A desktop browser on the same machine passes `host` (loopback) to listen and open the page
+ * there instead (shyden-labs/playwright-devices#68).
+ */
+export async function startJourneyServer(htmlPath: string, host?: string): Promise<{ baseURL: string; close: () => Promise<void> }> {
   const html = await readFile(htmlPath, 'utf8');
-  const { listen, url } = journeyHosts(process.env, networkInterfaces());
+  const { listen, url } = host === undefined ? journeyHosts(process.env, networkInterfaces()) : { listen: host, url: host };
   const server = createServer((request, response) => {
     const { status, headers, body } = journeyResponse(request.url ?? '/', html);
     response.writeHead(status, headers).end(body);

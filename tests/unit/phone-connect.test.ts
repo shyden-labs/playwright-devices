@@ -63,6 +63,10 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
       calls.push(`copy ${file} to simulator ${udid} ${runnerId}`);
       return Promise.resolve();
     },
+    removeFromSimulator: (udid, runnerId, file) => {
+      calls.push(`remove ${file} from simulator ${udid} ${runnerId}`);
+      return Promise.resolve();
+    },
     startChrome: (_adb, port) => {
       calls.push(`start chrome on ${port}`);
       return Promise.resolve({
@@ -79,6 +83,21 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
     stopChromeAfterPlaywright: () => {
       calls.push('stop chrome after playwright');
       return Promise.resolve();
+    },
+    removePlaywrightDriver: () => {
+      calls.push('remove playwright driver');
+      return Promise.resolve();
+    },
+    appendLine: (file, line) => {
+      calls.push(`append ${line} to ${file}`);
+      return Promise.resolve();
+    },
+    dumpCacheRemover: () => {
+      calls.push('watch dump cache');
+      return Promise.resolve(() => {
+        calls.push('remove dump cache');
+        return Promise.resolve();
+      });
     },
     ...over,
   };
@@ -101,6 +120,8 @@ describe('connectPhone on the iPhone', () => {
     ]);
     await connection.disconnect();
     expect(closes.safari).toHaveBeenCalledOnce();
+    // Uninstalling the runner at the end of the run removes the document on a real iPhone.
+    expect(calls).toHaveLength(3);
   });
 
   it('uses the addresses and the Files folder the environment names', async () => {
@@ -125,6 +146,19 @@ describe('connectPhone on the iPhone', () => {
     const { effects } = fakeEffects(calls);
     await connectPhone('iphone', { ...env, IOS_SIMULATOR: '1' }, BASE, files, effects);
     expect(calls[0]).toBe('copy /project/files/brief.txt to simulator U org.example.WebDriverAgentRunner.xctrunner');
+  });
+
+  it("removes the document from a simulator's runner on disconnect, even when Safari will not close (shyden-labs/playwright-devices#73)", async () => {
+    const calls: string[] = [];
+    const safari = {
+      contexts: () => [{ pages: () => [fakePage()] }],
+      close: () => Promise.reject(new Error('gone')),
+    } as unknown as Browser;
+    const { effects } = fakeEffects(calls, { webkitOverCDP: () => Promise.resolve(safari) });
+    const connection = await connectPhone('iphone', { ...env, IOS_SIMULATOR: '1' }, BASE, files, effects);
+
+    await expect(connection.disconnect()).rejects.toThrow('gone');
+    expect(calls.at(-1)).toBe('remove /project/files/brief.txt from simulator U org.example.WebDriverAgentRunner.xctrunner');
   });
 
   it('fails naming IOS_UDID when the run did not set it', async () => {
@@ -176,14 +210,33 @@ describe('connectPhone on Android over CDP', () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     await connectPhone('android-cdp', env, BASE, files, effects);
-    expect(calls.slice(0, 3)).toEqual(['adbFor S', 'start chrome on 9230', 'chromium http://127.0.0.1:9230']);
+    expect(calls.slice(0, 4)).toEqual(['adbFor S', 'watch dump cache', 'start chrome on 9230', 'chromium http://127.0.0.1:9230']);
+  });
+
+  it('lists each staged file in the cleanup list start names, on both Android routes (shyden-labs/playwright-devices#73)', async () => {
+    for (const route of ['android-cdp', 'android-playwright']) {
+      const calls: string[] = [];
+      const { effects } = fakeEffects(calls);
+      await connectPhone(route, { ...env, PLAYWRIGHT_DEVICES_CLEANUP_LIST: '/wda/list.txt' }, BASE, files, effects);
+      expect(
+        calls.filter((call) => call.startsWith('append')),
+        route,
+      ).toEqual(['append /sdcard/Download/brief.txt to /wda/list.txt', 'append /sdcard/Pictures/photo.png to /wda/list.txt']);
+    }
+  });
+
+  it('lists nothing when start named no cleanup list', async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    await connectPhone('android-cdp', env, BASE, files, effects);
+    expect(calls.filter((call) => call.startsWith('append'))).toEqual([]);
   });
 
   it('uses the CDP port the environment names', async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     await connectPhone('android-cdp', { ...env, ANDROID_CDP_PORT: '9240' }, BASE, files, effects);
-    expect(calls.slice(1, 3)).toEqual(['start chrome on 9240', 'chromium http://127.0.0.1:9240']);
+    expect(calls.slice(2, 4)).toEqual(['start chrome on 9240', 'chromium http://127.0.0.1:9240']);
   });
 
   it('disconnects page, then browser, then stops Chrome, and stops Chrome even when the browser will not close', async () => {
@@ -194,7 +247,16 @@ describe('connectPhone on Android over CDP', () => {
 
     await expect(connection.disconnect()).rejects.toThrow('gone');
     expect(closes.page).toHaveBeenCalledOnce();
-    expect(calls.at(-1)).toBe('stop chrome');
+    expect(calls.slice(-2)).toEqual(['stop chrome', 'remove dump cache']);
+  });
+
+  it("notes the screen dumps' folder before starting Chrome, and removes it last on disconnect (shyden-labs/playwright-devices#73)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    const connection = await connectPhone('android-cdp', env, BASE, files, effects);
+    expect(calls.slice(0, 2)).toEqual(['adbFor S', 'watch dump cache']);
+    await connection.disconnect();
+    expect(calls.at(-1)).toBe('remove dump cache');
   });
 
   it('refuses when Chrome offers no browser context', async () => {
@@ -217,12 +279,21 @@ describe("connectPhone on Android through Playwright's own support", () => {
     const calls: string[] = [];
     const { effects, closes } = fakeEffects(calls);
     const connection = await connectPhone('android-playwright', env, BASE, files, effects);
-    expect(calls.slice(0, 2)).toEqual(['adbFor S', 'check debug app']);
+    expect(calls.slice(0, 3)).toEqual(['adbFor S', 'watch dump cache', 'check debug app']);
 
     await connection.disconnect();
     expect(closes.context).toHaveBeenCalledOnce();
     expect(closes.device).toHaveBeenCalledOnce();
-    expect(calls.at(-1)).toBe('stop chrome after playwright');
+    expect(calls.slice(-3)).toEqual(['stop chrome after playwright', 'remove playwright driver', 'remove dump cache']);
+  });
+
+  it("removes Playwright's driver apps from the phone even when closing the browser fails", async () => {
+    const calls: string[] = [];
+    const { effects, closes } = fakeEffects(calls);
+    closes.context.mockRejectedValueOnce(new Error('context gone'));
+    const connection = await connectPhone('android-playwright', env, BASE, files, effects);
+    await expect(connection.disconnect()).rejects.toThrow('context gone');
+    expect(calls.slice(-3)).toEqual(['stop chrome after playwright', 'remove playwright driver', 'remove dump cache']);
   });
 
   it('fails naming the serial when Playwright does not list the device', async () => {

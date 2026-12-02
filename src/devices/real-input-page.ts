@@ -29,7 +29,12 @@ export interface Place {
   view: { left: number; top: number; width: number; height: number };
 }
 
-/** Reads `element`'s place inside the page (passed to `locator.evaluate`). */
+/**
+ * Reads `element`'s place inside the page (passed to `locator.evaluate`). A client rect starts at the page's
+ * scroll position, so what shows starts `pageTop - scrollY` below it: on Chrome that is offsetTop, as its rects
+ * are relative to the layout viewport; on Safari 0, as its rects are relative to what shows and scrollY moves
+ * with it (iPhone 18 Pro simulator, shyden-labs/playwright-devices#101).
+ */
 export function readPlace(element: Element): Place {
   const rect = element.getBoundingClientRect();
   const visual = window.visualViewport;
@@ -38,8 +43,21 @@ export function readPlace(element: Element): Place {
     view:
       visual === null
         ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
-        : { left: visual.offsetLeft, top: visual.offsetTop, width: visual.width, height: visual.height },
+        : { left: visual.pageLeft - window.scrollX, top: visual.pageTop - window.scrollY, width: visual.width, height: visual.height },
   };
+}
+
+/** The size of what shows, in CSS pixels; run in the page by `page.evaluate`. */
+export function readView(): { width: number; height: number } {
+  const visual = window.visualViewport;
+  return visual === null ? { width: window.innerWidth, height: window.innerHeight } : { width: visual.width, height: visual.height };
+}
+
+/** `mouse.click`'s options that one finger tap can or cannot make. */
+interface MouseClickOptions {
+  button?: 'left' | 'right' | 'middle';
+  clickCount?: number;
+  delay?: number;
 }
 
 /** Whether `element` has focus in its page; run in the page by `locator.evaluate`. */
@@ -113,11 +131,6 @@ function refuse(method: string): () => never {
   };
 }
 
-/** An object whose every method is refused, naming `prefix.method`. */
-function refuseAll(prefix: string): object {
-  return new Proxy({}, { get: (_target, prop) => refuse(`${prefix}.${String(prop)}`) });
-}
-
 export function realInputPage(page: Page, { input, toScreen, baseURL, clock = realClock }: RealInputPageOptions): Page {
   /**
    * The target's box once two reads in a row agree, both the box and where what shows sits: a keyboard or a
@@ -184,9 +197,11 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
         `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}), after ${MAX_DRAGS} finger drags`,
       );
     }
-    const x = view.left + view.width / 2;
-    const near = view.top + view.height * DRAG_NEAR;
-    const far = view.top + view.height * DRAG_FAR;
+    // Relative to what shows, as every toScreen takes boxes: aimed from the page's own top, each drag after
+    // a pan landed that far low, under the keyboard (pixel_tablet emulator, shyden-labs/playwright-devices#101).
+    const x = view.width / 2;
+    const near = view.height * DRAG_NEAR;
+    const far = view.height * DRAG_FAR;
     // Below what shows: the finger pushes the page up; above: down.
     const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
     const from = await screenAt(x, fromY);
@@ -253,11 +268,37 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
     },
   );
 
+  /**
+   * One real tap at a point of what shows, in Playwright's viewport coordinates, which `toScreen` takes too
+   * (shyden-labs/playwright-devices#118). A point outside what shows cannot be touched, so it fails naming both.
+   */
+  async function tapPoint(x: number, y: number): Promise<void> {
+    const { width, height } = await page.evaluate(readView);
+    if (x < 0 || y < 0 || x > width || y > height) {
+      throw new Error(`cannot tap page point (${x}, ${y}): outside what shows (x 0 to ${width}, y 0 to ${height})`);
+    }
+    await input.tapAt(await screenAt(x, y));
+  }
+
+  /** `mouse.click` as one finger tap: a right, double or held click is refused, not faked. */
+  async function click(x: number, y: number, options: MouseClickOptions = {}): Promise<void> {
+    const { button = 'left', clickCount = 1, delay = 0 } = options;
+    if (button !== 'left' || clickCount !== 1 || delay !== 0) {
+      throw new Error(`not routed to real input yet: mouse.click with ${JSON.stringify(options)}`);
+    }
+    await tapPoint(x, y);
+  }
+
+  const mouse = new Proxy({}, { get: (_target, prop) => (prop === 'click' ? click : refuse(`mouse.${String(prop)}`)) });
+  // Playwright's touchscreen has only tap.
+  const touchscreen = { tap: tapPoint };
+
   return new Proxy(page, {
     get(target, prop, receiver) {
       if (prop === 'goto') return (url: string, options?: object) => target.goto(new URL(url, baseURL).href, options);
       if (prop === 'keyboard') return keyboard;
-      if (prop === 'mouse' || prop === 'touchscreen') return refuseAll(prop);
+      if (prop === 'mouse') return mouse;
+      if (prop === 'touchscreen') return touchscreen;
       const value: unknown = Reflect.get(target, prop, receiver);
       if (typeof prop === 'string' && LOCATOR_MAKERS.has(prop)) {
         return (...args: unknown[]) => wrapLocator((value as (...a: unknown[]) => Locator).apply(target, args));

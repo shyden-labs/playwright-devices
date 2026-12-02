@@ -4,6 +4,8 @@
  * project's command against it, and stops everything it started, pass, fail
  * or Ctrl-C. Every wait has a ceiling and fails naming what it waited for.
  */
+import { COMMAND_LINE, PLAYWRIGHT_DRIVER, PLAYWRIGHT_DRIVER_APPS } from '../android-chrome-start.ts';
+import { DUMP_CACHE, indexCommand } from '../android-native.ts';
 import type { Spawned, Spawner } from './spawner.ts';
 
 export interface StartOptions {
@@ -27,8 +29,25 @@ const IWDP = 'http://127.0.0.1:9222';
 const WDA_CEILING_S = 180;
 const IWDP_CEILING_S = 30;
 const POLL_MS = 1_000;
+/** Safari's tab menu and its confirmation showed within about a second of the tap (iPhone Air, 2026-11-29). */
+const MENU_CEILING_S = 5;
+const SAFARI = 'com.apple.mobilesafari';
+/**
+ * WebDriverAgent relaunches Safari for its session, then waits up to 10 s for it to settle: measured 2026-11-29,
+ * 2.5 s and 1.4 s, and once past the 2 s request ceiling (shyden-labs/playwright-devices#76).
+ */
+const SAFARI_SESSION_CEILING_MS = 20_000;
+/** The long-pressed tab button's menu always offers "New Tab"; it shows the menu is up. */
+const TAB_MENU = "label == 'New Tab' AND type == 'XCUIElementTypeButton'";
+/** With two tabs "Close Both Tabs", with more "Close All N Tabs"; the confirmation repeats the label. */
+const CLOSE_ALL = "(label BEGINSWITH 'Close All' OR label == 'Close Both Tabs') AND type == 'XCUIElementTypeButton'";
 /** The exit code a shell gives a command stopped by Ctrl-C. */
 const INTERRUPTED = 130;
+/**
+ * How long a test command may take to finish its teardown after Ctrl-C. The teardown removes what the run put on
+ * the phone and needs the phone's side running (shyden-labs/playwright-devices#73).
+ */
+const TEARDOWN_CEILING_S = 60;
 /** The exit code for a phone side that could not start. */
 const NOT_STARTED = 2;
 
@@ -78,7 +97,16 @@ async function runnerId(spawner: Spawner, wdaDir: string): Promise<string> {
 /** A run of the phone side: what it started, stopped in reverse at the end. */
 function session(options: StartOptions, spawner: Spawner) {
   const started: Spawned[] = [];
+  // The runner xcodebuild installs on the iPhone, once it may have: removed when the run ends, and the copied file with it (shyden-labs/playwright-devices#73).
+  let installedRunner: string | undefined;
   const log = (name: string) => `${options.logDir}/${name}-${options.stamp}.log`;
+
+  /** Uninstalls the runner, saying so when the phone refuses: a run leaves no app on the phone. */
+  async function removeRunner(runner: string): Promise<void> {
+    const { code, stderr } = await spawner.run('xcrun', ['devicectl', 'device', 'uninstall', 'app', '--device', options.id, runner]);
+    if (code !== 0)
+      spawner.print(`playwright-devices: could not remove the WebDriverAgent runner ${runner} from ${options.id}: ${stderr.trim()}`);
+  }
 
   function spawn(command: string, args: string[], name: string): Spawned {
     const process = spawner.spawn(command, args, { logFile: log(name) });
@@ -87,18 +115,80 @@ function session(options: StartOptions, spawner: Spawner) {
   }
 
   /** Waits for `url` to answer with `pattern`, failing at `ceilingS` naming `what`; `stopped` fails it sooner. */
-  async function waitFor(url: string, pattern: string, ceilingS: number, what: string, stopped?: () => Promise<void>): Promise<void> {
+  /** Asks `url` every second until its answer holds `pattern`, and answers that body. */
+  async function waitFor(url: string, pattern: string, ceilingS: number, what: string, stopped?: () => Promise<void>): Promise<string> {
     const deadline = spawner.now() + ceilingS * 1_000;
     // Each look waits for the one before: a recursive wait, not a loop.
-    const look = async (): Promise<void> => {
+    const look = async (): Promise<string> => {
       if (options.signal.aborted) throw new Interrupted();
       await stopped?.();
-      if ((await spawner.request('GET', url))?.includes(pattern) === true) return;
+      const body = await spawner.request('GET', url);
+      if (body?.includes(pattern) === true) return body;
       if (spawner.now() >= deadline) throw new NotStarted(`${what} did not answer at ${url} within ${ceilingS} s`);
       await spawner.sleep(POLL_MS);
-      await look();
+      return look();
     };
-    await look();
+    return look();
+  }
+
+  /** The element a WebDriverAgent lookup found, or undefined when it found none. */
+  async function element(session: string, using: string, value: string): Promise<string | undefined> {
+    const answer = await spawner.request('POST', `${session}/element`, { using, value });
+    return answer === null ? undefined : (JSON.parse(answer) as { value?: { ELEMENT?: string } }).value?.ELEMENT;
+  }
+
+  /** Looks for an element every second until it shows, failing at the ceiling with `failure`. */
+  async function shown(session: string, value: string, failure: string): Promise<string> {
+    const deadline = spawner.now() + MENU_CEILING_S * 1_000;
+    // Each look waits for the one before: a recursive wait, not a loop.
+    const look = async (): Promise<string> => {
+      const found = await element(session, 'predicate string', value);
+      if (found !== undefined) return found;
+      if (spawner.now() >= deadline) throw new NotStarted(failure);
+      await spawner.sleep(POLL_MS);
+      return look();
+    };
+    return look();
+  }
+
+  /**
+   * Closes every Safari tab through its own tab menu: Playwright's connect waits for every tab Safari lists, and a
+   * background tab never answers, so two tabs hung the start for 30 s (shyden-labs/playwright-devices#76).
+   */
+  async function closeSafariTabs(): Promise<void> {
+    const opened = await spawner.request(
+      'POST',
+      `${WDA}/session`,
+      { capabilities: { alwaysMatch: { bundleId: SAFARI } } },
+      SAFARI_SESSION_CEILING_MS,
+    );
+    if (opened === null) {
+      throw new NotStarted(`WebDriverAgent opened no Safari session at ${WDA}/session, so the tabs open before the run cannot be closed`);
+    }
+    const session = `${WDA}/session/${(JSON.parse(opened) as { sessionId: string }).sessionId}`;
+    try {
+      const tabs = await element(session, 'accessibility id', 'TabOverviewButton');
+      if (tabs === undefined) {
+        throw new NotStarted('Safari shows no tab button (TabOverviewButton), so the tabs open before the run cannot be closed');
+      }
+      await spawner.request('POST', `${session}/wda/element/${tabs}/touchAndHold`, { duration: 1.2 });
+      await shown(
+        session,
+        TAB_MENU,
+        `Safari's tab menu (New Tab) did not show within ${MENU_CEILING_S} s of a long press on its tab button`,
+      );
+      // One tab: the menu offers no "Close All", and the home screen puts it away.
+      const closeAll = await element(session, 'predicate string', CLOSE_ALL);
+      if (closeAll !== undefined) {
+        await spawner.request('POST', `${session}/element/${closeAll}/click`);
+        await spawner.sleep(POLL_MS);
+        const confirm = await shown(session, CLOSE_ALL, `Safari's confirmation to close all tabs did not show within ${MENU_CEILING_S} s`);
+        await spawner.request('POST', `${session}/element/${confirm}/click`);
+      }
+      await spawner.request('POST', `${WDA}/wda/homescreen`);
+    } finally {
+      await spawner.request('DELETE', session);
+    }
   }
 
   async function startIphone(): Promise<NodeJS.ProcessEnv> {
@@ -107,6 +197,7 @@ function session(options: StartOptions, spawner: Spawner) {
     await checkPortRule(spawner);
     const runner = await runnerId(spawner, options.wdaDir);
     spawn('iproxy', ['8100', '8100', '-u', udid], 'iproxy');
+    installedRunner = runner;
     const wda = spawn(
       'xcodebuild',
       ['test-without-building', '-project', `${options.wdaDir}/src/WebDriverAgent.xcodeproj`, '-scheme', 'WebDriverAgentRunner'].concat([
@@ -128,6 +219,7 @@ function session(options: StartOptions, spawner: Spawner) {
       const because = reason === undefined ? '' : `: ${reason}`;
       throw new NotStarted(`WebDriverAgent stopped (exit ${wdaExit}) before it answered${because}; log: ${log('wda')}`);
     });
+    await closeSafariTabs();
     spawn('ios_webkit_debug_proxy', ['-c', `${udid}:9222`], 'iwdp');
     // Safari shows in the proxy only with a tab open; the test drives this one.
     const opened = await spawner.request('POST', `${WDA}/session`, { capabilities: {} });
@@ -135,8 +227,52 @@ function session(options: StartOptions, spawner: Spawner) {
     const { sessionId } = JSON.parse(opened) as { sessionId: string };
     await spawner.request('POST', `${WDA}/session/${sessionId}/url`, { url: 'http://127.0.0.1:9/' });
     await spawner.request('DELETE', `${WDA}/session/${sessionId}`);
-    await waitFor(`${IWDP}/json`, 'webSocketDebuggerUrl', IWDP_CEILING_S, 'ios_webkit_debug_proxy (a Safari tab)');
+    const tabList = await waitFor(`${IWDP}/json`, 'webSocketDebuggerUrl', IWDP_CEILING_S, 'ios_webkit_debug_proxy (a Safari tab)');
+    const listed = (JSON.parse(tabList) as unknown[]).length;
+    if (listed > 1) {
+      throw new NotStarted(
+        `Safari lists ${listed} tabs through the proxy; Playwright's connect waits for every tab and a background one never answers, so the run needs exactly one`,
+      );
+    }
     return { PLAYWRIGHT_DEVICES_TARGET: 'iphone', IOS_UDID: udid, IOS_RUNNER_ID: runner };
+  }
+
+  /** The list a run's Android session writes each file it puts on the phone to, one path a line. */
+  const cleanupList = `${options.wdaDir}/cleanup-android-${options.id}.txt`;
+  let androidReady = false;
+
+  /** One adb call on the phone; false, naming `what`, when the phone did not do it. */
+  async function onPhone(args: string[], what: string): Promise<boolean> {
+    const { code, stderr } = await spawner.run('adb', ['-s', options.id, 'shell', ...args]);
+    if (code === 0) return true;
+    spawner.print(`playwright-devices: could not remove ${what} from ${options.id}: ${stderr.trim()}; the next start tries again`);
+    return false;
+  }
+
+  /**
+   * Removes from the Android phone what a run put there, read from the cleanup list, and what every run makes: the
+   * screen dumps' cache, Chrome's flags file and Playwright's driver apps. Playwright cuts a test's own teardown at
+   * its first wait after Ctrl-C (measured 2026-11-29), so this runs outside the test process, before the command
+   * (what a crashed run left) and after it (shyden-labs/playwright-devices#73). The list goes only when all went.
+   */
+  async function cleanAndroid(): Promise<void> {
+    const listed = (await spawner.readFile(cleanupList).catch(() => ''))
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '');
+    let removed = true;
+    for (const path of listed) {
+      removed = (await onPhone(['rm', '-f', path], path)) && removed;
+      await spawner.run('adb', ['-s', options.id, ...indexCommand(path)]);
+    }
+    removed = (await onPhone(['rm', '-rf', DUMP_CACHE, COMMAND_LINE], `${DUMP_CACHE} and ${COMMAND_LINE}`)) && removed;
+    const { stdout } = await spawner.run('adb', ['-s', options.id, 'shell', 'pm', 'list', 'packages', PLAYWRIGHT_DRIVER]);
+    const drivers = stdout
+      .split('\n')
+      .map((line) => line.trim().replace(/^package:/, ''))
+      .filter((app) => PLAYWRIGHT_DRIVER_APPS.includes(app));
+    for (const app of drivers) removed = (await onPhone(['pm', 'uninstall', app], app)) && removed;
+    if (removed) await spawner.run('rm', ['-f', cleanupList]);
   }
 
   async function startAndroid(): Promise<NodeJS.ProcessEnv> {
@@ -144,7 +280,9 @@ function session(options: StartOptions, spawner: Spawner) {
     if (!stdout.split('\n').includes(`${options.id}\tdevice`)) {
       throw new NotStarted(`adb lists no device ${options.id} ready: plug it in and allow USB debugging`);
     }
-    return { PLAYWRIGHT_DEVICES_TARGET: 'android', ANDROID_SERIAL: options.id };
+    androidReady = true;
+    await cleanAndroid();
+    return { PLAYWRIGHT_DEVICES_TARGET: 'android', ANDROID_SERIAL: options.id, PLAYWRIGHT_DEVICES_CLEANUP_LIST: cleanupList };
   }
 
   async function runCommand(env: NodeJS.ProcessEnv): Promise<number> {
@@ -161,7 +299,26 @@ function session(options: StartOptions, spawner: Spawner) {
     });
     const outcome = await Promise.race([child.exited, interrupted]);
     if (outcome !== 'interrupted') return outcome;
+    let finished = false;
+    void child.exited.then(() => {
+      finished = true;
+    });
     child.kill('SIGINT');
+    const deadline = spawner.now() + TEARDOWN_CEILING_S * 1_000;
+    // Each look waits for the one before: a recursive wait, not a loop.
+    const teardown = async (): Promise<void> => {
+      if (finished) return;
+      if (spawner.now() >= deadline) {
+        spawner.print(
+          `playwright-devices: ${options.command.join(' ')} was still running ${TEARDOWN_CEILING_S} s after Ctrl-C, so it was stopped`,
+        );
+        child.kill('SIGKILL');
+        return;
+      }
+      await spawner.sleep(POLL_MS);
+      return teardown();
+    };
+    await teardown();
     return INTERRUPTED;
   }
 
@@ -176,6 +333,8 @@ function session(options: StartOptions, spawner: Spawner) {
         return NOT_STARTED;
       } finally {
         for (const process of started.reverse()) process.kill('SIGTERM');
+        if (installedRunner !== undefined) await removeRunner(installedRunner);
+        if (androidReady) await cleanAndroid();
       }
     },
   };

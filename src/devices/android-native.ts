@@ -26,6 +26,22 @@ const POLL_MS = 250;
 /** The same ceiling as iOS's native pickers: the slowest measured opened in 26 s. */
 const NATIVE_CEILING_MS = 60_000;
 
+/**
+ * The folder Android's runtime makes for `uiautomator`, which the screen dumps run (measured on the OPPO CPH2653,
+ * 2026-11-29: one bare dump created it, an empty arm64 folder of 7 KB, and nothing removed it).
+ */
+export const DUMP_CACHE = '/data/local/tmp/dalvik-cache';
+
+/**
+ * Answers what removes the screen dumps' folder when a run ends: always, since a crashed or stopped run leaves it for
+ * the next (shyden-labs/playwright-devices#73).
+ */
+export function dumpCacheRemover(adb: Adb): Promise<() => Promise<void>> {
+  return Promise.resolve(async () => {
+    await adb(['shell', 'rm', '-rf', DUMP_CACHE]);
+  });
+}
+
 /** Chrome's page area, under its toolbar (measured on the OnePlus CPH2653, Chrome 157, 2026-11-20). */
 export const PAGE_AREA_ID = 'com.android.chrome:id/compositor_view_holder';
 
@@ -35,18 +51,21 @@ export const PAGE_AREA_ID = 'com.android.chrome:id/compositor_view_holder';
  */
 export const ACCESSORY_BAR_ID = 'com.android.chrome:id/accessory_bar_contents';
 
-/** Chrome's page area in `screen`, cut off at the accessory bar's top when the bar covers its bottom. */
 /**
  * Chrome's keyboard accessory view: it starts 16 px above its bar's contents and takes the touches there,
  * so a tap in that strip reaches Chrome, not the page (pixel_tablet emulator, run 45040015654).
  */
 export const ACCESSORY_VIEW_ID = 'com.android.chrome:id/keyboard_accessory';
 
+/**
+ * Chrome's page area in `screen`, ending at the accessory bar's top when the bar lies inside it (OPPO CPH2653,
+ * shyden-labs/playwright-devices#77), with where the accessory view starts taking the touches.
+ */
 function pageAreaIn(screen: string): PageArea | undefined {
   const whole = rectOfResourceId(screen, PAGE_AREA_ID);
   if (whole === undefined) return undefined;
   const bar = rectOfResourceId(screen, ACCESSORY_BAR_ID);
-  const area = bar === undefined || bar.y >= whole.y + whole.height ? whole : { ...whole, height: bar.y - whole.y };
+  const area = bar === undefined || bar.y <= whole.y || bar.y >= whole.y + whole.height ? whole : { ...whole, height: bar.y - whole.y };
   const view = rectOfResourceId(screen, ACCESSORY_VIEW_ID);
   if (view === undefined || view.y >= area.y + area.height) return area;
   return { ...area, coveredFrom: view.y };
@@ -59,7 +78,12 @@ const PAGE_AREA_CEILING_MS = 5_000;
 const KEY_EVENTS = new Map([
   ['Enter', 'KEYCODE_ENTER'],
   ['Escape', 'KEYCODE_ESCAPE'],
+  ['Space', 'KEYCODE_SPACE'],
+  [' ', 'KEYCODE_SPACE'],
 ]);
+
+/** One letter, as Playwright names its key: typed through the input service, which shifts a capital. */
+const LETTER = /^[a-zA-Z]$/;
 
 /** Printable ASCII: all `adb shell input text` can type. */
 const TYPABLE = /^[\x20-\x7e]*$/;
@@ -155,11 +179,22 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
       await adb(['shell', 'input', 'text', inputTextArgument(text)]);
     },
 
-    /** Presses a key as Android's own key event (shyden-labs/playwright-devices#67); a key with none routed is refused, naming it. */
+    /**
+     * Presses a key as Android's own key event (shyden-labs/playwright-devices#67): Enter, Escape and Space; a single
+     * letter goes through the input service (shyden-labs/playwright-devices#104). Tab, which the on-screen keyboard
+     * lacks, and any key with none routed are refused, naming it, with nothing sent.
+     */
     async pressKey(key: string): Promise<void> {
+      if (LETTER.test(key)) {
+        await adb(['shell', 'input', 'text', inputTextArgument(key)]);
+        return;
+      }
+      if (key === 'Tab') {
+        throw new Error('the Android phone has no Tab key: its on-screen keyboard has none; move focus by a real tap instead');
+      }
       const code = KEY_EVENTS.get(key);
       if (code === undefined) {
-        throw new Error(`no key event routed for "${key}" on Android; keys routed: ${[...KEY_EVENTS.keys()].join(', ')}`);
+        throw new Error(`no key event routed for "${key}" on Android; keys routed: Enter, Escape, Space, a single letter`);
       }
       await adb(['shell', 'input', 'keyevent', code]);
     },
@@ -282,13 +317,23 @@ export async function androidClosePicker(screen: AndroidScreen): Promise<void> {
 }
 
 /** Asks the media scanner to index `path`, so the pickers list it. Assumed on Android 16 until the phone run measures it. */
-function indexCommand(path: string): string[] {
+export function indexCommand(path: string): string[] {
   return ['shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', `file://${path}`];
 }
 
-/** Pushes `localPath` into `folder` on the phone and has it indexed; answers the cleanup that removes it again. */
-export async function stageAndroidFile(adb: Adb, localPath: string, folder: string): Promise<() => Promise<void>> {
+/**
+ * Pushes `localPath` into `folder` on the phone and has it indexed; answers the cleanup that removes it again. The
+ * path goes to `record` first, `start`'s cleanup list, so a run stopped at any point is still cleaned
+ * (shyden-labs/playwright-devices#73).
+ */
+export async function stageAndroidFile(
+  adb: Adb,
+  localPath: string,
+  folder: string,
+  record: (path: string) => Promise<void> = () => Promise.resolve(),
+): Promise<() => Promise<void>> {
   const onPhone = `${folder}/${basename(localPath)}`;
+  await record(onPhone);
   await adb(['push', localPath, onPhone]);
   // adb push keeps the checkout's time, and the Files picker's Recent list shows newer files only: on the
   // OnePlus (2026-11-24) a 3-day-old copy never showed. Dated now, it is the newest.

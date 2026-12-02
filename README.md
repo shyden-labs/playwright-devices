@@ -78,7 +78,7 @@ test('a brief is attached', async ({ page, nativeChooseFile }) => {
 });
 ```
 
-`click` and `tap` on a locator become a real tap at its place on the screen, and `page.keyboard.type` becomes real keys. `nativeChoose(option)`, `nativeChooseFile()` and `nativeChoosePhoto()` work the phone's own pickers, and `fingerScroll()` swipes with one finger. Every read and assertion goes to the real page. Input that is not routed yet (`fill`, `press`, `hover`, `selectOption`, `setInputFiles` and the like) fails with `not routed to real input yet: <method>` and never falls back to synthetic events. The pickers offer the files in `phoneFiles` (`test.use({ phoneFiles: { document, photo } })`, absolute paths), by default a small text file and photo shipped with the package. On the iPhone, `nativeChoosePhoto` picks the Photo Library's first photo, so `photo` is used on Android only. The one-suite group for these projects is `phoneGroup()`.
+`click` and `tap` on a locator become a real tap at its place on the screen, first dragging the page by finger until the target shows when it is off the screen or under the keyboard. `page.mouse.click(x, y)` and `page.touchscreen.tap(x, y)` become one real tap at that point of what shows (Playwright's own viewport coordinates); a point outside what shows fails naming it, and so do a right, double or held click, which one finger tap cannot make. `page.keyboard.type` becomes real keys, and `pressSequentially(text)` taps the field and types the text. `check()`, `uncheck()` and `setChecked()` tap a box once, only when it is not already so, and fail by name if the tap did not change it. `keyboard.press(key)`, and `press(key)` on a locator that already has focus, press the phone's own key: Enter, Space and single letters on both phones, and Escape on Android too (the iPhone's keyboard has no Escape key); Tab, which neither on-screen keyboard has, and any other key fail by name. `nativeChoose(option)`, `nativeChooseFile()` and `nativeChoosePhoto()` work the phone's own pickers, and `fingerScroll()` swipes with one finger. Every read and assertion goes to the real page. Input that is not routed yet (`fill`, `hover`, `selectOption`, `setInputFiles` and the like) fails with `not routed to real input yet: <method>` and never falls back to synthetic events. The pickers offer the files in `phoneFiles` (`test.use({ phoneFiles: { document, photo } })`, absolute paths), by default a small text file and photo shipped with the package. On the iPhone, `nativeChoosePhoto` picks the Photo Library's first photo, so `photo` is used on Android only. The one-suite group for these projects is `phoneGroup()`.
 
 Run the tests through `playwright-devices start`, which starts the phone's side, runs the command, and stops everything it started, whether the tests pass, fail or are stopped with Ctrl-C:
 
@@ -88,6 +88,14 @@ npx playwright-devices start android <serial> -- npx playwright test --project a
 ```
 
 A phone project run without `start`, or under `start` for the other phone, fails at once, naming both.
+
+The same spec also runs on the desktop browsers (shyden-labs/playwright-devices#68): list `...desktopProjects()` beside `...phoneProjects()` in one config, and every test, file and total stays the same across both groups. On a desktop project nothing is connected and no `start` is needed. `page` is Playwright's own page, whose input is already real there, and a `tap` on a locator is a click (a desktop browser has no touch). Each phone step becomes its desktop equivalent:
+
+- `nativeChooseFile()` and `nativeChoosePhoto()` set `phoneFiles`' document or photo in the file chooser that the test's previous click opened, waiting up to 60 s for it to open.
+- `nativeChoose(option)` moves through the focused `<select>` with the arrow keys, then presses Enter.
+- `fingerScroll()` turns the mouse wheel over the middle of the page.
+
+Each phone project also gets Playwright's own page, unused there: one headless browser per worker (0.3 to 1.6 s to start and about 200 MB of memory) and 0.13 to 0.2 s per test, measured on the Mac that drives the phones, 27 November 2026.
 
 ### Setting up the Mac once
 
@@ -106,6 +114,20 @@ A phone project run without `start`, or under `start` for the other phone, fails
 - iPhone: Developer Mode on, this Mac trusted, Settings > Developer > Enable UI Automation on, and the phone unlocked for the run.
 - Android phone: developer options and USB debugging on, this Mac allowed, and for the `android-playwright` route, Chrome chosen in developer options > Select debug app with "Wait for debugger" off.
 
+### What a run puts on a phone, and what removes it
+
+Every run removes what it put on a phone when it ends, whether it passes, fails or is stopped with Ctrl-C or SIGTERM to `playwright-devices start` (shyden-labs/playwright-devices#73). After Ctrl-C, Playwright cuts a test's own teardown at its first wait, so the Android cleanup runs in `start`, outside the test process: the session lists each file it puts on the phone in a file `start` names (`PLAYWRIGHT_DEVICES_CLEANUP_LIST`), and `start` removes everything on that list after the test command ends, and again before the next run starts if a crash left a list behind. Nothing else on the phone is touched: no browser data is cleared.
+
+| Phone | What the run puts there | What removes it |
+| --- | --- | --- |
+| iPhone | The WebDriverAgent runner app, and the document copied into it for the file picker | `start` uninstalls the runner when the run ends, and also when a start fails after installing it |
+| iPhone | Its own Safari tab | The next run closes every Safari tab before it opens its own (shyden-labs/playwright-devices#76) |
+| iOS Simulator (`IOS_SIMULATOR=1`) | The document copied into the runner's Documents for the file picker | The session removes it when the test ends, even when Safari will not close; a copy that Ctrl-C or a crash left behind is replaced by the next run's copy, which has the same name |
+| Android | The document in `/sdcard/Download` and the photo in `/sdcard/Pictures`, each indexed for the pickers | Listed before they are pushed; the session deletes both when the test ends, and `start` deletes whatever is still listed, updating the index |
+| Android | `/data/local/tmp/dalvik-cache`, made by `uiautomator`, which reads the screen | `start` removes it before and after every run |
+| Android | `/data/local/tmp/chrome-command-line` and the DevTools port forward (CDP route) | Removed when Chrome is stopped; `start` removes the file before and after every run |
+| Android | Playwright's two driver apps (`android-playwright` route) | Uninstalled when the route disconnects, and by `start` if still installed |
+
 ## Installing it in a project
 
 The one-suite checks (shyden-labs/playwright-devices#16) and the desktop browsers are published to npm as `@shyden-labs/playwright-devices`, compiled to JavaScript with their types.
@@ -113,7 +135,9 @@ The one-suite checks (shyden-labs/playwright-devices#16) and the desktop browser
 1. `npm install --save-dev --save-exact @shyden-labs/playwright-devices`. It needs `@playwright/test` 1.65.1 or later in the project, and runs no install script.
 2. Count each test's assertions per target with the reporter, next to the JSON reporter: `reporter: [['json'], ['@shyden-labs/playwright-devices/assertion-counter', { outputFile: '<target>-assertions.json', unnamedTarget: '<target>' }]]` (`unnamedTarget` names a run whose project has no name, such as a device run).
 3. Check the runs: `npx one-suite --group phones=<targets> --group desktop=<targets> --list <list.json>[=<target>] --report <report.json>[=<target>] --assertions <assertions.json>`. It prints one total per target and every problem, and exits 1 on any problem. Write the `--list` JSON outside any folder the run empties when it starts (such as Playwright's `outputDir`, or one a global setup clears): it is written before the run, so the run would delete it before `one-suite` reads it.
-4. In code: `import { checkOneSuite, testsByTarget } from '@shyden-labs/playwright-devices'`, and `desktopProjects` and `desktopGroup` from `@shyden-labs/playwright-devices/desktop`.
+   Each test is named by its spec file's path from the folder `one-suite` runs in (the repository), read from each report's `config.rootDir`, so configs that keep their tests in different folders still name a test alike. A report written in another checkout (a container, another machine) names that checkout's paths, so `one-suite` finds the report's `config.configFile` here by the longest ending of its path and names the tests from there; if the config file is not found, it fails naming the report (shyden-labs/playwright-devices#93). The assertion counter names tests the same way. A report with no `config.rootDir` keeps the names its own config gives, and `one-suite` says so (shyden-labs/playwright-devices#85).
+   A test that runs in one group only carries that group's tag (`@phones`, `@desktop`) and a `group-only` annotation giving the reason. The reason must name an input or feature that differs by device, one of these words (whole words, any case; `*` takes any ending): keyboard, key press, shortcut, mouse, wheel, hover, pointer, cursor, touch, tap, swipe, pinch, finger, orientation, rotat\*, portrait, landscape, fullscreen, full screen, file picker, download, back button, back key, safe area, notch, vibrat\*, camera, print\*. So "flaky on the laptop" excuses nothing (Shyden's ruling, 2026-11-29; shyden-labs/playwright-devices#88).
+4. In code: `import { checkOneSuite, repoFolder, testsByTarget } from '@shyden-labs/playwright-devices'`, and `desktopProjects` and `desktopGroup` from `@shyden-labs/playwright-devices/desktop`. Name each report's tests from the repository, as the assertion counter does: `testsByTarget(report, target, repoFolder(process.cwd(), report.config.rootDir))`. Without the folder, a config that keeps its tests in a subfolder names them `golden-log.spec.ts` where the counter writes `tests/e2e/golden-log.spec.ts`, and every test fails with `counted no assertions` (shyden-labs/playwright-devices#109).
 
 ### Publishing a version
 

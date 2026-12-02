@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { requireChromeDebugApp, startChromeCold, stopChromeAfterPlaywright } from '../../src/devices/android-chrome-start.ts';
+import {
+  removePlaywrightDriver,
+  requireChromeDebugApp,
+  startChromeCold,
+  stopChromeAfterPlaywright,
+} from '../../src/devices/android-chrome-start.ts';
 
 /**
  * An adb stand-in recording each call; `answers` gives the output for a call by its joined arguments, and
@@ -189,5 +194,35 @@ describe('stopChromeAfterPlaywright', () => {
     const { adb, calls } = fakeAdb();
     await stopChromeAfterPlaywright(adb);
     expect(calls).toEqual(['shell am force-stop com.android.chrome', 'shell rm -f /data/local/tmp/chrome-command-line']);
+  });
+});
+
+describe('removePlaywrightDriver', () => {
+  const list = 'shell pm list packages com.microsoft.playwright.androiddriver';
+
+  it("uninstalls both of Playwright's driver apps when the phone lists them", async () => {
+    const { adb, calls } = fakeAdb({
+      [list]: 'package:com.microsoft.playwright.androiddriver\npackage:com.microsoft.playwright.androiddriver.test\n',
+    });
+    await removePlaywrightDriver(adb);
+    expect(calls).toEqual([
+      list,
+      'shell pm uninstall com.microsoft.playwright.androiddriver',
+      'shell pm uninstall com.microsoft.playwright.androiddriver.test',
+    ]);
+  });
+
+  it('uninstalls only the driver apps the phone lists, never another app sharing their prefix', async () => {
+    const { adb, calls } = fakeAdb({
+      [list]: 'package:com.microsoft.playwright.androiddriver.test\npackage:com.microsoft.playwright.androiddriverx\n',
+    });
+    await removePlaywrightDriver(adb);
+    expect(calls).toEqual([list, 'shell pm uninstall com.microsoft.playwright.androiddriver.test']);
+  });
+
+  it('uninstalls nothing when no driver app is installed', async () => {
+    const { adb, calls } = fakeAdb();
+    await removePlaywrightDriver(adb);
+    expect(calls).toEqual([list]);
   });
 });
