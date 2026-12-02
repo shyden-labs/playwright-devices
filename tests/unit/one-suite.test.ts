@@ -42,8 +42,8 @@ function report(projects: string[], tests: Made[]): JSONReport {
 const GROUPS = { phones: ['ios-webkit', 'android-cdp'], desktop: ['chromium', 'firefox'] };
 const both = (made: Made[]) => ({
   listed: new Map([
-    ...testsByTarget(report(['chromium', 'firefox'], made), ''),
-    ...testsByTarget(report(['ios-webkit', 'android-cdp'], made), ''),
+    ...testsByTarget(report(['chromium', 'firefox'], made), '', ''),
+    ...testsByTarget(report(['ios-webkit', 'android-cdp'], made), '', ''),
   ]),
 });
 
@@ -54,7 +54,7 @@ function check(listedMade: Made[], ran: Map<string, TargetTests>, groups = GROUP
 describe('testsByTarget', () => {
   it('reads a real device report, naming its one unnamed project by the target given', () => {
     const real = JSON.parse(readFileSync('tests/fixtures/one-suite/android-playwright-report.json', 'utf8')) as JSONReport;
-    const targets = testsByTarget(real, 'android-playwright');
+    const targets = testsByTarget(real, 'android-playwright', '');
     expect([...targets.keys()]).toEqual(['android-playwright']);
     expect(targets.get('android-playwright')?.tests.map((t) => t.id)).toEqual([
       'journey.spec.ts › a page is read, tapped, typed into and scrolled by real input',
@@ -62,7 +62,7 @@ describe('testsByTarget', () => {
   });
 
   it('splits a multi-project report by project name', () => {
-    const targets = testsByTarget(report(['chromium', 'firefox'], [{ title: 'a' }]), 'unused');
+    const targets = testsByTarget(report(['chromium', 'firefox'], [{ title: 'a' }]), 'unused', '');
     expect([...targets.keys()]).toEqual(['chromium', 'firefox']);
   });
 
@@ -85,7 +85,7 @@ describe('testsByTarget', () => {
       ],
     } as unknown as JSONReport;
     expect(
-      testsByTarget(nested, '')
+      testsByTarget(nested, '', '')
         .get('chromium')
         ?.tests.map((t) => t.id),
     ).toEqual(['a.spec.ts › outer › inner']);
@@ -111,7 +111,7 @@ describe('testsByTarget', () => {
     } as unknown as JSONReport;
     // The counter's id for this test: Playwright's titlePath ['', 'chromium', 'a.spec.ts', 'inner'] minus root and project.
     expect(
-      testsByTarget(untitled, '')
+      testsByTarget(untitled, '', '')
         .get('chromium')
         ?.tests.map((t) => t.id),
     ).toEqual(['a.spec.ts › inner']);
@@ -132,6 +132,14 @@ describe('test ids from the repository (shyden-labs/playwright-devices#85)', () 
     expect(phones.get('ios-webkit')?.tests.map((t) => t.id)).toEqual(['tests/e2e/homepage.spec.ts › reads']);
   });
 
+  it('needs the folder, so a call that leaves it out fails the type check (shyden-labs/playwright-devices#109)', () => {
+    // A left-out folder named every test from its config and failed them all with "counted no assertions"
+    // (shyden-labs/yawelo-idle#1168).
+    // @ts-expect-error: the folder from repoFolder is required
+    const unnamed = testsByTarget(report(['chromium'], [{ title: 'a' }]), '');
+    expect(unnamed.get('chromium')?.tests).toHaveLength(1);
+  });
+
   it("gives a config's test folder from the repository, with forward slashes, and nothing for the repository itself", () => {
     expect(repoFolder('/repo', '/repo/tests/e2e')).toBe('tests/e2e');
     expect(repoFolder('/repo', '/repo')).toBe('');
@@ -140,7 +148,7 @@ describe('test ids from the repository (shyden-labs/playwright-devices#85)', () 
 
 describe('checkOneSuite', () => {
   const made = [{ title: 'reads' }, { title: 'taps' }];
-  const ran = (projects: string[], tests: Made[] = made) => testsByTarget(report(projects, tests), '');
+  const ran = (projects: string[], tests: Made[] = made) => testsByTarget(report(projects, tests), '', '');
 
   it('passes when every target ran exactly its listed tests, and prints one total per target', () => {
     const result = check(made, new Map([...ran(['chromium', 'firefox']), ...ran(['ios-webkit', 'android-cdp'])]));
@@ -194,7 +202,7 @@ describe('checkOneSuite', () => {
   });
 
   it('fails a group whose targets are listed different tests, naming the totals', () => {
-    const listed = new Map([...both(made).listed, ...testsByTarget(report(['firefox'], [{ title: 'reads' }]), '')]);
+    const listed = new Map([...both(made).listed, ...testsByTarget(report(['firefox'], [{ title: 'reads' }]), '', '')]);
     const result = checkOneSuite({
       listed,
       ran: new Map([...ran(['chromium', 'ios-webkit', 'android-cdp']), ...ran(['firefox'], [{ title: 'reads' }])]),
@@ -205,7 +213,7 @@ describe('checkOneSuite', () => {
 
   it('refuses a target in no declared group, and a declared target with no list', () => {
     const result = checkOneSuite({
-      listed: testsByTarget(report(['chromium', 'opera'], made), ''),
+      listed: testsByTarget(report(['chromium', 'opera'], made), '', ''),
       ran: ran(['chromium', 'opera']),
       groups: { desktop: ['chromium', 'edge'] },
     });
@@ -223,8 +231,8 @@ describe('group-only tests', () => {
 
   function listedSplit(phoneTests: Made[], desktopTests: Made[]) {
     return new Map([
-      ...testsByTarget(report(['chromium', 'firefox'], desktopTests), ''),
-      ...testsByTarget(report(['ios-webkit', 'android-cdp'], phoneTests), ''),
+      ...testsByTarget(report(['chromium', 'firefox'], desktopTests), '', ''),
+      ...testsByTarget(report(['ios-webkit', 'android-cdp'], phoneTests), '', ''),
     ]);
   }
 
