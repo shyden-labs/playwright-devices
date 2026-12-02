@@ -58,7 +58,7 @@ export function fromRepo(folder: string, file: string): string {
  * Every test in a report, by target: its project name, or `unnamedTarget` for a project with none. Each id starts
  * with `folder`, the config's test folder from the repository.
  */
-export function testsByTarget(report: JSONReport, unnamedTarget: string, folder = ''): Map<string, TargetTests> {
+export function testsByTarget(report: JSONReport, unnamedTarget: string, folder: string): Map<string, TargetTests> {
   const targets = new Map<string, TargetTests>();
   const visit = (suite: JSONReportSuite, path: string[]): void => {
     for (const spec of suite.specs) {
