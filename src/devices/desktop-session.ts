@@ -117,6 +117,9 @@ export function desktopSession({ page, files }: DesktopSessionOptions): DeviceSe
       await page.mouse.move(size.width / 2, size.height / 2);
       await page.mouse.wheel(0, WHEEL_PX);
     },
+    // The page's own HTML stands for the phone's screen description; a desktop browser has no device log.
+    screenSource: () => page.content(),
+    moreEvidence: () => Promise.resolve([]),
     screenshot: () => page.screenshot(),
     close: () => {
       page.off('filechooser', keep);
