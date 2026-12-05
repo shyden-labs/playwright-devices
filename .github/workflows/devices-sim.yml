@@ -43,6 +43,21 @@ jobs:
           node-version: ${{ steps.node.outputs.version }}
           cache: 'npm'
       - run: node scripts/npm-ci.ts
+      # Every phone test launches a desktop Chromium too: since shyden-labs/playwright-devices#68 the phones'
+      # `page` fixture builds on Playwright's own, whose browser starts whether or not the test uses it.
+      # Its headless shell is pinned by the lockfile's playwright-core, so that version keys the cache,
+      # under its own name so desktop-e2e's full set of browsers is never saved under the same key.
+      - id: playwright
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-shell-${{ steps.playwright.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+      - run: node_modules/.bin/playwright install --with-deps --only-shell chromium
       - run: sudo xcode-select -s /Applications/Xcode_27.2.app
       - run: brew install ios-webkit-debug-proxy
       # A boot takes 1.5-3.6 min; run 45054025779's iPad Pro took 9.1 min and the job was then cancelled
@@ -121,6 +136,21 @@ jobs:
           node-version: ${{ steps.node.outputs.version }}
           cache: 'npm'
       - run: node scripts/npm-ci.ts
+      # Every phone test launches a desktop Chromium too: since shyden-labs/playwright-devices#68 the phones'
+      # `page` fixture builds on Playwright's own, whose browser starts whether or not the test uses it.
+      # Its headless shell is pinned by the lockfile's playwright-core, so that version keys the cache,
+      # under its own name so desktop-e2e's full set of browsers is never saved under the same key.
+      - id: playwright
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ steps.playwright.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+      - run: node_modules/.bin/playwright install --with-deps --only-shell chromium
       - run: sudo apt-get install -y zsh
       # The emulator needs KVM (android-emulator-runner's README).
       - run: |

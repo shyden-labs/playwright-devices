@@ -175,7 +175,7 @@ describe('devices-sim.yml emulator SDK', () => {
     // the journey, when Google's emulator download ended in "Premature EOF". Shyden, 2026-11-25: cache the
     // downloads; with no cache, a failed download fails fast (the action runs each sdkmanager install once).
     const steps = stepsOf(read('devices-sim.yml'));
-    const cacheAt = steps.findIndex((step) => /uses: actions\/cache@[0-9a-f]{40} # v\d/.test(step));
+    const cacheAt = steps.findIndex((step) => /- id: sdk-cache\n\s+uses: actions\/cache@[0-9a-f]{40} # v\d/.test(step));
     const emulatorAt = steps.findIndex((step) => step.includes('reactivecircus/android-emulator-runner@'));
     expect(cacheAt).toBeGreaterThan(-1);
     expect(cacheAt).toBeLessThan(emulatorAt);
