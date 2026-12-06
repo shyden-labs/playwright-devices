@@ -126,7 +126,11 @@ jobs:
           mkdir "$RUNNER_TEMP/smoke"
           cd "$RUNNER_TEMP/smoke"
           npm init -y > /dev/null
-          npm install "$PACKAGE@$version"
+          # The exact version, locked before install, and no install script run (SonarCloud
+          # githubactions:S8543 and S6505, PR shyden-labs/playwright-devices#139).
+          npm pkg set "dependencies.$PACKAGE=$version"
+          npm install --package-lock-only --ignore-scripts
+          npm ci --ignore-scripts
       - name: Import @shyden-labs/playwright-devices
         working-directory: ${{ runner.temp }}/smoke
         run: |

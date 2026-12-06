@@ -1,14 +1,16 @@
 /**
  * The only lines npm-ci.test.ts and install-script-approvals.test.ts let through (Shyden's ruling,
  * 2026-12-06, shyden-labs/playwright-devices#114): the post-publish smoke job installs the version
- * just published the way a project does, a plain `npm install` of the version read from the tag,
+ * just published the way a project does, the version read from the tag, pinned, locked and installed with `npm ci` outside the script,
  * and reads the installed manifest.
  * Each line is matched whole and only in publish.yml; post-publish-smoke-exemption.test.ts proves
  * each is found once there, inside the smoke job.
  */
 export const SMOKE_LINES = [
   'until [ "$(npm view "$PACKAGE@$version" version 2>/dev/null)" = "$version" ]; do',
-  'npm install "$PACKAGE@$version"',
+  'npm pkg set "dependencies.$PACKAGE=$version"',
+  'npm install --package-lock-only --ignore-scripts',
+  'npm ci --ignore-scripts',
   "const manifest = require('./node_modules/@shyden-labs/playwright-devices/package.json');",
 ] as const;
 

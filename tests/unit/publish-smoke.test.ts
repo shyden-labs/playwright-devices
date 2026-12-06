@@ -66,8 +66,23 @@ describe('publish.yml smoke job', () => {
   it('installs that exact version, never a tag, in an empty folder outside the checkout', () => {
     const install = named('Install the published version in an empty folder');
     expect(install).toContain('mkdir "$RUNNER_TEMP/smoke"');
-    expect(install).toContain('npm install "$PACKAGE@$version"');
     expect(install).not.toMatch(/@latest|@next/);
+  });
+
+  // SonarCloud githubactions:S6505 and S8543 on PR shyden-labs/playwright-devices#139: no install script
+  // runs, and the install comes from a lockfile. The exact version is pinned in the manifest, a lockfile
+  // is resolved from it without running anything, and `npm ci` installs from that lockfile.
+  it('pins the exact version, resolves a lockfile without scripts, then installs from it with npm ci', () => {
+    const install = named('Install the published version in an empty folder');
+    const steps = [
+      'npm pkg set "dependencies.$PACKAGE=$version"',
+      'npm install --package-lock-only --ignore-scripts',
+      'npm ci --ignore-scripts',
+    ];
+    const at = steps.map((step) => install.indexOf(step));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((x, y) => x - y));
+    expect(install).not.toContain('npm install "$PACKAGE@$version"');
   });
 
   for (const [entry, exports] of Object.entries(ENTRIES)) {
