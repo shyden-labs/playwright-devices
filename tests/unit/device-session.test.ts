@@ -166,6 +166,18 @@ describe('androidSession', () => {
     ]);
   });
 
+  // Emulator builds name the chooser's file browser differently (shyden-labs/playwright-devices#144):
+  // the v0.4.0 check on spike_pixel9_api36_play failed on both routes at `none of "Files" showed`.
+  it.each(['Media picker', 'Photos & videos'])('finds the file browser the chooser names %s, then the file', async (browser) => {
+    const device = fakeAdb([browser, 'device-journey.txt']);
+    const session = await androidSession({ page, adb: device.adb, baseURL: 'http://127.0.0.1:4321', files });
+    const before = device.kept().length;
+
+    await session.nativeChooseFile();
+
+    expect(device.kept().slice(before)).toEqual(['shell input tap 50 50', 'shell input tap 50 150']);
+  });
+
   it('routes each native step through uiautomator and adb input', async () => {
     const device = fakeAdb(['Green', 'Files', 'device-journey.txt']);
     const session = await androidSession({ page, adb: device.adb, baseURL: 'http://127.0.0.1:4321', files });
