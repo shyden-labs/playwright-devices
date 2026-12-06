@@ -43,6 +43,21 @@ jobs:
           node-version: ${{ steps.node.outputs.version }}
           cache: 'npm'
       - run: node scripts/npm-ci.ts
+      # Every phone test launches a desktop Chromium too: since shyden-labs/playwright-devices#68 the phones'
+      # `page` fixture builds on Playwright's own, whose browser starts whether or not the test uses it.
+      # Its headless shell is pinned by the lockfile's playwright-core, so that version keys the cache,
+      # under its own name so desktop-e2e's full set of browsers is never saved under the same key.
+      - id: playwright
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-shell-${{ steps.playwright.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+      - run: node_modules/.bin/playwright install --with-deps --only-shell chromium
       - run: sudo xcode-select -s /Applications/Xcode_27.2.app
       - run: brew install ios-webkit-debug-proxy
       # A boot takes 1.5-3.6 min; run 45054025779's iPad Pro took 9.1 min and the job was then cancelled
@@ -121,12 +136,37 @@ jobs:
           node-version: ${{ steps.node.outputs.version }}
           cache: 'npm'
       - run: node scripts/npm-ci.ts
+      # Every phone test launches a desktop Chromium too: since shyden-labs/playwright-devices#68 the phones'
+      # `page` fixture builds on Playwright's own, whose browser starts whether or not the test uses it.
+      # Its headless shell is pinned by the lockfile's playwright-core, so that version keys the cache,
+      # under its own name so desktop-e2e's full set of browsers is never saved under the same key.
+      - id: playwright
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ steps.playwright.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+      - run: node_modules/.bin/playwright install --with-deps --only-shell chromium
       - run: sudo apt-get install -y zsh
       # The emulator needs KVM (android-emulator-runner's README).
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # shyden-labs/playwright-devices#52: the emulator action downloads the system image and emulator from
+      # Google on every run, and round 42 lost a job to "Premature EOF". Restored here, sdkmanager finds them
+      # installed. With no cache, a failed download fails the action's step at once (one attempt, no retry).
+      - id: sdk-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
+            /usr/local/lib/android/sdk/emulator
+          key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 36
@@ -135,6 +175,13 @@ jobs:
           arch: x86_64
           profile: ${{ matrix.profile }}
           script: zsh research/devices/ci/run-android-emulator.zsh emulator-5554
+      # shyden-labs/playwright-devices#52 AC1: on a cache hit these keep the cached times, older than this run.
+      - if: always()
+        env:
+          CACHE_HIT: ${{ steps.sdk-cache.outputs.cache-hit }}
+        run: |
+          echo "cache-hit=$CACHE_HIT; now $(date -u +%FT%TZ)"
+          ls -l --time-style=full-iso /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64/package.xml /usr/local/lib/android/sdk/emulator/package.xml
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -145,4 +192,5 @@ jobs:
             research/devices/evidence/android-emulator-pickers*.txt
             research/devices/evidence/android-emulator-play-updates.txt
             research/devices/evidence/android-emulator-packages-*.txt
+            research/devices/evidence/android-emulator-logcat.txt
           if-no-files-found: warn

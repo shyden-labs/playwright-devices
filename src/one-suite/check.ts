@@ -8,6 +8,7 @@
  * run, and JSON reports give what it ran. Phones and desktop browsers run separately, so each may be
  * its own report; a report with no project names (a device run) is named by the caller.
  */
+import { relative, sep } from 'node:path';
 import type { JSONReport, JSONReportSuite, JSONReportTest } from '@playwright/test/reporter';
 
 export interface ReportedTest {
@@ -39,8 +40,25 @@ export interface OneSuiteResult {
   problems: string[];
 }
 
-/** Every test in a report, by target: its project name, or `unnamedTarget` for a project with none. */
-export function testsByTarget(report: JSONReport, unnamedTarget: string): Map<string, TargetTests> {
+/**
+ * A config's test folder (its rootDir) from the repository, with forward slashes; empty for the repository itself.
+ * Playwright names spec files from each config's rootDir, so two configs name one test alike only from the repository
+ * (shyden-labs/playwright-devices#85).
+ */
+export function repoFolder(cwd: string, rootDir: string): string {
+  return relative(cwd, rootDir).split(sep).join('/');
+}
+
+/** `file` from the repository, given its config's `folder` from `repoFolder`. */
+export function fromRepo(folder: string, file: string): string {
+  return folder === '' ? file : `${folder}/${file}`;
+}
+
+/**
+ * Every test in a report, by target: its project name, or `unnamedTarget` for a project with none. Each id starts
+ * with `folder`, the config's test folder from the repository.
+ */
+export function testsByTarget(report: JSONReport, unnamedTarget: string, folder: string): Map<string, TargetTests> {
   const targets = new Map<string, TargetTests>();
   const visit = (suite: JSONReportSuite, path: string[]): void => {
     for (const spec of suite.specs) {
@@ -51,9 +69,10 @@ export function testsByTarget(report: JSONReport, unnamedTarget: string): Map<st
         targets.set(target, entry);
       }
     }
-    for (const child of suite.suites ?? []) visit(child, [...path, child.title]);
+    // An untitled describe adds nothing to the id, as in Playwright's titlePath, which the assertion counter reads.
+    for (const child of suite.suites ?? []) visit(child, child.title === '' ? path : [...path, child.title]);
   };
-  for (const file of report.suites) visit(file, [file.file]);
+  for (const file of report.suites) visit(file, [fromRepo(folder, file.file)]);
   return targets;
 }
 
@@ -160,9 +179,51 @@ function testsWithGroups(
   return byId;
 }
 
+/**
+ * Words a group-only reason must name one of: an input or feature that differs by device. Shyden ruled on
+ * 2026-11-29 (shyden.co.uk#1187) that one-suite takes over shyden.co.uk's own check, with its words; so
+ * "flaky on the laptop" or "slow there" excuse nothing (shyden-labs/playwright-devices#88). Whole words, any case;
+ * a `*` word takes any ending.
+ */
+const DEVICE_WORDS = [
+  'keyboard',
+  'key press',
+  'shortcut',
+  'mouse',
+  'wheel',
+  'hover',
+  'pointer',
+  'cursor',
+  'touch',
+  'tap',
+  'swipe',
+  'pinch',
+  'finger',
+  'orientation',
+  'rotat*',
+  'portrait',
+  'landscape',
+  'fullscreen',
+  'full screen',
+  'file picker',
+  'download',
+  'back button',
+  'back key',
+  'safe area',
+  'notch',
+  'vibrat*',
+  'camera',
+  'print*',
+];
+const DEVICE_WORD = new RegExp(
+  `\\b(?:${DEVICE_WORDS.map((word) => word.replaceAll(' ', String.raw`\s+`).replaceAll('*', String.raw`\w*`)).join('|')})\\b`,
+  'i',
+);
+
 /** One test's group-only problems. */
 function groupOnlyProblemsOf(id: string, test: ReportedTest, inGroups: Set<string>, all: string[]): string[] {
-  const tagged = all.filter((group) => test.tags.includes(`@${group}`));
+  // Playwright's JSON report writes tags without their '@' (shyden-labs/playwright-devices#39).
+  const tagged = all.filter((group) => test.tags.includes(group));
   if (tagged.length === 0) {
     if (inGroups.size === all.length) return [];
     return [...inGroups].map((group) => `"${id}" runs in the ${group} group only but has no @${group} tag with a group-only reason`);
@@ -170,6 +231,11 @@ function groupOnlyProblemsOf(id: string, test: ReportedTest, inGroups: Set<strin
   const reason = test.annotations.find((a) => a.type === 'group-only')?.description?.trim() ?? '';
   return tagged.flatMap((group) => [
     ...(reason === '' ? [`"${id}" is tagged @${group} but gives no group-only reason (annotation type "group-only")`] : []),
+    ...(reason !== '' && !DEVICE_WORD.test(reason)
+      ? [
+          `"${id}" is tagged @${group} but its group-only reason "${reason}" names no input or feature that differs by device (such as keyboard, mouse, touch, orientation, file picker or camera)`,
+        ]
+      : []),
     ...all
       .filter((other) => other !== group && inGroups.has(other))
       .map((other) => `"${id}" is tagged @${group} but is also listed for the ${other} group`),

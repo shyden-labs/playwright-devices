@@ -18,6 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { assertTitle } from './board-progress.ts';
 import { runIfEntry } from './cli.ts';
+import { trustedBin } from './trusted-bin.ts';
 
 export interface Story {
   repo: string;
@@ -26,7 +27,8 @@ export interface Story {
   estimate: number;
   priority: string;
   status: string;
-  blockedBy: number[];
+  /** Issue numbers in this story's repository, or `<owner>/<name>#<number>` in another (issue shyden-labs/playwright-devices#98). */
+  blockedBy: (number | string)[];
   parent: number | null;
 }
 
@@ -37,8 +39,8 @@ interface Field {
   options?: { id: string; name: string }[];
 }
 
-const ESTIMATES = [1, 2, 3, 5, 8, 13];
-const PRIORITIES = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5'];
+const ESTIMATES = new Set([1, 2, 3, 5, 8, 13]);
+const PRIORITIES = new Set(['P0', 'P1', 'P2', 'P3', 'P4', 'P5']);
 const SECTIONS = ['Story', 'Context', 'Acceptance criteria', 'Announce', 'Definition of done'];
 /** GitHub closes an issue when one of these stands right before its number, even negated. */
 const CLOSING = /\b((?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+))/i;
@@ -48,6 +50,30 @@ function fail(message: string): never {
 }
 
 const isNumber = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0;
+
+const OTHER_REPO_ISSUE = /^([^/\s#]+\/[^/\s#]+)#([1-9]\d*)$/;
+const isBlocker = (value: unknown): value is number | string =>
+  isNumber(value) || (typeof value === 'string' && OTHER_REPO_ISSUE.test(value));
+
+interface Blocker {
+  repo: string;
+  number: number;
+}
+
+/** A blocker entry as the repository and number it names; a bare number is in the story's own repository. */
+function blockerOf(repo: string, entry: number | string): Blocker {
+  if (typeof entry === 'number') return { repo, number: entry };
+  const [, other, number] = OTHER_REPO_ISSUE.exec(entry) as RegExpExecArray & [string, string, string];
+  return { repo: other, number: Number(number) };
+}
+
+/** The blockers as the read-back prints them, in a stable order: `#N` in this repository, `owner/name#N` elsewhere. */
+function blockerList(repo: string, blockers: Blocker[]): string {
+  const ownFirst = (b: Blocker) => (b.repo === repo ? '' : b.repo);
+  const sorted = [...blockers].sort((a, b) => ownFirst(a).localeCompare(ownFirst(b)) || a.number - b.number);
+  if (sorted.length === 0) return 'nothing';
+  return sorted.map((b) => (b.repo === repo ? `#${b.number}` : `${b.repo}#${b.number}`)).join(', ');
+}
 
 /** The story file, checked before anything is written. */
 export function parseStory(text: string): Story {
@@ -61,14 +87,18 @@ export function parseStory(text: string): Story {
   const s = raw as Record<string, unknown>;
   if (typeof s.repo !== 'string' || !/^[^/\s]+\/[^/\s]+$/.test(s.repo)) fail('repo must be <owner>/<name>');
   if (typeof s.title !== 'string' || s.title.trim() === '') fail('the title is empty');
-  if (!ESTIMATES.includes(s.estimate as number)) {
+  if (!ESTIMATES.has(s.estimate as number)) {
     fail(`estimate ${String(s.estimate)} is not 1, 2, 3, 5, 8 or 13 (larger is an epic: split it)`);
   }
-  if (!PRIORITIES.includes(s.priority as string)) fail(`priority ${String(s.priority)} is not P0 to P5`);
+  if (!PRIORITIES.has(s.priority as string)) fail(`priority ${String(s.priority)} is not P0 to P5`);
   const status = s.status ?? 'Todo';
   if (typeof status !== 'string') fail('status must be the name of a Status option');
-  const blockedBy = s.blockedBy ?? [];
-  if (!Array.isArray(blockedBy) || !blockedBy.every(isNumber)) fail('blockedBy must list issue numbers');
+  const rawBlockedBy: unknown = s.blockedBy ?? [];
+  if (!Array.isArray(rawBlockedBy)) fail('blockedBy must list issue numbers');
+  const blockedBy: unknown[] = rawBlockedBy;
+  for (const entry of blockedBy) {
+    if (!isBlocker(entry)) fail(`blockedBy entry ${JSON.stringify(entry)} is not an issue number or <owner>/<name>#<number>`);
+  }
   const parent = s.parent ?? null;
   if (parent !== null && !isNumber(parent)) fail('parent must be an issue number');
   const body = s.body ?? '';
@@ -89,7 +119,7 @@ export function parseStory(text: string): Story {
     estimate: s.estimate as number,
     priority: s.priority as string,
     status,
-    blockedBy,
+    blockedBy: blockedBy as (number | string)[],
     parent,
   };
 }
@@ -113,7 +143,7 @@ export function boardFields(fields: Field[], story: Story) {
   };
 }
 
-const gh = (args: string[]): unknown => JSON.parse(execFileSync('gh', args, { encoding: 'utf8' })); // NOSONAR: gh is found on PATH by design, its folder differs on the Mac and on CI (shyden-labs/playwright-devices#12)
+const gh = (args: string[]): unknown => JSON.parse(execFileSync(trustedBin('gh'), args, { encoding: 'utf8' }));
 
 const READ_BOARD = `query($id: ID!) { node(id: $id) { ... on ProjectV2 { title
   fields(first: 50) { nodes { ... on ProjectV2FieldCommon { id name dataType }
@@ -139,8 +169,6 @@ interface Card {
   priority: { name: string } | null;
   status: { name: string } | null;
 }
-
-const list = (numbers: number[]) => (numbers.length === 0 ? 'nothing' : numbers.map((n) => `#${n}`).join(', '));
 
 export function main(args: string[]): number {
   const [id, title, file, ...rest] = args;
@@ -189,8 +217,9 @@ export function main(args: string[]): number {
   for (const f of [fields.priority, fields.status]) {
     gh(['api', 'graphql', '-f', `query=${SET_OPTION}`, ...on, '-f', `field=${f.field}`, '-f', `option=${f.option}`]);
   }
-  for (const blocker of story.blockedBy) {
-    const blockerId = (gh(['api', `repos/${story.repo}/issues/${blocker}`]) as { id: number }).id;
+  const wanted = story.blockedBy.map((entry) => blockerOf(story.repo, entry));
+  for (const blocker of wanted) {
+    const blockerId = (gh(['api', `repos/${blocker.repo}/issues/${blocker.number}`]) as { id: number }).id;
     gh(['api', '-X', 'POST', `repos/${story.repo}/issues/${issue.number}/dependencies/blocked_by`, '-F', `issue_id=${blockerId}`]);
   }
   if (story.parent !== null) {
@@ -204,9 +233,9 @@ export function main(args: string[]): number {
     }
   ).data.repository.issue.projectItems.nodes;
   const back = cards.find((card) => card.project.id === id) ?? fail(`${ref} was filed, but it has no card on ${title} (${id})`);
-  const blockers = (gh(['api', `repos/${story.repo}/issues/${issue.number}/dependencies/blocked_by`]) as { number: number }[])
-    .map((b) => b.number)
-    .sort((a, b) => a - b);
+  const blockers = (
+    gh(['api', `repos/${story.repo}/issues/${issue.number}/dependencies/blocked_by`]) as { number: number; repository_url: string }[]
+  ).map((b) => ({ repo: b.repository_url.replace(/^https:\/\/api\.github\.com\/repos\//, ''), number: b.number }));
   // The parent is read back only when the story set one.
   const readParent = (wanted: number) => {
     const got = (gh(['api', `repos/${story.repo}/issues/${issue.number}/parent`]) as { number: number }).number;
@@ -218,15 +247,16 @@ export function main(args: string[]): number {
     back.estimate?.number === story.estimate ? '' : `Estimate read back as ${back.estimate?.number ?? 'none'}, not ${story.estimate}`,
     back.priority?.name === story.priority ? '' : `Priority read back as ${back.priority?.name ?? 'none'}, not ${story.priority}`,
     back.status?.name === story.status ? '' : `Status read back as ${back.status?.name ?? 'none'}, not ${story.status}`,
-    list(blockers) === list([...story.blockedBy].sort((a, b) => a - b))
+    blockerList(story.repo, blockers) === blockerList(story.repo, wanted)
       ? ''
-      : `blocked by read back as ${list(blockers)}, not ${list(story.blockedBy)}`,
+      : `blocked by read back as ${blockerList(story.repo, blockers)}, not ${blockerList(story.repo, wanted)}`,
     parentProblem,
   ].filter((p) => p !== '');
   if (problems.length > 0) fail(`${ref} was filed, but ${problems.join('; ')}`);
+  const parentLabel = parent === null ? 'none' : `#${parent}`;
   process.stdout.write(
     `file-story: read back: board ${back.project.title}, Estimate ${story.estimate}, Priority ${story.priority}, ` +
-      `Status ${story.status}, blocked by ${list(blockers)}, parent ${parent === null ? 'none' : `#${parent}`}\n`,
+      `Status ${story.status}, blocked by ${blockerList(story.repo, blockers)}, parent ${parentLabel}\n`,
   );
   return 0;
 }

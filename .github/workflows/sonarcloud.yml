@@ -65,7 +65,7 @@ jobs:
       - run: npm run test:coverage
       # coverage.exclusions repeats vitest.unit.config.ts's device-only list, with its reasons (shyden-labs/playwright-devices#44).
       - name: Scan
-        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
@@ -74,7 +74,7 @@ jobs:
             -Dsonar.projectKey=${{ inputs.project-key }}
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
             -Dsonar.exclusions=tests/**,e2e/**
-            -Dsonar.coverage.exclusions=eslint.config.js,vitest.unit.config.ts,research/devices/device-fixture.ts,research/devices/journey.spec.ts,research/devices/probes/**
+            -Dsonar.coverage.exclusions=eslint.config.js,vitest.unit.config.ts,research/devices/journey-fixture.ts,research/devices/journey.spec.ts,research/devices/probes/**
       - name: Read the quality gate of this scan
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

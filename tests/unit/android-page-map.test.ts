@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { WdaClock } from '../../research/devices/wda-client.ts';
-import { androidPagePoint, androidScreenPointsOf, readViewport, type PageViewport } from '../../research/devices/android-page-map.ts';
+import type { WdaClock } from '../../src/devices/wda-client.ts';
+import { androidPagePoint, androidScreenPointsOf, type PageViewport } from '../../src/devices/android-page-map.ts';
 
 /** Chrome's page area on the OnePlus CPH2653 (2026-11-20): its top is under the toolbar. */
 const AREA = { x: 0, y: 160, width: 1440, height: 2854 };
@@ -21,7 +21,17 @@ describe('androidPagePoint', () => {
     expect(point.y).toBeCloseTo(3014 - 815.43 * 3.5, 6);
   });
 
-  it("allows for pinch zoom, and takes the box as already relative to what shows: Chrome's boxes follow a pan", () => {
+  it('takes the box as Playwright gives it on Android, already measured from what shows: a visual viewport panned under the keyboard is not subtracted again (shyden-labs/playwright-devices#67)', () => {
+    // OnePlus CPH2653, Chrome, 2026-11-27 (evidence/probe-agree-tap-android-cdp-*): after a finger drag the
+    // visual viewport sat 279.43 px down the page, and Agree's box read y 174.80, its page y 454.23 less that
+    // offset. Subtracting the offset again put the tap 279 px too high, off the page, and the box stayed unticked.
+    const panned: PageViewport = { devicePixelRatio: 3.5, offsetLeft: 0, offsetTop: 279.43, scale: 1, height: 437.43 };
+    const point = androidPagePoint({ x: 16, y: 174.8, width: 265.6, height: 16 }, panned, AREA);
+    expect(point.x).toBeCloseTo((16 + 132.8) * 3.5, 6);
+    expect(point.y).toBeCloseTo(3014 - 437.43 * 3.5 + (174.8 + 8) * 3.5, 6);
+  });
+
+  it('allows for pinch zoom, the box again measured from what shows', () => {
     const point = androidPagePoint(
       { x: 50, y: 60, width: 0, height: 0 },
       { devicePixelRatio: 2, offsetLeft: 10, offsetTop: 20, scale: 2, height: 400 },
@@ -153,22 +163,40 @@ describe('androidScreenPointsOf', () => {
   });
 });
 
-describe('readViewport', () => {
+describe('the viewport read Chrome runs in the page', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("reads the page's visual viewport and density", () => {
+  /** Runs the read the way Chrome does: in the page, against its window. */
+  const runInPage = { evaluate: (read: () => PageViewport) => Promise.resolve(read()) };
+  const screen = { pageArea: () => Promise.resolve(AREA) };
+
+  it('reads the visual viewport: its offsets, zoom and height, and the device pixel ratio', async () => {
     vi.stubGlobal('window', {
-      devicePixelRatio: 2.625,
-      innerHeight: 790,
-      visualViewport: { offsetLeft: 4, offsetTop: 92, scale: 1.5, height: 430.1 },
+      devicePixelRatio: 2,
+      innerHeight: 999,
+      visualViewport: { offsetLeft: 10, offsetTop: 20, scale: 2, height: 400 },
     });
-    expect(readViewport()).toEqual({ devicePixelRatio: 2.625, offsetLeft: 4, offsetTop: 92, scale: 1.5, height: 430.1 });
+    const point = await androidScreenPointsOf(runInPage, screen, fakeClock())({ x: 50, y: 60, width: 0, height: 0 });
+    expect(point).toEqual(
+      androidPagePoint(
+        { x: 50, y: 60, width: 0, height: 0 },
+        { devicePixelRatio: 2, offsetLeft: 10, offsetTop: 20, scale: 2, height: 400 },
+        AREA,
+      ),
+    );
   });
 
-  it('falls back to the layout viewport, unscrolled and unzoomed, where the browser has no visual viewport', () => {
-    vi.stubGlobal('window', { devicePixelRatio: 3, innerHeight: 800, visualViewport: null });
-    expect(readViewport()).toEqual({ devicePixelRatio: 3, offsetLeft: 0, offsetTop: 0, scale: 1, height: 800 });
+  it('falls back to no offset, no zoom and the window height when the page has no visual viewport', async () => {
+    vi.stubGlobal('window', { devicePixelRatio: 3, innerHeight: 700, visualViewport: null });
+    const point = await androidScreenPointsOf(runInPage, screen, fakeClock())({ x: 5, y: 6, width: 0, height: 0 });
+    expect(point).toEqual(
+      androidPagePoint(
+        { x: 5, y: 6, width: 0, height: 0 },
+        { devicePixelRatio: 3, offsetLeft: 0, offsetTop: 0, scale: 1, height: 700 },
+        AREA,
+      ),
+    );
   });
 });

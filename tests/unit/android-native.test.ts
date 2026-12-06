@@ -7,8 +7,8 @@ import {
   androidClosePicker,
   connectAndroidScreen,
   stageAndroidFile,
-} from '../../research/devices/android-native.ts';
-import type { WdaClock } from '../../research/devices/wda-client.ts';
+} from '../../src/devices/android-native.ts';
+import type { WdaClock } from '../../src/devices/wda-client.ts';
 
 /** No wait here is longer than this, so a fake clock past it means a wait without a ceiling. */
 const LONGEST_CEILING_MS = 60_000;
@@ -186,6 +186,30 @@ describe('real input on Android', () => {
     expect(await screen.pageArea()).toEqual({ x: 0, y: 142, width: 1080, height: 1399 });
   });
 
+  it("pageArea ends the page at the top of Chrome's bar above the keyboard (shyden-labs/playwright-devices#77)", async () => {
+    // Measured on the OPPO CPH2653, Chrome 158, 2026-11-28 15:21 WIB, keyboard up after a tap on a field: the page
+    // area reached 1503 while the bar's contents began at 1335, and the page's visual viewport ended at 1338.
+    const keyboardUp: Node[] = [
+      { id: 'com.android.chrome:id/compositor_view_holder', bounds: [0, 120, 1080, 1503] },
+      { id: 'com.android.chrome:id/keyboard_accessory', bounds: [0, 1314, 1080, 1503] },
+      { id: 'com.android.chrome:id/accessory_shadow', bounds: [0, 1314, 1080, 1335] },
+      { id: 'com.android.chrome:id/accessory_bar_contents', bounds: [0, 1335, 1080, 1503] },
+    ];
+    const device = fakeAdb([keyboardUp]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    // The accessory view above the bar's contents (1314) takes touches there, as on the pixel_tablet emulator.
+    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1215, coveredFrom: 1314 });
+  });
+
+  it('pageArea keeps the whole page area when the bar is listed outside it, at its bottom edge or above its top', async () => {
+    for (const barTop of [3014, 3100, 160, 100]) {
+      const bar: Node = { id: 'com.android.chrome:id/accessory_bar_contents', bounds: [0, barTop, 1440, barTop + 200] };
+      const device = fakeAdb([[PAGE_AREA, bar]]);
+      const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+      expect(await screen.pageArea(), `bar at ${barTop}`).toEqual({ x: 0, y: 160, width: 1440, height: 2854 });
+    }
+  });
+
   it("pageArea fails at 5 s when Chrome's page area is not on the screen", async () => {
     const device = fakeAdb([[]]);
     const clock = fakeClock();
@@ -260,6 +284,51 @@ describe('real input on Android', () => {
     const device = fakeAdb([[]]);
     await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).typeText("Ana's tea & toast");
     expect(device.calls).toEqual(["shell input text 'Ana'\\''s%stea%s&%stoast'"]);
+  });
+
+  it("pressKey sends Enter and Escape as the phone's own key events (shyden-labs/playwright-devices#67)", async () => {
+    const device = fakeAdb([[]]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    await screen.pressKey('Enter');
+    await screen.pressKey('Escape');
+    expect(device.calls).toEqual(['shell input keyevent KEYCODE_ENTER', 'shell input keyevent KEYCODE_ESCAPE']);
+  });
+
+  it('swipe drags one finger between the points over 400 ms, rounded to whole pixels, as the measured scroll did', async () => {
+    const device = fakeAdb([[]]);
+    await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).swipe({ x: 640.4, y: 668.6 }, { x: 640, y: 356 });
+    expect(device.calls).toEqual(['shell input swipe 640 669 640 356 400']);
+  });
+
+  it("pressKey sends Space as the phone's own key event and a letter through its input service (shyden-labs/playwright-devices#104)", async () => {
+    const device = fakeAdb([[]]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    await screen.pressKey('Space');
+    await screen.pressKey(' ');
+    await screen.pressKey('a');
+    await screen.pressKey('Z');
+    expect(device.calls).toEqual([
+      'shell input keyevent KEYCODE_SPACE',
+      'shell input keyevent KEYCODE_SPACE',
+      "shell input text 'a'",
+      "shell input text 'Z'",
+    ]);
+  });
+
+  it("pressKey refuses Tab, which the phone's keyboard has no key for, naming it and the phone and sending nothing", async () => {
+    const device = fakeAdb([[]]);
+    await expect(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).pressKey('Tab')).rejects.toThrow(
+      'the Android phone has no Tab key: its on-screen keyboard has none; move focus by a real tap instead',
+    );
+    expect(device.calls).toEqual([]);
+  });
+
+  it('pressKey refuses a key it has no key event for, naming it and sending nothing', async () => {
+    const device = fakeAdb([[]]);
+    await expect(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).pressKey('F5')).rejects.toThrow(
+      'no key event routed for "F5" on Android; keys routed: Enter, Escape, Space, a single letter',
+    );
+    expect(device.calls).toEqual([]);
   });
 
   it('typeText refuses what adb input cannot type, sending nothing', async () => {
@@ -381,6 +450,20 @@ describe('the steps a person takes on Android', () => {
 });
 
 describe('stageAndroidFile', () => {
+  it("lists the path for start's cleanup before it pushes the file, so even a run killed mid-push is cleaned (shyden-labs/playwright-devices#73)", async () => {
+    const device = fakeAdb([[]]);
+    const listed: string[] = [];
+    const adb = (args: string[]) => {
+      if (args[0] === 'push') listed.push(`pushed after ${listed.length} listed`);
+      return device.adb(args);
+    };
+    await stageAndroidFile(adb, '/repo/fixtures/device-journey.png', '/sdcard/Pictures', (path) => {
+      listed.push(path);
+      return Promise.resolve();
+    });
+    expect(listed).toEqual(['/sdcard/Pictures/device-journey.png', 'pushed after 1 listed']);
+  });
+
   it('pushes the file, dates it now, has it indexed so pickers list it, and removes both on cleanup', async () => {
     // OnePlus, 2026-11-24 23:53: adb push kept the checkout's 3-day-old time, the Files picker's Recent list
     // showed newer files only, and "device-journey.txt" never showed; with the time set to now the journey passed.

@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
+import { lanAddress } from '../../src/devices/lan.ts';
 
 export interface JourneyResponse {
   status: number;
@@ -22,16 +23,6 @@ export function journeyResponse(path: string, html: string): JourneyResponse {
   return { status: 404, headers: { 'content-type': 'text/plain' }, body: 'not found' };
 }
 
-/** The Mac's Wi-Fi IPv4 address: the iPhone reaches the Mac over Wi-Fi, and simulators and emulators share it. */
-export function lanAddress(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): string {
-  const found = interfaces.en0?.find((info) => info.family === 'IPv4' && !info.internal);
-  if (found === undefined) {
-    const seen = Object.keys(interfaces).join(', ');
-    throw new Error(`no IPv4 address on en0 (the Wi-Fi) to serve the journey to the phones; interfaces seen: ${seen}`);
-  }
-  return found.address;
-}
-
 /**
  * Where the journey server listens, and the host the device puts in the page's URL: the Wi-Fi
  * address for both by default; with `JOURNEY_HOST_ALIAS` (an Android emulator's 10.0.2.2, its alias
@@ -45,10 +36,14 @@ export function journeyHosts(env: NodeJS.ProcessEnv, interfaces: NodeJS.Dict<Net
   return { listen: lan, url: lan };
 }
 
-/** Starts serving `htmlPath` where `journeyHosts` says, on a free port; answers the page's URL and how to stop. */
-export async function startJourneyServer(htmlPath: string): Promise<{ baseURL: string; close: () => Promise<void> }> {
+/**
+ * Serves the journey where `journeyHosts` says, on a free port, and answers the page's URL and how to
+ * stop. A desktop browser on the same machine passes `host` (loopback) to listen and open the page
+ * there instead (shyden-labs/playwright-devices#68).
+ */
+export async function startJourneyServer(htmlPath: string, host?: string): Promise<{ baseURL: string; close: () => Promise<void> }> {
   const html = await readFile(htmlPath, 'utf8');
-  const { listen, url } = journeyHosts(process.env, networkInterfaces());
+  const { listen, url } = host === undefined ? journeyHosts(process.env, networkInterfaces()) : { listen: host, url: host };
   const server = createServer((request, response) => {
     const { status, headers, body } = journeyResponse(request.url ?? '/', html);
     response.writeHead(status, headers).end(body);

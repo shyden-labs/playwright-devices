@@ -79,6 +79,13 @@ describe('startJourneyServer', () => {
     expect(server.baseURL).toBe('http://10.0.2.2:50123');
   });
 
+  it('listens on and opens the host a desktop browser on this machine passes, whatever the LAN and alias say', async () => {
+    vi.stubEnv('JOURNEY_HOST_ALIAS', '10.0.2.2');
+    const server = await startJourneyServer('/pages/journey.html', '127.0.0.1');
+    expect(fake.listenedOn).toEqual([0, '127.0.0.1']);
+    expect(server.baseURL).toBe('http://127.0.0.1:50123');
+  });
+
   it("answers each request with journeyResponse's status, headers and body", async () => {
     await startJourneyServer('/pages/journey.html');
     const written: unknown[] = [];

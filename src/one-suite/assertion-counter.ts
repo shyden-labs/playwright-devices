@@ -9,7 +9,8 @@
  * `unnamedTarget` names a run whose project has no name (a device run).
  */
 import { writeFileSync } from 'node:fs';
-import type { Reporter, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
+import type { FullConfig, Reporter, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
+import { fromRepo, repoFolder } from './check.ts';
 
 export interface AssertionCounterOptions {
   outputFile: string;
@@ -18,24 +19,44 @@ export interface AssertionCounterOptions {
 
 export type WriteFile = (file: string, body: string) => void;
 
+/**
+ * Whether an `expect` step sits inside another: Playwright runs each attempt of an `expect.poll` as an
+ * `expect` step under the poll's own, so only the outermost counts, however many attempts it made
+ * (playwright 1.65.1 lib/matchers/expect.js invokePollMatcher; shyden-labs/playwright-devices#42).
+ */
+function insideAnExpect(step: TestStep): boolean {
+  for (let parent = step.parent; parent !== undefined; parent = parent.parent) {
+    if (parent.category === 'expect') return true;
+  }
+  return false;
+}
+
 export class AssertionCounter implements Reporter {
   private readonly counts = new Map<string, Map<string, number>>();
 
   private readonly options: AssertionCounterOptions;
   private readonly write: WriteFile;
+  private readonly cwd: () => string;
+  /** The config's test folder from the repository, so ids match one-suite's (shyden-labs/playwright-devices#85). */
+  private folder = '';
 
-  constructor(options: AssertionCounterOptions, write: WriteFile = writeFileSync) {
+  constructor(options: AssertionCounterOptions, write: WriteFile = writeFileSync, cwd: () => string = () => process.cwd()) {
     if (typeof options.outputFile !== 'string' || options.outputFile === '') throw new Error('AssertionCounter needs an outputFile option');
     this.options = options;
     this.write = write;
+    this.cwd = cwd;
+  }
+
+  onBegin(config: FullConfig): void {
+    this.folder = repoFolder(this.cwd(), config.rootDir);
   }
 
   private entry(test: TestCase): { target: Map<string, number>; id: string } {
-    const [, project = '', ...path] = test.titlePath();
+    const [, project = '', file = '', ...path] = test.titlePath();
     const name = project === '' ? this.options.unnamedTarget : project;
     const target = this.counts.get(name) ?? new Map<string, number>();
     this.counts.set(name, target);
-    return { target, id: path.join(' › ') };
+    return { target, id: [fromRepo(this.folder, file), ...path].join(' › ') };
   }
 
   onTestEnd(test: TestCase): void {
@@ -44,7 +65,7 @@ export class AssertionCounter implements Reporter {
   }
 
   onStepEnd(test: TestCase, _result: TestResult, step: TestStep): void {
-    if (step.category !== 'expect') return;
+    if (step.category !== 'expect' || insideAnExpect(step)) return;
     const { target, id } = this.entry(test);
     target.set(id, (target.get(id) ?? 0) + 1);
   }
