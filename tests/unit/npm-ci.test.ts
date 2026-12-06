@@ -3,6 +3,7 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { main, warnings } from '../../scripts/npm-ci.ts';
 import { withoutYamlComments } from './source-text.ts';
+import { withoutSmokeExemption } from './post-publish-smoke-exemption.ts';
 
 // npm is stood in: a unit test starts no process.
 vi.mock('node:child_process', () => ({ spawnSync: vi.fn() }));
@@ -109,7 +110,8 @@ describe('every workflow installs through the script', () => {
   const workflows = readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f));
 
   it('finds no plain npm install in any workflow', () => {
-    expect(workflows.flatMap((f) => plainInstalls(f, readFileSync(`${WORKFLOWS}/${f}`, 'utf8')))).toEqual([]);
+    // The post-publish smoke job alone installs as a project does (Shyden, 2026-12-06, shyden-labs/playwright-devices#114).
+    expect(withoutSmokeExemption(workflows.flatMap((f) => plainInstalls(f, readFileSync(`${WORKFLOWS}/${f}`, 'utf8'))))).toEqual([]);
   });
 
   it.each([

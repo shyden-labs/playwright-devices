@@ -1,6 +1,6 @@
 {
   "name": "@shyden-labs/playwright-devices",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Shared Playwright checks that one test suite ran unchanged on every phone, tablet and desktop browser, and the shared desktop browser projects.",
   "license": "Apache-2.0",
   "repository": {
@@ -61,7 +61,7 @@
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.16.0",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0",
     "vitest": "5.1.2"

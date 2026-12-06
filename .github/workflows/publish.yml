@@ -81,3 +81,129 @@ jobs:
           path: package
       # `./` so npm reads a file: bare `package/<name>.tgz` is parsed as a GitHub owner/repo (v0.1.2 run).
       - run: npm publish ./package/*.tgz --access public
+  # The smoke test after the deploy (shyden-labs/playwright-devices#114; Shyden's rule of 2026-11-30): the
+  # exact version just published, installed from the registry in an empty folder, as a project gets it.
+  # No checkout of this repository's code, no token: it reads what npm serves and nothing else.
+  smoke:
+    needs: publish
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    env:
+      PACKAGE: '@shyden-labs/playwright-devices'
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: docker/node/Dockerfile
+          sparse-checkout-cone-mode: false
+      - id: node
+        run: |
+          version=$(sed -nE 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' docker/node/Dockerfile)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+      # The registry serves a new version within seconds to minutes; waited for, at a ceiling.
+      - name: The published version is on npm
+        run: |
+          version=${TAG#v}
+          CEILING_S=600
+          waited=0
+          until [ "$(npm view "$PACKAGE@$version" version 2>/dev/null)" = "$version" ]; do
+            if [ "$waited" -ge "$CEILING_S" ]; then
+              echo "::error::$PACKAGE@$version was not on the registry after ${CEILING_S} s"
+              exit 1
+            fi
+            sleep 10
+            waited=$((waited + 10))
+          done
+          echo "$PACKAGE@$version is on the registry after $waited s"
+      - name: Install the published version in an empty folder
+        run: |
+          version=${TAG#v}
+          mkdir "$RUNNER_TEMP/smoke"
+          cd "$RUNNER_TEMP/smoke"
+          npm init -y > /dev/null
+          # The exact version, locked before install, and no install script run (SonarCloud
+          # githubactions:S8543 and S6505, PR shyden-labs/playwright-devices#139).
+          npm pkg set "dependencies.$PACKAGE=$version"
+          npm install --package-lock-only --ignore-scripts
+          npm ci --ignore-scripts
+      - name: Import @shyden-labs/playwright-devices
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          node --input-type=module -e "
+            const loaded = await import('@shyden-labs/playwright-devices');
+            const missing = ['checkOneSuite', 'fromRepo', 'repoFolder', 'testsByTarget'].filter((name) => !(name in loaded));
+            if (missing.length > 0) {
+              console.error('::error::@shyden-labs/playwright-devices has no ' + missing.join(', '));
+              process.exit(1);
+            }
+            console.log('@shyden-labs/playwright-devices: checkOneSuite, fromRepo, repoFolder, testsByTarget');
+          "
+      - name: Import @shyden-labs/playwright-devices/assertion-counter
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          node --input-type=module -e "
+            const loaded = await import('@shyden-labs/playwright-devices/assertion-counter');
+            const missing = ['AssertionCounter'].filter((name) => !(name in loaded));
+            if (missing.length > 0) {
+              console.error('::error::@shyden-labs/playwright-devices/assertion-counter has no ' + missing.join(', '));
+              process.exit(1);
+            }
+            console.log('@shyden-labs/playwright-devices/assertion-counter: AssertionCounter');
+          "
+      - name: Import @shyden-labs/playwright-devices/desktop
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          node --input-type=module -e "
+            const loaded = await import('@shyden-labs/playwright-devices/desktop');
+            const missing = ['DESKTOP_BROWSERS', 'desktopGroup', 'desktopProjects'].filter((name) => !(name in loaded));
+            if (missing.length > 0) {
+              console.error('::error::@shyden-labs/playwright-devices/desktop has no ' + missing.join(', '));
+              process.exit(1);
+            }
+            console.log('@shyden-labs/playwright-devices/desktop: DESKTOP_BROWSERS, desktopGroup, desktopProjects');
+          "
+      - name: Import @shyden-labs/playwright-devices/phones
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          node --input-type=module -e "
+            const loaded = await import('@shyden-labs/playwright-devices/phones');
+            const missing = ['DEFAULT_PHONE_FILES', 'PHONE_PROJECTS', 'expect', 'lanBaseURL', 'phoneGroup', 'phoneProjects', 'test'].filter((name) => !(name in loaded));
+            if (missing.length > 0) {
+              console.error('::error::@shyden-labs/playwright-devices/phones has no ' + missing.join(', '));
+              process.exit(1);
+            }
+            console.log('@shyden-labs/playwright-devices/phones: DEFAULT_PHONE_FILES, PHONE_PROJECTS, expect, lanBaseURL, phoneGroup, phoneProjects, test');
+          "
+      # Neither command has --help: run with no arguments, each prints its usage line and exits non-zero.
+      - name: The playwright-devices command answers
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          code=0
+          out=$(npx --no-install playwright-devices 2>&1) || code=$?
+          echo "$out"
+          test "$code" = 2
+          echo "$out" | grep -q 'usage: playwright-devices'
+      - name: The one-suite command answers
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          code=0
+          out=$(npx --no-install one-suite 2>&1) || code=$?
+          echo "$out"
+          test "$code" = 1
+          echo "$out" | grep -q 'usage: one-suite'
+      - name: The installed manifest has no prepare script
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          node -e "
+            const manifest = require('./node_modules/@shyden-labs/playwright-devices/package.json');
+            if (manifest.scripts?.prepare !== undefined) {
+              console.error('::error::the installed manifest still has scripts.prepare: ' + manifest.scripts.prepare);
+              process.exit(1);
+            }
+            console.log('no prepare script in ' + manifest.name + '@' + manifest.version);
+          "
