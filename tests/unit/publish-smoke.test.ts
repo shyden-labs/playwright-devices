@@ -60,7 +60,7 @@ describe('publish.yml smoke job', () => {
     const wait = named('The published version is on npm');
     expect(wait).toContain('npm view "$PACKAGE@$version" version');
     expect(wait).toMatch(/CEILING_S=\d+/);
-    expect(wait).toContain('::error::$PACKAGE@$version was not on npm after ${CEILING_S} s');
+    expect(wait).toContain('::error::$PACKAGE@$version was not on the registry after ${CEILING_S} s');
   });
 
   it('installs that exact version, never a tag, in an empty folder outside the checkout', () => {
@@ -104,9 +104,18 @@ describe('the name "smoke"', () => {
       ...readdirSync('scripts').map((name) => `scripts/${name}`),
       ...readdirSync('tests/unit').map((name) => `tests/unit/${name}`),
     ].filter(
-      // The job itself, and the two tests of publish.yml that name it.
+      // The job itself, the two tests of publish.yml that name it, and its exemption from the two install
+      // guards with their tests (Shyden's ruling 2026-12-06, shyden-labs/playwright-devices#114).
       (file) =>
-        !['.github/workflows/publish.yml', 'tests/unit/publish-smoke.test.ts', 'tests/unit/publish-workflow.test.ts'].includes(file),
+        ![
+          '.github/workflows/publish.yml',
+          'tests/unit/publish-smoke.test.ts',
+          'tests/unit/publish-workflow.test.ts',
+          'tests/unit/post-publish-smoke-exemption.ts',
+          'tests/unit/post-publish-smoke-exemption.test.ts',
+          'tests/unit/npm-ci.test.ts',
+          'tests/unit/install-script-approvals.test.ts',
+        ].includes(file),
     );
     const named = files.filter((file) => /smoke/i.test(file) || /smoke/i.test(readFileSync(file, 'utf8')));
     expect(named).toEqual([]);
