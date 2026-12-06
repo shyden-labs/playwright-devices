@@ -16,7 +16,9 @@
 set -euo pipefail
 
 repo=${0:A:h:h:h}
-wda=$HOME/Library/Caches/playwright-devices/wda
+# The simulator's own WebDriverAgent build; the default folder, wda, is the packaged iPhone build's alone
+# (`playwright-devices setup iphone`), so no project needs PLAYWRIGHT_DEVICES_WDA_DIR (shyden-labs/playwright-devices#126).
+wda=$HOME/Library/Caches/playwright-devices/wda-sim
 runner_id=uk.co.shyden.WebDriverAgentRunner.xctrunner
 fixtures=$repo/src/devices/phone-files
 evidence=$repo/research/devices/evidence
