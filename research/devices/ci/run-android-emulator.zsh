@@ -24,6 +24,8 @@ evidence=$repo/research/devices/evidence
 adb -s $serial logcat -c
 adb -s $serial logcat -v UTC -v year -b main,system,events >$evidence/android-emulator-logcat.txt &
 logcat=$!
+# Every job the emulator has scheduled, Play Store's and Play services' among them, to find the ones that update (shyden-labs/playwright-devices#56).
+adb -s $serial shell dumpsys jobscheduler >$evidence/android-emulator-play-jobs.txt
 # No route starts while Google Play is still updating apps: Chrome died just after a Play services
 # update twice (shyden-labs/playwright-devices#45).
 zsh $repo/research/devices/ci/wait-for-play-updates.zsh $serial $evidence/android-emulator-play-updates.txt || exit 1
