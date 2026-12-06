@@ -25,8 +25,8 @@ describe('publish.yml', () => {
     expect(yamlBlock(workflow, 'on')).toBe('on:\n  release:\n    types: [published]');
   });
 
-  it('has two jobs: build, then publish', () => {
-    expect(jobs.split('\n').filter((line) => /^ {2}\S/.test(line))).toEqual(['  build:', '  publish:']);
+  it('has three jobs: build, publish, then the check of what was published', () => {
+    expect(jobs.split('\n').filter((line) => /^ {2}\S/.test(line))).toEqual(['  build:', '  publish:', '  smoke:']);
     expect(publish).toMatch(/^ {4}needs: build$/m);
   });
 
