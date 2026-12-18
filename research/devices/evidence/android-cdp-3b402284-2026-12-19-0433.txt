@@ -1,0 +1,32 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (2.1m)
+
+
+  1) [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input › a tap that lands on something else fails naming it 
+
+    Error: expect(received).rejects.toThrow()
+
+    Received promise resolved instead of rejected
+    Resolved to value: undefined
+
+       95 |
+       96 |   await test.step('a tap that lands on something else fails naming it', async () => {
+    >  97 |     await expect.soft(page.getByRole('button', { name: 'Covered' }).tap()).rejects.toThrow(/landed on <div id="cover"> instead$/);
+          |                                                                                    ^
+       98 |     await expect.soft(page.getByTestId('covered-result')).toBeEmpty();
+       99 |   });
+      100 |
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:97:84
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:96:3
+
+    attachment #1: one tap far down a long page (text/plain) ───────────────────────────────────────
+    10973 ms
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-cdp/error-context.md
+
+  1 failed
+    [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: android-cdp-3b402284 exit=1

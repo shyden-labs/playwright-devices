@@ -42,6 +42,14 @@
         grid-template-columns: repeat(auto-fill, 15px);
         gap: 3px;
       }
+      #covered {
+        position: relative;
+        width: 200px;
+      }
+      #cover {
+        position: absolute;
+        inset: 0;
+      }
       #days button {
         width: 15px;
         height: 15px;
@@ -99,6 +107,13 @@
       <h2>A year of days</h2>
       <div id="days"></div>
       <output data-testid="day-result"></output>
+      <!-- A button under a see-through cover, and a link that leaves the page (shyden-labs/playwright-devices#162). -->
+      <div id="covered">
+        <button type="button" id="covered-button">Covered</button>
+        <div id="cover"></div>
+      </div>
+      <output data-testid="covered-result"></output>
+      <a href="/journey.html">Leave the page</a>
     </section>
     <div id="below"></div>
 
@@ -129,6 +144,7 @@
           button.addEventListener('click', () => show('day-result', `Day ${day}`));
           days.append(button);
         }
+        document.getElementById('covered-button').addEventListener('click', () => show('covered-result', 'Tapped'));
         document.getElementById('long').hidden = false;
       }
       addEventListener('scroll', () => {
