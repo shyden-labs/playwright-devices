@@ -18,4 +18,4 @@ jobs:
       actions: read
       id-token: write
       attestations: write
-    uses: shyden-labs/repo-template/.github/workflows/release-library.yml@b3d8e18d0eae3eca92ee9cd85f91d7c8020c6990 # v0.4.2
+    uses: shyden-labs/repo-template/.github/workflows/release-library.yml@892bd9e2015e871368263fc0d5718189d58faafe # v0.4.3
