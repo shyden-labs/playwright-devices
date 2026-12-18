@@ -1,0 +1,32 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (2.0m)
+
+
+  1) [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input › tap a button beyond page y 20,000 
+
+    Error: cannot tap getByRole('button', { name: 'Far down', exact: true }): its centre stayed at page y 19205.380674362183, outside what shows (0 to 815.2380981445312), after 5 finger drags
+
+       at ../../src/devices/real-input-page.ts:196
+
+      194 |     }
+      195 |     if (drags === MAX_DRAGS) {
+    > 196 |       throw new Error(
+          |             ^
+      197 |         `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}), after ${MAX_DRAGS} finger drags`,
+      198 |       );
+      199 |     }
+        at tapFrom (/Users/shyden/Developer/Repos/playwright-devices/src/devices/real-input-page.ts:196:13)
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:84:7
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:77:3
+
+    attachment #1: page y as each finger landed (text/plain) ───────────────────────────────────────
+    button at 22079: 0 494 1098 1699 2296
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-cdp/error-context.md
+
+  1 failed
+    [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: android-cdp-3b402284 exit=1
