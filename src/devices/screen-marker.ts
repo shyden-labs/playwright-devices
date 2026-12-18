@@ -23,6 +23,7 @@ export const MARKER_LABEL = 'playwright-devices screen marker';
 /** The part of Playwright's `Page` the marker needs. */
 export interface MarkerPage {
   evaluate<R, A>(fn: (arg: A) => R, arg: A): Promise<R>;
+  isClosed(): boolean;
 }
 
 /** Where the phone lists an element, by its accessibility label. */
@@ -55,6 +56,15 @@ function drawMarker({ label, size }: MarkerSpec): MarkerPlace {
   return { cssLeft: x, cssTop: y };
 }
 
+/**
+ * What shows of the page: Safari's toolbar, the keyboard and zoom each change it, and with it where the page sits
+ * on the screen. Scrolling alone does not: page boxes are read relative to what shows.
+ */
+function whatShows(): string {
+  const view = visualViewport;
+  return JSON.stringify([window.innerWidth, window.innerHeight, view?.offsetLeft, view?.offsetTop, view?.width, view?.height, view?.scale]);
+}
+
 function removeMarker({ label }: MarkerSpec): void {
   for (const marker of document.querySelectorAll(`[aria-label="${label}"]`)) marker.remove();
 }
@@ -84,19 +94,32 @@ async function settledRect(reader: MarkerReader, clock: WdaClock): Promise<Box> 
 }
 
 /**
- * A `toScreen` for the page stand-in: the screen point at the centre of a page
- * box. The marker is read until two reads agree: right after typing on the
- * iPhone Air it read back 100 by 102 points while the keyboard moved the page
- * (2026-11-20).
+ * A `readScreenMap` for the page stand-in: reads where the page sits on the
+ * screen, then maps any number of page boxes to screen points. The marker
+ * is read until two reads agree: right after typing on the iPhone Air it read
+ * back 100 by 102 points while the keyboard moved the page (2026-11-20). Each
+ * read is a search of the page's accessibility tree, 1.95 s on a large page
+ * (shyden-labs/playwright-devices#161), so the map is kept, and read again only
+ * once what shows has changed.
  */
-export function screenPointsOf(page: MarkerPage, reader: MarkerReader, clock: WdaClock = realClock): (box: Box) => Promise<ScreenPoint> {
+export function screenMapOf(page: MarkerPage, reader: MarkerReader, clock: WdaClock = realClock): () => Promise<(box: Box) => ScreenPoint> {
   const spec: MarkerSpec = { label: MARKER_LABEL, size: MARKER_CSS_SIZE };
-  return async (box) => {
+  let kept: { shows: string; toScreen: (box: Box) => ScreenPoint } | undefined;
+  return async () => {
+    if (kept !== undefined && (await page.evaluate(whatShows, undefined)) === kept.shows) return kept.toScreen;
     const place = await page.evaluate(drawMarker, spec);
     try {
-      return screenMap(place, await settledRect(reader, clock)).centreOf(box);
+      const map = screenMap(place, await settledRect(reader, clock));
+      const toScreen = (box: Box) => map.centreOf(box);
+      // A page that closed mid-read, as when its test timed out, keeps nothing.
+      if (page.isClosed()) return toScreen;
+      // Read once the marker has settled, so the map is kept against what shows once the page stopped moving.
+      kept = { shows: await page.evaluate(whatShows, undefined), toScreen };
+      return toScreen;
     } finally {
-      await page.evaluate(removeMarker, spec);
+      // The marker goes with a closed page: removing it there would only add 'Target closed' to the test's own
+      // failure (Hands-On on the iPhone, shyden-labs/playwright-devices#161).
+      if (!page.isClosed()) await page.evaluate(removeMarker, spec);
     }
   };
 }

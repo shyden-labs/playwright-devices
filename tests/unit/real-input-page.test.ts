@@ -37,6 +37,9 @@ interface FakeState {
 const UNTOUCHED = (): FakeState => ({ checked: false, flips: true, focused: false });
 
 /** A Playwright locator stand-in with a fixed box; records the calls it answers itself. */
+/** Each `boundingBox` call: over Safari's inspector one took 0.55 s (shyden-labs/playwright-devices#161). */
+const boundingBoxReads: string[] = [];
+
 function fakeLocator(
   name: string,
   box: Box | null | (() => Box | null),
@@ -46,18 +49,21 @@ function fakeLocator(
 ): Locator {
   const boxNow = typeof box === 'function' ? box : () => box;
   const viewNow = typeof view === 'function' ? view : () => view;
-  let last: Box | null = null;
   const locator: Record<string, unknown> = {
     toString: () => name,
     selector: name,
-    boundingBox: () => Promise.resolve((last = boxNow())),
+    boundingBox: () => {
+      boundingBoxReads.push(name);
+      return Promise.resolve(boxNow());
+    },
     // The place is read in the page; here it is the box last read, seen against `view`.
     isChecked: () => Promise.resolve(state.checked),
-    // Focus and the place are read in the page; here focus is the state's, the place the box last read, seen against `view`.
-    evaluate: (read: unknown) =>
-      Promise.resolve(
-        read === hasFocus ? state.focused : ({ centreY: (last?.y ?? 0) + (last?.height ?? 0) / 2, view: viewNow() } satisfies Place),
-      ),
+    // Focus and the place are read in the page; here focus is the state's, the place the box in turn, seen against `view`.
+    evaluate: (read: unknown) => {
+      if (read === hasFocus) return Promise.resolve(state.focused);
+      const now = boxNow();
+      return Promise.resolve({ box: now, centreY: (now?.y ?? 0) + (now?.height ?? 0) / 2, view: viewNow() } satisfies Place);
+    },
     textContent: () => Promise.resolve(`text of ${name}`),
     click: () => {
       calls.push(`playwright click ${name}`);
@@ -122,24 +128,90 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
 }
 
 /** Screen point = page box centre, shifted down by a 100-point toolbar. */
-const toScreen = (box: Box) => Promise.resolve({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
+const centreOnScreen = (box: Box): ScreenPoint => ({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
 
 function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState) {
   const calls: string[] = [];
+  /** Each read of where the page sits on the screen: one marker search on the iPhone, ~2 s on a large page. */
+  const screenReads: string[] = [];
   const clock = fakeClock();
   const page = realInputPage(fakePage(calls, box, view, state), {
     input: fakeInput(calls, state),
-    toScreen,
+    readScreenMap: () => (screenReads.push('read'), Promise.resolve(centreOnScreen)),
     baseURL: 'http://127.0.0.1:4173/',
     clock,
   });
-  return { calls, page, clock };
+  return { calls, page, clock, screenReads };
 }
 
 /** Colour on the pixel_tablet emulator with the keyboard up (run 44974365844): 351 to 394, below what shows. */
 const UNDER_KEYBOARD = { x: 16, y: 351, width: 873, height: 43 };
 const TABLET_VIEW = { left: 0, top: 0, width: 1280, height: 312 };
 const SHOWING = { x: 16, y: 151, width: 873, height: 43 };
+
+/** A page whose input first clears what could cover it, as the iPhone clears Safari's banners, recording each clear. */
+function buildClearing(box?: Box | null | (() => Box | null), view = WHOLE_VIEW) {
+  const calls: string[] = [];
+  const page = realInputPage(fakePage(calls, box, view), {
+    input: fakeInput(calls),
+    readScreenMap: () => Promise.resolve(centreOnScreen),
+    beforeInput: () => Promise.resolve(void calls.push('clear banners')),
+    baseURL: 'http://127.0.0.1:4173/',
+    clock: fakeClock(),
+  });
+  return { calls, page };
+}
+
+describe('realInputPage reads in the page (shyden-labs/playwright-devices#161)', () => {
+  it("reads the target's box in the page itself, never through boundingBox, which took 0.55 s a call on the iPhone", async () => {
+    boundingBoxReads.length = 0;
+    const { calls, page } = build(inTurn([UNDER_KEYBOARD, UNDER_KEYBOARD, { ...SHOWING, y: 171 }, SHOWING, SHOWING]), TABLET_VIEW);
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+    expect(boundingBoxReads).toEqual([]);
+  });
+});
+
+describe('realInputPage beforeInput (shyden-labs/playwright-devices#161)', () => {
+  // Real iPhone Air on Hands-On's calendar: Safari's banners were checked 4 times a tap, 0.35 s each.
+  it('runs once before a tap, however many drags and screen reads the tap takes', async () => {
+    const { calls, page } = buildClearing(inTurn([UNDER_KEYBOARD, UNDER_KEYBOARD, { ...SHOWING, y: 171 }, SHOWING, SHOWING]), TABLET_VIEW);
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['clear banners', 'finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+  });
+
+  it('runs once before typing into a locator, which taps the field and then types', async () => {
+    const { calls, page } = buildClearing();
+
+    await page.getByLabel('Email').pressSequentially('ana@example.test');
+
+    expect(calls).toEqual(['clear banners', 'wda tap 25,140', 'wda type ana@example.test']);
+  });
+
+  it('runs once before each keyboard key, typing, mouse click and touchscreen tap', async () => {
+    const { calls, page } = buildClearing();
+
+    await page.keyboard.type('hi');
+    await page.keyboard.press('Enter');
+    await page.mouse.click(5, 6);
+    await page.touchscreen.tap(7, 8);
+
+    expect(calls).toEqual([
+      'clear banners',
+      'wda type hi',
+      'clear banners',
+      'wda key Enter',
+      'clear banners',
+      'wda tap 5,106',
+      'clear banners',
+      'wda tap 7,108',
+    ]);
+  });
+});
 
 describe('realInputPage', () => {
   it('opens a relative URL against the base URL, which this route ignores otherwise', async () => {
@@ -275,7 +347,10 @@ describe('realInputPage', () => {
   });
 
   it('names a real Playwright locator, which has no name of its own, by its description when it cannot tap it', async () => {
-    const bare = { boundingBox: () => Promise.resolve(null), toString: () => "locator('#gone')" };
+    const bare = {
+      evaluate: () => Promise.resolve({ box: null, centreY: 0, view: WHOLE_VIEW } satisfies Place),
+      toString: () => "locator('#gone')",
+    };
     const input: RealInput = {
       tapAt: () => Promise.resolve(),
       typeText: () => Promise.resolve(),
@@ -284,7 +359,7 @@ describe('realInputPage', () => {
     };
     const page = realInputPage({ locator: () => bare } as unknown as Page, {
       input,
-      toScreen: () => Promise.resolve({ x: 0, y: 0 }),
+      readScreenMap: () => Promise.resolve(() => ({ x: 0, y: 0 })),
       baseURL: 'http://127.0.0.1:4321',
     });
 
@@ -309,6 +384,19 @@ describe('realInputPage', () => {
     expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
   });
 
+  it('reads the screen once for a finger drag, mapping both its ends from that one read (shyden-labs/playwright-devices#161)', async () => {
+    // Real iPhone Air on Hands-On's calendar: each read searched a large accessibility tree, 1.95 s, 3 per tap.
+    const { calls, page, screenReads } = build(
+      inTurn([UNDER_KEYBOARD, UNDER_KEYBOARD, { ...SHOWING, y: 171 }, SHOWING, SHOWING]),
+      TABLET_VIEW,
+    );
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+    expect(screenReads).toHaveLength(2);
+  });
+
   it('drags the page down by finger when the target is above what shows', async () => {
     const view = { left: 0, top: 400, width: 400, height: 300 };
     const { calls, page } = build(
@@ -322,8 +410,8 @@ describe('realInputPage', () => {
 
     await page.getByRole('button').tap();
 
-    // Aimed relative to what shows, as every toScreen takes boxes (shyden-labs/playwright-devices#101).
-    expect(calls).toEqual(['finger drag 200,175 to 200,325', 'wda tap 20,610']);
+    // Aimed relative to what shows, as the screen map takes boxes (shyden-labs/playwright-devices#101).
+    expect(calls).toEqual(['finger drag 200,175 to 200,325', 'wda tap 20,210']);
   });
 
   it('aims each drag relative to what shows once a drag has panned it, never below the keyboard', async () => {
@@ -336,7 +424,18 @@ describe('realInputPage', () => {
 
     await page.getByLabel('Colour').tap();
 
-    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.796875,421.5']);
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 402.796875,243.5']);
+  });
+
+  it('aims a tap relative to what shows once the keyboard has panned it (shyden-labs/playwright-devices#161)', async () => {
+    // OnePlus, android-cdp-3b402284-2026-12-19-0337: with the page panned under the keyboard, a tap aimed from the
+    // page's own top landed that far below the Agree box, which stayed unchecked.
+    const panned = { left: 0, top: 280, width: 400, height: 440 };
+    const { calls, page } = build({ x: 100, y: 500, width: 40, height: 20 }, panned);
+
+    await page.getByRole('button').tap();
+
+    expect(calls).toEqual(['wda tap 120,330']);
   });
 
   it('taps a target whose centre sits on the edge of what shows without dragging', async () => {
@@ -362,7 +461,7 @@ describe('realInputPage', () => {
     const { calls, page } = build(() => ({ x: 0, y: (y += 10), width: 40, height: 20 }));
 
     await expect(page.getByRole('button').tap()).rejects.toThrow(
-      /^cannot tap role=button: it did not stop moving within 5000 ms; last two boxes: \{"x":0,"y":\d+0,"width":40,"height":20,"viewTop":0,"viewLeft":0\} then \{"x":0,"y":\d+0,"width":40,"height":20,"viewTop":0,"viewLeft":0\}$/,
+      /^cannot tap role=button: it did not stop moving within 5000 ms; last two places: \{"box":\{"x":0,"y":\d+0,"width":40,"height":20\},"centreY":\d+,"view":\{[^}]+\}\} then \{"box":\{"x":0,"y":\d+0,"width":40,"height":20\},"centreY":\d+,"view":\{[^}]+\}\}$/,
     );
     expect(calls).toEqual([]);
   });
@@ -376,8 +475,7 @@ describe('realInputPage', () => {
     const view = () => ({ ...TABLET_VIEW, top: Math.min(117, Math.floor(clock.now() / 100) * 20) });
     const page = realInputPage(fakePage(calls, SHOWING, view), {
       input: fakeInput(calls),
-      // As on Android: the screen point is read against what shows now.
-      toScreen: (box: Box) => Promise.resolve({ x: box.x + box.width / 2, y: 100 + box.y - view().top + box.height / 2 }),
+      readScreenMap: () => Promise.resolve(centreOnScreen),
       baseURL: 'http://127.0.0.1:4173/',
       clock,
     });
@@ -403,7 +501,7 @@ describe('realInputPage', () => {
       ),
       {
         input: { ...input, swipe: (from, to) => ((dragged = true), input.swipe(from, to)) },
-        toScreen: (box: Box) => ((keyboardUp = true), toScreen(box)),
+        readScreenMap: () => ((keyboardUp = true), Promise.resolve(centreOnScreen)),
         baseURL: 'http://127.0.0.1:4173/',
         clock: fakeClock(),
       },
@@ -421,7 +519,7 @@ describe('realInputPage', () => {
       fakePage(calls, SHOWING, () => ({ ...TABLET_VIEW, height })),
       {
         input: fakeInput(calls),
-        toScreen: (box: Box) => ((height += 1), toScreen(box)),
+        readScreenMap: () => ((height += 1), Promise.resolve(centreOnScreen)),
         baseURL: 'http://127.0.0.1:4173/',
         clock: fakeClock(),
       },
@@ -535,9 +633,16 @@ describe('readPlace', () => {
       innerWidth: 390,
       innerHeight: 580,
     });
-    const element = { getBoundingClientRect: () => ({ top: 257, height: 42 }) } as unknown as Element;
+    const element = {
+      getBoundingClientRect: () => ({ x: 8, y: 257, top: 257, width: 100, height: 42 }),
+      getClientRects: () => [{}],
+    } as unknown as Element;
 
-    expect(readPlace(element)).toEqual({ centreY: 278, view: { left: 4, top: 92, width: 382, height: 310.5 } });
+    expect(readPlace(element)).toEqual({
+      box: { x: 8, y: 257, width: 100, height: 42 },
+      centreY: 278,
+      view: { left: 4, top: 92, width: 382, height: 310.5 },
+    });
   });
 
   it("reads the top of what shows in the element's own frame on Safari, where a client rect is relative to what shows", () => {
@@ -550,15 +655,26 @@ describe('readPlace', () => {
       innerWidth: 402,
       innerHeight: 714,
     });
-    const element = { getBoundingClientRect: () => ({ top: 274.578125, height: 42 }) } as unknown as Element;
+    const element = {
+      getBoundingClientRect: () => ({ x: 16, y: 274.578125, top: 274.578125, width: 200, height: 42 }),
+      getClientRects: () => [{}],
+    } as unknown as Element;
 
-    expect(readPlace(element)).toEqual({ centreY: 295.578125, view: { left: 0, top: 0, width: 402, height: 411 } });
+    expect(readPlace(element)).toEqual({
+      box: { x: 16, y: 274.578125, width: 200, height: 42 },
+      centreY: 295.578125,
+      view: { left: 0, top: 0, width: 402, height: 411 },
+    });
   });
 
   it('falls back to the whole window where there is no visual viewport', () => {
     vi.stubGlobal('window', { visualViewport: null, innerWidth: 390, innerHeight: 580 });
-    const element = { getBoundingClientRect: () => ({ top: 10, height: 20 }) } as unknown as Element;
+    // A hidden element: no client rects, so no box.
+    const element = {
+      getBoundingClientRect: () => ({ x: 0, y: 10, top: 10, width: 0, height: 20 }),
+      getClientRects: () => [],
+    } as unknown as Element;
 
-    expect(readPlace(element)).toEqual({ centreY: 20, view: { left: 0, top: 0, width: 390, height: 580 } });
+    expect(readPlace(element)).toEqual({ box: null, centreY: 20, view: { left: 0, top: 0, width: 390, height: 580 } });
   });
 });

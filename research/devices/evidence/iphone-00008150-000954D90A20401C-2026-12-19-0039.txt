@@ -1,0 +1,30 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [iphone] › research/devices/journey.spec.ts:11:1 › a page is read, tapped, typed into and scrolled by real input (43.9s)
+
+
+  1) [iphone] › research/devices/journey.spec.ts:11:1 › a page is read, tapped, typed into and scrolled by real input › tap a small target far down a long page within 5 s 
+
+    Error: one tap took 6506 ms
+
+    expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 5000
+    Received:    6506
+
+      85 |     const took = Math.round(performance.now() - started);
+      86 |     await expect.soft(page.getByTestId('day-result')).toHaveText('Day 300');
+    > 87 |     expect.soft(took, `one tap took ${took} ms`).toBeLessThanOrEqual(TAP_BUDGET_MS);
+         |                                                  ^
+      88 |   });
+      89 | });
+      90 |
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:87:50
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:80:3
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-iphone/error-context.md
+
+  1 failed
+    [iphone] › research/devices/journey.spec.ts:11:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: iphone-00008150-000954D90A20401C exit=1
