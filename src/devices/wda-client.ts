@@ -90,6 +90,9 @@ const IPHONE_KEYS = new Map([
   [' ', ' '],
 ]);
 
+/** Safari's own dismiss buttons for its banners over a page, each its "Not Now" (shyden-labs/playwright-devices#170). */
+const SAFARI_BANNER_DISMISS_IDS = ['DismissAutoDarkModeBannerButton'];
+
 export async function connectWda({ url, fetchFn = fetch, clock = realClock, requestCeilingMs = REQUEST_CEILING_MS }: WdaOptions) {
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
     const unanswered = new AbortController();
@@ -330,9 +333,21 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
       await waitFor(gone, NATIVE_CEILING_MS, `${predicate} was still on the screen after ${NATIVE_CEILING_MS} ms`);
     },
 
-    /** Not built yet (shyden-labs/playwright-devices#170): the tests come first. */
-    dismissSafariBanners(): Promise<string[]> {
-      return Promise.reject(new Error('not built yet (shyden-labs/playwright-devices#170)'));
+    /**
+     * Looks once, without waiting, for each Safari banner's dismiss button by Safari's own accessibility id (never a
+     * label, which a page could share) and taps it, as Appium's autoDismissAlerts does; answers the ids dismissed.
+     * Safari slid its adaptive dark mode banner in about 4 s after a page loaded, on every load until answered, and a
+     * tap or keyboard caught by it failed (real iPhone Air, 2026-12-18, shyden-labs/playwright-devices#170).
+     */
+    async dismissSafariBanners(): Promise<string[]> {
+      const dismissed: string[] = [];
+      for (const id of SAFARI_BANNER_DISMISS_IDS) {
+        const [element] = await find('accessibility id', id);
+        if (element === undefined) continue;
+        await call('POST', `${base}/element/${encodeURIComponent(element)}/click`, {});
+        dismissed.push(id);
+      }
+      return dismissed;
     },
 
     /** Looks once, without waiting, and taps the first of `labels` listed; answers it, or undefined when none showed. */

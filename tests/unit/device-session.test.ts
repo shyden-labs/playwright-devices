@@ -30,6 +30,7 @@ function fakeWda(shown: string[] = []) {
       steps.push(`tap top-left of ${predicate}`);
       return Promise.resolve();
     },
+    dismissSafariBanners: () => Promise.resolve([]),
     tapAt: () => Promise.resolve(),
     typeText: () => Promise.resolve(),
     pressKey: () => Promise.resolve(),
