@@ -117,11 +117,25 @@ function cleanupRecorder(env: NodeJS.ProcessEnv, effects: ConnectEffects): (path
  * on the LAN address is refused by name first. `remove` takes the reverse away at disconnect.
  */
 function portOf(url: URL): string {
-  return url.port === '' ? (url.protocol === 'https:' ? '443' : '80') : url.port;
+  if (url.port !== '') return url.port;
+  return url.protocol === 'https:' ? '443' : '80';
 }
 
-/** Refuses, before anything touches the phone, a project server that adb reverse cannot reach on this Mac. */
+/**
+ * Whether `hostname` is a private IPv4 address (10/8, 172.16/12, 192.168/16, 169.254/16), the LAN addresses Chrome's
+ * local network check guards. Any other base URL, such as a made-up origin a project serves through page.route, is
+ * left as it is (shyden-labs/playwright-devices#169).
+ */
+function isPrivateLan(hostname: string): boolean {
+  const octets = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(hostname);
+  if (octets === null) return false;
+  const [a, b] = [Number(octets[1]), Number(octets[2])];
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+/** Refuses, before anything touches the phone, a project server on the LAN that adb reverse cannot reach on this Mac. */
 async function requireLoopbackServer(baseURL: string, effects: ConnectEffects): Promise<void> {
+  if (!isPrivateLan(new URL(baseURL).hostname)) return;
   const port = portOf(new URL(baseURL));
   if (!(await effects.answersOnLoopback(Number(port)))) {
     throw new Error(
@@ -132,6 +146,7 @@ async function requireLoopbackServer(baseURL: string, effects: ConnectEffects): 
 
 async function reverseToLocalhost(adb: Adb, baseURL: string): Promise<{ baseURL: string; remove: () => Promise<void> }> {
   const url = new URL(baseURL);
+  if (!isPrivateLan(url.hostname)) return { baseURL, remove: () => Promise.resolve() };
   const port = portOf(url);
   await adb(['reverse', `tcp:${port}`, `tcp:${port}`]);
   url.hostname = 'localhost';
