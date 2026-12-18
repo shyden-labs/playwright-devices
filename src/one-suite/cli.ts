@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { JSONReport } from '@playwright/test/reporter';
-import { runIfEntry } from '../../scripts/cli.ts';
+import { runIfEntry } from '../entry.ts';
 import { checkOneSuite, repoFolder, testsByTarget, type TargetTests } from './check.ts';
 
 export interface NamedFile {
