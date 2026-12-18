@@ -15,8 +15,12 @@ function fakeAdb(calls: string[]): Adb {
   };
 }
 
-function fakePage(close = vi.fn(() => Promise.resolve())): Page {
-  return { close } as unknown as Page;
+function fakePage(close = vi.fn(() => Promise.resolve()), calls: string[] = []): Page {
+  const goto = (url: string) => {
+    calls.push(`goto ${url}`);
+    return Promise.resolve(null);
+  };
+  return { close, goto } as unknown as Page;
 }
 
 /** Every effect recorded in order; each answers what a working phone would. */
@@ -32,7 +36,7 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
     context: vi.fn(() => Promise.resolve()),
     device: vi.fn(() => Promise.resolve()),
   };
-  const newPage = fakePage(closes.page);
+  const newPage = fakePage(closes.page, calls);
   const safari = { contexts: () => [{ pages: () => [tab] }], close: closes.safari } as unknown as Browser;
   const chrome = { contexts: () => [{ newPage: () => Promise.resolve(newPage) }], close: closes.chrome } as unknown as Browser;
   const context = { newPage: () => Promise.resolve(newPage), close: closes.context } as unknown as BrowserContext;
@@ -232,6 +236,19 @@ describe('connectPhone on Android over CDP', () => {
     expect(calls.filter((call) => call.startsWith('append'))).toEqual([]);
   });
 
+  it("opens the project's pages at localhost through adb reverse, Chrome refusing its LAN address, and removes the reverse on disconnect (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    const connection = await connectPhone('android-cdp', env, BASE, files, effects);
+    expect(calls).toContain(`adb reverse tcp:${new URL(BASE).port} tcp:${new URL(BASE).port}`);
+
+    await connection.session.page.goto('/journey.html');
+    expect(calls).toContain(`goto http://localhost:${new URL(BASE).port}/journey.html`);
+
+    await connection.disconnect();
+    expect(calls).toContain(`adb reverse --remove tcp:${new URL(BASE).port}`);
+  });
+
   it('uses the CDP port the environment names', async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
@@ -285,6 +302,19 @@ describe("connectPhone on Android through Playwright's own support", () => {
     expect(closes.context).toHaveBeenCalledOnce();
     expect(closes.device).toHaveBeenCalledOnce();
     expect(calls.slice(-3)).toEqual(['stop chrome after playwright', 'remove playwright driver', 'remove dump cache']);
+  });
+
+  it("opens the project's pages at localhost through adb reverse, Chrome refusing its LAN address, and removes the reverse on disconnect (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    const connection = await connectPhone('android-playwright', env, BASE, files, effects);
+    expect(calls).toContain(`adb reverse tcp:${new URL(BASE).port} tcp:${new URL(BASE).port}`);
+
+    await connection.session.page.goto('/journey.html');
+    expect(calls).toContain(`goto http://localhost:${new URL(BASE).port}/journey.html`);
+
+    await connection.disconnect();
+    expect(calls).toContain(`adb reverse --remove tcp:${new URL(BASE).port}`);
   });
 
   it("removes Playwright's driver apps from the phone even when closing the browser fails", async () => {
