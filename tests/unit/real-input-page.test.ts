@@ -453,6 +453,10 @@ describe('realInputPage', () => {
   });
 
   describe('watchTouch, run in the page', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
     /** An element in a window that keeps its listeners, so a touch can be sent to it. */
     function inWindow() {
       let listener: ((event: unknown) => void) | undefined;
@@ -463,7 +467,8 @@ describe('realInputPage', () => {
           listener = listen;
         },
       };
-      const element = { ownerDocument: { defaultView: view } };
+      vi.stubGlobal('window', view);
+      const element = {};
       const touch = (...path: unknown[]) => listener?.({ composedPath: () => path });
       return { element: element as unknown as Element, touch, options };
     }
