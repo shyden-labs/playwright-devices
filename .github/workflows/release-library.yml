@@ -1,0 +1,21 @@
+# The npm release (shyden-labs/playwright-devices#146): a `v*` tag calls repo-template's release-library.yml at one
+# release, as repo-template's docs/adopting.md ("A library's npm setup") shows. The gate, the attested build and the
+# staged npm publish all run there; npm's trusted publisher names this file, release-library.yml. Shyden approves
+# the staged version on npmjs.com with 2FA. Never a copy: the stage job checks the template's signer at the called
+# commit (shyden-labs/repo-template#403).
+name: release-library
+on:
+  push:
+    tags: ['v*']
+permissions: {}
+jobs:
+  release:
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      actions: read
+      id-token: write
+      attestations: write
+    uses: shyden-labs/repo-template/.github/workflows/release-library.yml@b3d8e18d0eae3eca92ee9cd85f91d7c8020c6990 # v0.4.2
