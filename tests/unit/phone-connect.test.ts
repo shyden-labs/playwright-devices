@@ -268,6 +268,19 @@ describe('connectPhone on Android over CDP', () => {
     expect(calls.filter((call) => call.startsWith('adb reverse'))).toEqual([]);
   });
 
+  it("reverses a scheme's own port when the base URL names none: 80 for http, 443 for https (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    await connectPhone('android-cdp', env, 'http://192.168.1.3', files, effects);
+    await connectPhone('android-cdp', env, 'https://192.168.1.3', files, effects);
+    expect(calls.filter((call) => call.startsWith('loopback') || call.startsWith('adb reverse tcp'))).toEqual([
+      'loopback 80',
+      'adb reverse tcp:80 tcp:80',
+      'loopback 443',
+      'adb reverse tcp:443 tcp:443',
+    ]);
+  });
+
   it('uses the CDP port the environment names', async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
