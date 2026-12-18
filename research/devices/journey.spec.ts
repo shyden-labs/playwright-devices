@@ -84,4 +84,22 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
     await expect.soft(page.getByTestId('day-result')).toHaveText('Day 300');
     await test.info().attach('one tap far down a long page', { body: `${took} ms`, contentType: 'text/plain' });
   });
+
+  // On the same page, a lost tap on a target this small is what Hands-On measured (shyden-labs/playwright-devices#162).
+  await test.step('tap ten small targets in turn, each landing', async () => {
+    for (const day of [281, 299, 283, 297, 285, 295, 287, 293, 289, 291]) {
+      await page.getByRole('button', { name: `Day ${day}`, exact: true }).tap();
+      await expect.soft(page.getByTestId('day-result')).toHaveText(`Day ${day}`);
+    }
+  });
+
+  await test.step('a tap that lands on something else fails naming it', async () => {
+    await expect.soft(page.getByRole('button', { name: 'Covered' }).tap()).rejects.toThrow(/landed on <div id="cover"> instead$/);
+    await expect.soft(page.getByTestId('covered-result')).toBeEmpty();
+  });
+
+  await test.step('tap a link that leaves the page', async () => {
+    await page.getByRole('link', { name: 'Leave the page' }).tap();
+    await expect(page).toHaveURL(/\/journey\.html$/);
+  });
 });

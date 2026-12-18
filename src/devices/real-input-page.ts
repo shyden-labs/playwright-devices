@@ -8,7 +8,7 @@
  * `adb shell input` on Android). Input not routed yet throws naming the
  * method: it never falls back to Playwright's synthetic events.
  */
-import type { Locator, Page } from '@playwright/test';
+import type { JSHandle, Locator, Page } from '@playwright/test';
 import type { Box } from './screen-map.ts';
 import type { ScreenPoint, WdaClock } from './wda-client.ts';
 import { realClock } from './clock.ts';
@@ -69,6 +69,46 @@ interface MouseClickOptions {
 export function hasFocus(element: Element): boolean {
   return element === element.ownerDocument.activeElement;
 }
+
+/** The page's record of the next touch: unset until one lands, then whether it hit the target and what it was on. */
+export interface TouchWatch {
+  landed?: { hit: boolean; on: string };
+}
+
+/**
+ * Records where the next touch on `element`'s page lands; run in the page by `locator.evaluateHandle`. A touch on
+ * the element's own label counts as a hit, as the browser passes the tap on to the element.
+ */
+export function watchTouch(element: Element): TouchWatch {
+  const watch: TouchWatch = {};
+  window.addEventListener(
+    'touchstart',
+    (event) => {
+      // A dispatched event's path starts at the element it landed on.
+      const path = event.composedPath() as [Element, ...(Element & { control?: Element | null })[]];
+      const [on] = path;
+      const named = (name: string): string => {
+        const value = on.getAttribute(name);
+        return value ? ` ${name}="${value}"` : '';
+      };
+      watch.landed = {
+        hit: path.some((node) => node === element || ('control' in node && node.control === element)),
+        on: `<${on.tagName.toLowerCase()}${named('id')}${named('aria-label')}>`,
+      };
+    },
+    { capture: true, once: true, passive: true },
+  );
+  return watch;
+}
+
+/** How long the page may take to report the touch of a tap. */
+const TOUCH_CEILING_MS = 2_000;
+
+/** Pause between reads while the touch is not reported yet. */
+const TOUCH_POLL_MS = 50;
+
+/** Playwright's error for a record whose page is gone: the tap followed a link, say. */
+const PAGE_LEFT = /Execution context was destroyed/;
 
 /**
  * Finger drags allowed to bring a target into view. A field under the keyboard
@@ -206,8 +246,9 @@ export function realInputPage(
       // The aim reads the screen afresh: if what shows moved meanwhile, as a keyboard rising in two steps
       // does (pixel_tablet emulator, run 45353878042), the check above no longer holds, so it is made again.
       if (JSON.stringify(await locator.evaluate(readPlace)) === JSON.stringify(place)) {
+        const watch = await locator.evaluateHandle(watchTouch);
         await input.tapAt(point);
-        return;
+        return touchLanded(locator, watch, point);
       }
       if (aims + 1 === MAX_AIMS) {
         throw new Error(`cannot tap ${locator.toString()}: what shows moved while each of ${MAX_AIMS} taps was aimed`);
@@ -229,6 +270,34 @@ export function realInputPage(
     const toScreen = await readScreenMap();
     await input.swipe(toScreen(pointBox(x, fromY)), toScreen(pointBox(x, toY)));
     return tapFrom(locator, await settledPlace(locator), aims, drags + 1);
+  }
+
+  /**
+   * Fails naming why when a tap's touch did not reach its target, rather than pass in silence
+   * (shyden-labs/playwright-devices#162). The tap is never made again: the test's page may have acted on it.
+   */
+  async function touchLanded(locator: Locator, watch: JSHandle<TouchWatch>, point: ScreenPoint): Promise<void> {
+    const tapped = `the tap on ${locator.toString()} at screen point (${point.x}, ${point.y})`;
+    const deadline = clock.now() + TOUCH_CEILING_MS;
+    const read = async (): Promise<void> => {
+      let landed: TouchWatch['landed'];
+      try {
+        ({ landed } = await watch.jsonValue());
+      } catch (error) {
+        if (PAGE_LEFT.test(String(error))) return;
+        throw error;
+      }
+      if (landed?.hit) return;
+      if (landed !== undefined) throw new Error(`${tapped} landed on ${landed.on} instead`);
+      if (clock.now() >= deadline) {
+        throw new Error(
+          `${tapped} never reached the page: it saw no touch within ${TOUCH_CEILING_MS} ms, so something of the phone or its browser covers that point`,
+        );
+      }
+      await clock.sleep(TOUCH_POLL_MS);
+      return read();
+    };
+    return read();
   }
 
   /** Types into a field as a person does: one real tap on it, then the phone's own typing (shyden-labs/playwright-devices#67). */
