@@ -11,7 +11,7 @@ permissions: {}
 jobs:
   token-expiry:
     permissions: {}
-    uses: $/.github/workflows/token-expiry.yml
+    uses: shyden-labs/repo-template/.github/workflows/token-expiry.yml@9573592ac27c7bb31c3b3869ba1a85e7a5577e07 # v0.4.0
     with:
       variables: ${{ toJSON(vars) }}
     secrets:
