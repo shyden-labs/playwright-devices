@@ -97,7 +97,6 @@ describe('iosSession', () => {
       dismissSafariBanners: () => Promise.resolve(void steps.push('clear banners')).then(() => []),
       tapAt: () => Promise.resolve(void steps.push('tap')),
     };
-    // What shows, the marker's place and its removal: each a read of the page.
     const shownPage = {
       evaluate: () => Promise.resolve(void steps.push('read page')).then(() => ({ width: 400, height: 800, cssLeft: 0, cssTop: 0 })),
     } as unknown as Page;
@@ -105,7 +104,8 @@ describe('iosSession', () => {
 
     await session.page.mouse.click(10, 20);
 
-    expect(steps).toEqual(['clear banners', 'read page', 'read page', 'read page', 'tap']);
+    // What shows, the marker drawn, what shows once it settled (the kept map's key), the marker removed.
+    expect(steps).toEqual(['clear banners', 'read page', 'read page', 'read page', 'read page', 'tap']);
   });
 
   it('screenshots the device through WebDriverAgent', async () => {

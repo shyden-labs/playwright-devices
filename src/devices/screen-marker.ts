@@ -55,6 +55,15 @@ function drawMarker({ label, size }: MarkerSpec): MarkerPlace {
   return { cssLeft: x, cssTop: y };
 }
 
+/**
+ * What shows of the page: Safari's toolbar, the keyboard and zoom each change it, and with it where the page sits
+ * on the screen. Scrolling alone does not: page boxes are read relative to what shows.
+ */
+function whatShows(): string {
+  const view = visualViewport;
+  return JSON.stringify([window.innerWidth, window.innerHeight, view?.offsetLeft, view?.offsetTop, view?.width, view?.height, view?.scale]);
+}
+
 function removeMarker({ label }: MarkerSpec): void {
   for (const marker of document.querySelectorAll(`[aria-label="${label}"]`)) marker.remove();
 }
@@ -85,20 +94,24 @@ async function settledRect(reader: MarkerReader, clock: WdaClock): Promise<Box> 
 
 /**
  * A `readScreenMap` for the page stand-in: reads where the page sits on the
- * screen once, then maps any number of page boxes to screen points. The marker
+ * screen, then maps any number of page boxes to screen points. The marker
  * is read until two reads agree: right after typing on the iPhone Air it read
  * back 100 by 102 points while the keyboard moved the page (2026-11-20). Each
  * read is a search of the page's accessibility tree, 1.95 s on a large page
- * (shyden-labs/playwright-devices#161), so a finger drag maps both its ends
- * from one read.
+ * (shyden-labs/playwright-devices#161), so the map is kept, and read again only
+ * once what shows has changed.
  */
 export function screenMapOf(page: MarkerPage, reader: MarkerReader, clock: WdaClock = realClock): () => Promise<(box: Box) => ScreenPoint> {
   const spec: MarkerSpec = { label: MARKER_LABEL, size: MARKER_CSS_SIZE };
+  let kept: { shows: string; toScreen: (box: Box) => ScreenPoint } | undefined;
   return async () => {
+    if (kept !== undefined && (await page.evaluate(whatShows, undefined)) === kept.shows) return kept.toScreen;
     const place = await page.evaluate(drawMarker, spec);
     try {
       const map = screenMap(place, await settledRect(reader, clock));
-      return (box) => map.centreOf(box);
+      // Read once the marker has settled, so the map is kept against what shows once the page stopped moving.
+      kept = { shows: await page.evaluate(whatShows, undefined), toScreen: (box) => map.centreOf(box) };
+      return kept.toScreen;
     } finally {
       await page.evaluate(removeMarker, spec);
     }
