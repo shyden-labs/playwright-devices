@@ -5,8 +5,9 @@
  * OnePlus CPH2653, 2026-11-20), so no marker can be found there. Instead the
  * dump gives Chrome's page area, whose bottom edge is the page's; the page
  * reports its visual viewport; and the content's top is the area's bottom less
- * the viewport's height on screen. Both are read afresh for every tap, since
- * Chrome's toolbar hides and shows as the page scrolls.
+ * the viewport's height on screen. Both are read afresh for every action, and
+ * again within one when what shows changes size, as Chrome's toolbar hides and
+ * shows while the page scrolls.
  */
 import type { Box } from './screen-map.ts';
 import type { ScreenPoint, ScreenRect, WdaClock } from './wda-client.ts';
@@ -63,27 +64,40 @@ const SETTLE_CEILING_MS = 5_000;
 /** Pause between reads while the page settles. */
 const SETTLE_POLL_MS = 100;
 
+/** What the map rests on, as the page reports it: where a drag pans what shows to does not count, its size does. */
+const sizeOf = ({ devicePixelRatio, scale, height }: PageViewport): string => JSON.stringify([devicePixelRatio, scale, height]);
+
 /**
- * A `toScreen` for the Android page stand-in: the screen point at the centre
- * of a page box. The page's viewport and Chrome's page area are read until two
+ * The Android page stand-in's `readScreenMap`: reads where the page sits on
+ * the screen, then maps any number of page boxes to the screen points
+ * at their centres. The page's viewport and Chrome's page area are read until two
  * reads in a row agree: right after typing, the page still reported the old
  * viewport while the screen already showed the keyboard (measured 2026-11-20),
  * and a tap from that mix landed 1,127 pixels too high.
+ *
+ * Each read of the area is a screen dump, ~2 s on the OnePlus, so the map is
+ * kept while what shows keeps its size, but only within one action: its
+ * `beforeInput` forgets it, as the page can report an old size right after
+ * typing (shyden-labs/playwright-devices#161).
  */
-export function androidScreenPointsOf(
+export function androidScreenMapOf(
   page: ViewportPage,
   screen: PageAreaReader,
   clock: WdaClock = realClock,
-): (box: Box) => Promise<ScreenPoint> {
+): { readScreenMap: () => Promise<(box: Box) => ScreenPoint>; beforeInput: () => Promise<void> } {
+  let kept: { size: string; toScreen: (box: Box) => ScreenPoint } | undefined;
   const read = async () => JSON.stringify({ viewport: await page.evaluate(readViewport), area: await screen.pageArea() });
-  return async (box) => {
+  const readScreenMap = async (): Promise<(box: Box) => ScreenPoint> => {
+    if (kept !== undefined && sizeOf(await page.evaluate(readViewport)) === kept.size) return kept.toScreen;
     const deadline = clock.now() + SETTLE_CEILING_MS;
     // Each read waits for the one before: a recursive wait, not a loop.
-    const settle = async (previous: string): Promise<ScreenPoint> => {
+    const settle = async (previous: string): Promise<(box: Box) => ScreenPoint> => {
       const current = await read();
       if (current === previous) {
         const { viewport, area } = JSON.parse(current) as { viewport: PageViewport; area: ScreenRect };
-        return androidPagePoint(box, viewport, area);
+        const toScreen = (box: Box) => androidPagePoint(box, viewport, area);
+        kept = { size: sizeOf(viewport), toScreen };
+        return toScreen;
       }
       if (clock.now() >= deadline) {
         throw new Error(`the page did not settle within ${SETTLE_CEILING_MS} ms; last two reads: ${previous} then ${current}`);
@@ -92,5 +106,12 @@ export function androidScreenPointsOf(
       return settle(current);
     };
     return settle(await read());
+  };
+  return {
+    readScreenMap,
+    beforeInput: () => {
+      kept = undefined;
+      return Promise.resolve();
+    },
   };
 }

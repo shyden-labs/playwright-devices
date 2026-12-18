@@ -71,4 +71,17 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
     await fingerScroll();
     await expect.soft(page.getByTestId('scroll-result')).toHaveText('Scrolled');
   });
+
+  // One tap on a 15 by 15 px target far down a long page with a large accessibility tree, as on Hands-On's calendar,
+  // where it took ~20 s on the iPhone (shyden-labs/playwright-devices#161). Its time is kept in the report;
+  // the limit it must hold is still to be set there.
+  await test.step('tap a small target far down a long page', async () => {
+    await page.goto('/journey.html?long');
+    await expect(page.getByRole('heading', { name: 'A year of days' })).toBeVisible();
+    const started = performance.now();
+    await page.getByRole('button', { name: 'Day 300', exact: true }).tap();
+    const took = Math.round(performance.now() - started);
+    await expect.soft(page.getByTestId('day-result')).toHaveText('Day 300');
+    await test.info().attach('one tap far down a long page', { body: `${took} ms`, contentType: 'text/plain' });
+  });
 });

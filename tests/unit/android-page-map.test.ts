@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { WdaClock } from '../../src/devices/wda-client.ts';
-import { androidPagePoint, androidScreenPointsOf, type PageViewport } from '../../src/devices/android-page-map.ts';
+import type { Box } from '../../src/devices/screen-map.ts';
+import type { ScreenPoint, WdaClock } from '../../src/devices/wda-client.ts';
+import { androidPagePoint, androidScreenMapOf, type PageViewport } from '../../src/devices/android-page-map.ts';
+
+/** The screen point at a box's centre, from one read of the screen. */
+const pointOf = ({ readScreenMap }: ReturnType<typeof androidScreenMapOf>, box: Box): Promise<ScreenPoint> =>
+  readScreenMap().then((toScreen) => toScreen(box));
 
 /** Chrome's page area on the OnePlus CPH2653 (2026-11-20): its top is under the toolbar. */
 const AREA = { x: 0, y: 160, width: 1440, height: 2854 };
@@ -60,7 +65,7 @@ function inTurn<T>(values: T[]): () => Promise<T> {
   return () => Promise.resolve(values[Math.min(i++, values.length - 1)] as T);
 }
 
-describe('androidScreenPointsOf', () => {
+describe('androidScreenMapOf', () => {
   it('waits for the keyboard to finish resizing the page: a read mixing the old viewport and the new area is not used', async () => {
     // Measured 2026-11-20: right after typing, the page still said 759 while the dump already showed the shrunk area.
     // Reads: before the keyboard; the mix (old viewport, shrunk area); then settled, twice.
@@ -68,7 +73,7 @@ describe('androidScreenPointsOf', () => {
     const shrunk = { ...AREA, height: 1727 };
     const screen = { pageArea: inTurn([AREA, shrunk]) };
 
-    const point = await androidScreenPointsOf(page, screen, fakeClock())({ x: 16, y: 355, width: 265.6, height: 44.3 });
+    const point = await pointOf(androidScreenMapOf(page, screen, fakeClock()), { x: 16, y: 355, width: 265.6, height: 44.3 });
 
     expect(point.y).toBeCloseTo(160 + 1727 - 437.43 * 3.5 + (355 + 22.15) * 3.5, 1);
   });
@@ -82,7 +87,7 @@ describe('androidScreenPointsOf', () => {
       },
     };
     const clock = fakeClock();
-    const toScreen = androidScreenPointsOf(page, { pageArea: inTurn([AREA]) }, clock);
+    const toScreen = (box: Box) => pointOf(androidScreenMapOf(page, { pageArea: inTurn([AREA]) }, clock), box);
 
     await expect(toScreen({ x: 0, y: 0, width: 0, height: 0 })).rejects.toThrow(
       /the page did not settle within 5000 ms; last two reads: \{/,
@@ -90,30 +95,49 @@ describe('androidScreenPointsOf', () => {
     expect(clock.now()).toBe(5_000);
   });
 
-  it('reads the page’s viewport and the page area afresh for every box', async () => {
-    let reads = 0;
-    const page = {
-      evaluate: () => {
-        reads += 1;
-        return Promise.resolve(VIEWPORT);
-      },
-    };
-    let looks = 0;
-    const screen = {
-      pageArea: () => {
-        looks += 1;
-        return Promise.resolve(AREA);
-      },
-    };
-    const toScreen = androidScreenPointsOf(page, screen, fakeClock());
+  /** A page and screen that count their reads; `viewport` is what the page reports now. */
+  function counted() {
+    const seen = { viewport: VIEWPORT, looks: 0 };
+    const page = { evaluate: () => Promise.resolve(seen.viewport) };
+    const screen = { pageArea: () => ((seen.looks += 1), Promise.resolve(AREA)) };
+    return { seen, map: androidScreenMapOf(page, screen, fakeClock()) };
+  }
+  const BOX = { x: 16, y: 100, width: 200, height: 40 };
 
-    await toScreen({ x: 0, y: 0, width: 0, height: 0 });
-    const second = await toScreen({ x: 16, y: 100, width: 200, height: 40 });
+  it('reads the screen once for one action while what shows keeps its size, however many drags it takes (shyden-labs/playwright-devices#161)', async () => {
+    // OnePlus, android-cdp-3b402284-2026-12-19-0351: each read is two screen dumps, ~4 s of the ~5.3 s of each drag.
+    const { seen, map } = counted();
 
-    // Two agreeing reads per box: the layout is still.
-    expect(reads).toBe(4);
-    expect(looks).toBe(4);
+    await map.beforeInput();
+    await pointOf(map, BOX);
+    // A drag can pan what shows without moving the page area.
+    seen.viewport = { ...VIEWPORT, offsetTop: 280 };
+    const second = await pointOf(map, BOX);
+
+    // Two agreeing reads: the layout is still.
+    expect(seen.looks).toBe(2);
     expect(second.y).toBeCloseTo(780, 1);
+  });
+
+  it("reads the screen again when what shows changes size mid-action, as Chrome's toolbar hiding does", async () => {
+    const { seen, map } = counted();
+
+    await pointOf(map, BOX);
+    seen.viewport = { ...VIEWPORT, height: 815.43 };
+    const second = await pointOf(map, BOX);
+
+    expect(seen.looks).toBe(4);
+    expect(second.y).toBeCloseTo(3014 - 815.43 * 3.5 + 120 * 3.5, 1);
+  });
+
+  it('reads the screen again for the next action: right after typing the page can still report the old size', async () => {
+    const { seen, map } = counted();
+
+    await pointOf(map, BOX);
+    await map.beforeInput();
+    await pointOf(map, BOX);
+
+    expect(seen.looks).toBe(4);
   });
 });
 
@@ -132,7 +156,7 @@ describe('the viewport read Chrome runs in the page', () => {
       innerHeight: 999,
       visualViewport: { offsetLeft: 10, offsetTop: 20, scale: 2, height: 400 },
     });
-    const point = await androidScreenPointsOf(runInPage, screen, fakeClock())({ x: 50, y: 60, width: 0, height: 0 });
+    const point = await pointOf(androidScreenMapOf(runInPage, screen, fakeClock()), { x: 50, y: 60, width: 0, height: 0 });
     expect(point).toEqual(
       androidPagePoint(
         { x: 50, y: 60, width: 0, height: 0 },
@@ -144,7 +168,7 @@ describe('the viewport read Chrome runs in the page', () => {
 
   it('falls back to no offset, no zoom and the window height when the page has no visual viewport', async () => {
     vi.stubGlobal('window', { devicePixelRatio: 3, innerHeight: 700, visualViewport: null });
-    const point = await androidScreenPointsOf(runInPage, screen, fakeClock())({ x: 5, y: 6, width: 0, height: 0 });
+    const point = await pointOf(androidScreenMapOf(runInPage, screen, fakeClock()), { x: 5, y: 6, width: 0, height: 0 });
     expect(point).toEqual(
       androidPagePoint(
         { x: 5, y: 6, width: 0, height: 0 },

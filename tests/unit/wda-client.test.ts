@@ -43,7 +43,10 @@ function fakeClock(): WdaClock {
   };
 }
 
-const session = { 'POST /session': () => ({ sessionId: 's1', capabilities: {} }) };
+const session = {
+  'POST /session': () => ({ sessionId: 's1', capabilities: {} }),
+  'POST /session/s1/appium/settings': () => ({}),
+};
 
 describe('pressKey (shyden-labs/playwright-devices#67)', () => {
   it("presses the on-screen keyboard's return key for Enter, once the keyboard is listed", async () => {
@@ -299,7 +302,23 @@ describe('close', () => {
 
     await client.close();
 
-    expect(wda.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /session', 'DELETE /session/s1']);
+    expect(wda.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'POST /session',
+      'POST /session/s1/appium/settings',
+      'DELETE /session/s1',
+    ]);
+  });
+});
+
+describe('the session (shyden-labs/playwright-devices#161)', () => {
+  it("turns off XCTest's idle waits once, right after it is created, so an input returns when its gesture ends", async () => {
+    const wda = fakeWda(session);
+    await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(wda.calls.map((c) => ({ call: `${c.method} ${c.path}`, body: c.body }))).toEqual([
+      { call: 'POST /session', body: { capabilities: {} } },
+      { call: 'POST /session/s1/appium/settings', body: { settings: { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 } } },
+    ]);
   });
 });
 
@@ -541,6 +560,7 @@ describe('a look while the view changes', () => {
     const fetchFn = (input: string | URL | Request): Promise<Response> => {
       const path = new URL(input instanceof Request ? input.url : input).pathname;
       if (path === '/session') return Promise.resolve(Response.json({ value: { sessionId: 's1' } }));
+      if (path === '/session/s1/appium/settings') return Promise.resolve(Response.json({ value: {} }));
       return Promise.resolve(Response.json({ value: { error: 'invalid selector', message: 'bad predicate' } }, { status: 400 }));
     };
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn, clock: fakeClock() });

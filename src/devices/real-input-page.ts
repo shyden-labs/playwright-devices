@@ -23,8 +23,10 @@ export interface RealInput {
   pressKey(key: string): Promise<void>;
 }
 
-/** Where an element's centre is, and what of the page shows, in the same page (client) coordinates. */
+/** Where an element is, and what of the page shows, in the same page (client) coordinates. */
 export interface Place {
+  /** The element's client rect, or null when it has none: hidden or detached. */
+  box: Box | null;
   centreY: number;
   view: { left: number; top: number; width: number; height: number };
 }
@@ -39,6 +41,9 @@ export function readPlace(element: Element): Place {
   const rect = element.getBoundingClientRect();
   const visual = window.visualViewport;
   return {
+    // Read here, not by Playwright's boundingBox: over Safari's inspector one boundingBox took 0.55 s, this 14 ms
+    // (shyden-labs/playwright-devices#161). An element with no client rects has no box, as boundingBox says.
+    box: element.getClientRects().length === 0 ? null : { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
     centreY: rect.top + rect.height / 2,
     view:
       visual === null
@@ -86,8 +91,17 @@ const DRAG_FAR = 0.75;
 
 export interface RealInputPageOptions {
   input: RealInput;
-  /** The screen point at the centre of a page box. */
-  toScreen: (box: Box) => Promise<ScreenPoint>;
+  /**
+   * Reads where the page sits on the screen once, giving the screen point at the centre of any page box: one read
+   * serves every point of one action, as a read can take seconds (shyden-labs/playwright-devices#161).
+   */
+  readScreenMap: () => Promise<(box: Box) => ScreenPoint>;
+  /**
+   * Runs once at the start of each input action, before anything of it is read: on the iPhone it clears Safari's
+   * banners, which can slide over the page (shyden-labs/playwright-devices#170). Once per action, not per read or
+   * drag: each check took 0.35 s on a large page (shyden-labs/playwright-devices#161).
+   */
+  beforeInput?: () => Promise<void>;
   /** Resolves relative URLs: Playwright gives the iOS route no context of its own to hold it. */
   baseURL: string;
   clock?: WdaClock;
@@ -131,31 +145,39 @@ function refuse(method: string): () => never {
   };
 }
 
-export function realInputPage(page: Page, { input, toScreen, baseURL, clock = realClock }: RealInputPageOptions): Page {
+export function realInputPage(
+  page: Page,
+  { input, readScreenMap, beforeInput = () => Promise.resolve(), baseURL, clock = realClock }: RealInputPageOptions,
+): Page {
+  /** One input action, after `beforeInput`. */
+  const action =
+    <A extends unknown[]>(body: (...args: A) => Promise<void>) =>
+    async (...args: A): Promise<void> => {
+      await beforeInput();
+      await body(...args);
+    };
+
   /**
-   * The target's box once two reads in a row agree, both the box and where what shows sits: a keyboard or a
+   * The target's place once two reads in a row agree, both its box and where what shows sits: a keyboard or a
    * finger drag moves the page, and a drag can pan what shows on, as a fling, while the box stays put
    * (pixel_tablet emulator, run 45027508984: aimed mid-fling, the finger landed on Chrome's bar above the keyboard).
    */
-  async function settledBox(locator: Locator): Promise<Box> {
-    const read = async (): Promise<Box & { viewTop: number; viewLeft: number }> => {
-      const box = await locator.boundingBox();
+  async function settledPlace(locator: Locator): Promise<Place & { box: Box }> {
+    const read = async (): Promise<Place & { box: Box }> => {
+      const place = await locator.evaluate(readPlace);
+      const { box } = place;
       if (box === null) throw new Error(`cannot tap ${locator.toString()}: it has no box on the page (hidden or detached)`);
-      const { view } = await locator.evaluate(readPlace);
-      return { ...box, viewTop: view.top, viewLeft: view.left };
+      return { ...place, box };
     };
     const deadline = clock.now() + SETTLE_CEILING_MS;
     // Reads a poll apart: two back to back agree even mid-fling. Each step reads again until two agree.
-    const settle = async (previous: Box & { viewTop: number; viewLeft: number }): Promise<Box> => {
+    const settle = async (previous: Place & { box: Box }): Promise<Place & { box: Box }> => {
       await clock.sleep(SETTLE_POLL_MS);
       const current = await read();
-      if (JSON.stringify(current) === JSON.stringify(previous)) {
-        const { x, y, width, height } = current;
-        return { x, y, width, height };
-      }
+      if (JSON.stringify(current) === JSON.stringify(previous)) return current;
       if (clock.now() >= deadline) {
         throw new Error(
-          `cannot tap ${locator.toString()}: it did not stop moving within ${SETTLE_CEILING_MS} ms; last two boxes: ${JSON.stringify(previous)} then ${JSON.stringify(current)}`,
+          `cannot tap ${locator.toString()}: it did not stop moving within ${SETTLE_CEILING_MS} ms; last two places: ${JSON.stringify(previous)} then ${JSON.stringify(current)}`,
         );
       }
       return settle(current);
@@ -163,24 +185,24 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
     return settle(await read());
   }
 
-  /** A point of the page, as a box with no size, on the screen. */
-  const screenAt = (x: number, y: number) => toScreen({ x, y, width: 0, height: 0 });
+  /** A point of the page, as a box with no size. */
+  const pointBox = (x: number, y: number): Box => ({ x, y, width: 0, height: 0 });
 
   /**
    * Taps the target with one real finger, first dragging the page by finger, as a person would, until the
    * target's centre shows: one under the keyboard cannot be touched where it is.
    */
   async function tap(locator: Locator): Promise<void> {
-    return tapFrom(locator, await settledBox(locator), 0, 0);
+    return tapFrom(locator, await settledPlace(locator), 0, 0);
   }
 
   /** One step of a tap: tap if the centre shows and held still while aimed, else aim again or drag once, and step again. */
-  async function tapFrom(locator: Locator, box: Box, aims: number, drags: number): Promise<void> {
-    const place = await locator.evaluate(readPlace);
-    const { centreY, view } = place;
+  async function tapFrom(locator: Locator, place: Place & { box: Box }, aims: number, drags: number): Promise<void> {
+    const { box, centreY, view } = place;
     const bottom = view.top + view.height;
     if (centreY >= view.top && centreY <= bottom) {
-      const point = await toScreen(box);
+      // The screen map takes boxes relative to what shows, which a keyboard can pan below the page's own top.
+      const point = (await readScreenMap())({ ...box, x: box.x - view.left, y: box.y - view.top });
       // The aim reads the screen afresh: if what shows moved meanwhile, as a keyboard rising in two steps
       // does (pixel_tablet emulator, run 45353878042), the check above no longer holds, so it is made again.
       if (JSON.stringify(await locator.evaluate(readPlace)) === JSON.stringify(place)) {
@@ -190,24 +212,23 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
       if (aims + 1 === MAX_AIMS) {
         throw new Error(`cannot tap ${locator.toString()}: what shows moved while each of ${MAX_AIMS} taps was aimed`);
       }
-      return tapFrom(locator, await settledBox(locator), aims + 1, drags);
+      return tapFrom(locator, await settledPlace(locator), aims + 1, drags);
     }
     if (drags === MAX_DRAGS) {
       throw new Error(
         `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}), after ${MAX_DRAGS} finger drags`,
       );
     }
-    // Relative to what shows, as every toScreen takes boxes: aimed from the page's own top, each drag after
+    // Relative to what shows, as the screen map takes boxes: aimed from the page's own top, each drag after
     // a pan landed that far low, under the keyboard (pixel_tablet emulator, shyden-labs/playwright-devices#101).
     const x = view.width / 2;
     const near = view.height * DRAG_NEAR;
     const far = view.height * DRAG_FAR;
     // Below what shows: the finger pushes the page up; above: down.
     const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
-    const from = await screenAt(x, fromY);
-    const to = await screenAt(x, toY);
-    await input.swipe(from, to);
-    return tapFrom(locator, await settledBox(locator), aims, drags + 1);
+    const toScreen = await readScreenMap();
+    await input.swipe(toScreen(pointBox(x, fromY)), toScreen(pointBox(x, toY)));
+    return tapFrom(locator, await settledPlace(locator), aims, drags + 1);
   }
 
   /** Types into a field as a person does: one real tap on it, then the phone's own typing (shyden-labs/playwright-devices#67). */
@@ -241,12 +262,12 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
   function wrapLocator(locator: Locator): Locator {
     return new Proxy(locator, {
       get(target, prop, receiver) {
-        if (prop === 'tap' || prop === 'click') return () => tap(target);
-        if (prop === 'pressSequentially') return (text: string) => pressSequentially(target, text);
-        if (prop === 'check') return () => setChecked(target, true);
-        if (prop === 'uncheck') return () => setChecked(target, false);
-        if (prop === 'setChecked') return (checked: boolean) => setChecked(target, checked);
-        if (prop === 'press') return (key: string) => press(target, key);
+        if (prop === 'tap' || prop === 'click') return action(() => tap(target));
+        if (prop === 'pressSequentially') return action((text: string) => pressSequentially(target, text));
+        if (prop === 'check') return action(() => setChecked(target, true));
+        if (prop === 'uncheck') return action(() => setChecked(target, false));
+        if (prop === 'setChecked') return action((checked: boolean) => setChecked(target, checked));
+        if (prop === 'press') return action((key: string) => press(target, key));
         if (typeof prop === 'string' && UNROUTED_LOCATOR_INPUT.has(prop)) return refuse(prop);
         const value: unknown = Reflect.get(target, prop, receiver);
         if (typeof prop === 'string' && LOCATOR_MAKERS.has(prop)) {
@@ -261,15 +282,15 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
     {},
     {
       get: (_target, prop) => {
-        if (prop === 'type') return (text: string) => input.typeText(text);
-        if (prop === 'press') return (key: string) => input.pressKey(key);
+        if (prop === 'type') return action((text: string) => input.typeText(text));
+        if (prop === 'press') return action((key: string) => input.pressKey(key));
         return refuse(`keyboard.${String(prop)}`);
       },
     },
   );
 
   /**
-   * One real tap at a point of what shows, in Playwright's viewport coordinates, which `toScreen` takes too
+   * One real tap at a point of what shows, in Playwright's viewport coordinates, which the screen map takes too
    * (shyden-labs/playwright-devices#118). A point outside what shows cannot be touched, so it fails naming both.
    */
   async function tapPoint(x: number, y: number): Promise<void> {
@@ -277,7 +298,7 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
     if (x < 0 || y < 0 || x > width || y > height) {
       throw new Error(`cannot tap page point (${x}, ${y}): outside what shows (x 0 to ${width}, y 0 to ${height})`);
     }
-    await input.tapAt(await screenAt(x, y));
+    await input.tapAt((await readScreenMap())(pointBox(x, y)));
   }
 
   /** `mouse.click` as one finger tap: a right, double or held click is refused, not faked. */
@@ -289,9 +310,9 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
     await tapPoint(x, y);
   }
 
-  const mouse = new Proxy({}, { get: (_target, prop) => (prop === 'click' ? click : refuse(`mouse.${String(prop)}`)) });
+  const mouse = new Proxy({}, { get: (_target, prop) => (prop === 'click' ? action(click) : refuse(`mouse.${String(prop)}`)) });
   // Playwright's touchscreen has only tap.
-  const touchscreen = { tap: tapPoint };
+  const touchscreen = { tap: action(tapPoint) };
 
   return new Proxy(page, {
     get(target, prop, receiver) {
