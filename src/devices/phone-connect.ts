@@ -113,12 +113,26 @@ function cleanupRecorder(env: NodeJS.ProcessEnv, effects: ConnectEffects): (path
  * secure context may ask for local network access, and every DevTools grant is refused for the LAN origin, measured
  * on Chrome 159 (shyden-labs/playwright-devices#169). So the Android routes open the project's pages at
  * `http://localhost:<port>` through `adb reverse`, the standard way a phone reaches a dev server on the computer,
- * which also makes the page a secure context. The project's server answers on this Mac's loopback as well as the
- * LAN address, as a server listening on every address does. `remove` takes the reverse away at disconnect.
+ * which also makes the page a secure context. adb reverse reaches this Mac's loopback, so a server listening only
+ * on the LAN address is refused by name first. `remove` takes the reverse away at disconnect.
  */
+function portOf(url: URL): string {
+  return url.port === '' ? (url.protocol === 'https:' ? '443' : '80') : url.port;
+}
+
+/** Refuses, before anything touches the phone, a project server that adb reverse cannot reach on this Mac. */
+async function requireLoopbackServer(baseURL: string, effects: ConnectEffects): Promise<void> {
+  const port = portOf(new URL(baseURL));
+  if (!(await effects.answersOnLoopback(Number(port)))) {
+    throw new Error(
+      `the project's server does not answer on localhost:${port} on this Mac, where adb reverse sends the phone: listen on every address (0.0.0.0), not only the LAN address`,
+    );
+  }
+}
+
 async function reverseToLocalhost(adb: Adb, baseURL: string): Promise<{ baseURL: string; remove: () => Promise<void> }> {
   const url = new URL(baseURL);
-  const port = url.port === '' ? (url.protocol === 'https:' ? '443' : '80') : url.port;
+  const port = portOf(url);
   await adb(['reverse', `tcp:${port}`, `tcp:${port}`]);
   url.hostname = 'localhost';
   return {
@@ -131,6 +145,7 @@ async function reverseToLocalhost(adb: Adb, baseURL: string): Promise<{ baseURL:
 
 async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files: PhoneFiles, effects: ConnectEffects): Promise<Connection> {
   const adb = effects.adbFor(required(env, 'ANDROID_SERIAL', 'android'));
+  await requireLoopbackServer(baseURL, effects);
   const port = Number(env.ANDROID_CDP_PORT ?? DEFAULTS.ANDROID_CDP_PORT);
   const removeDumpCache = await effects.dumpCacheRemover(adb);
   const chrome = await effects.startChrome(adb, port);
@@ -164,6 +179,7 @@ async function connectAndroidPlaywright(
 ): Promise<Connection> {
   const serial = required(env, 'ANDROID_SERIAL', 'android');
   const adb = effects.adbFor(serial);
+  await requireLoopbackServer(baseURL, effects);
   const removeDumpCache = await effects.dumpCacheRemover(adb);
   await effects.requireChromeDebugApp(adb);
   const device = (await effects.androidDevices()).find((found) => found.serial() === serial);

@@ -218,7 +218,13 @@ describe('connectPhone on Android over CDP', () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     await connectPhone('android-cdp', env, BASE, files, effects);
-    expect(calls.slice(0, 4)).toEqual(['adbFor S', 'watch dump cache', 'start chrome on 9230', 'chromium http://127.0.0.1:9230']);
+    expect(calls.slice(0, 5)).toEqual([
+      'adbFor S',
+      'loopback 4173',
+      'watch dump cache',
+      'start chrome on 9230',
+      'chromium http://127.0.0.1:9230',
+    ]);
   });
 
   it('lists each staged file in the cleanup list start names, on both Android routes (shyden-labs/playwright-devices#73)', async () => {
@@ -266,7 +272,7 @@ describe('connectPhone on Android over CDP', () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     await connectPhone('android-cdp', { ...env, ANDROID_CDP_PORT: '9240' }, BASE, files, effects);
-    expect(calls.slice(2, 4)).toEqual(['start chrome on 9240', 'chromium http://127.0.0.1:9240']);
+    expect(calls.slice(3, 5)).toEqual(['start chrome on 9240', 'chromium http://127.0.0.1:9240']);
   });
 
   it('disconnects page, then browser, then stops Chrome, and stops Chrome even when the browser will not close', async () => {
@@ -284,7 +290,7 @@ describe('connectPhone on Android over CDP', () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     const connection = await connectPhone('android-cdp', env, BASE, files, effects);
-    expect(calls.slice(0, 2)).toEqual(['adbFor S', 'watch dump cache']);
+    expect(calls.slice(0, 3)).toEqual(['adbFor S', 'loopback 4173', 'watch dump cache']);
     await connection.disconnect();
     expect(calls.at(-1)).toBe('remove dump cache');
   });
@@ -309,7 +315,7 @@ describe("connectPhone on Android through Playwright's own support", () => {
     const calls: string[] = [];
     const { effects, closes } = fakeEffects(calls);
     const connection = await connectPhone('android-playwright', env, BASE, files, effects);
-    expect(calls.slice(0, 3)).toEqual(['adbFor S', 'watch dump cache', 'check debug app']);
+    expect(calls.slice(0, 4)).toEqual(['adbFor S', 'loopback 4173', 'watch dump cache', 'check debug app']);
 
     await connection.disconnect();
     expect(closes.context).toHaveBeenCalledOnce();
