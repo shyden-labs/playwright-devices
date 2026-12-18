@@ -5,3 +5,4 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/daily.yml': []
     '.github/workflows/pull-request.yml': []
+    '.github/workflows/release-library.yml': []
