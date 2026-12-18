@@ -37,6 +37,9 @@ interface FakeState {
 const UNTOUCHED = (): FakeState => ({ checked: false, flips: true, focused: false });
 
 /** A Playwright locator stand-in with a fixed box; records the calls it answers itself. */
+/** Each `boundingBox` call: over Safari's inspector one took 0.55 s (shyden-labs/playwright-devices#161). */
+const boundingBoxReads: string[] = [];
+
 function fakeLocator(
   name: string,
   box: Box | null | (() => Box | null),
@@ -50,7 +53,10 @@ function fakeLocator(
   const locator: Record<string, unknown> = {
     toString: () => name,
     selector: name,
-    boundingBox: () => Promise.resolve((last = boxNow())),
+    boundingBox: () => {
+      boundingBoxReads.push(name);
+      return Promise.resolve((last = boxNow()));
+    },
     // The place is read in the page; here it is the box last read, seen against `view`.
     isChecked: () => Promise.resolve(state.checked),
     // Focus and the place are read in the page; here focus is the state's, the place the box last read, seen against `view`.
@@ -155,6 +161,18 @@ function buildClearing(box?: Box | null | (() => Box | null), view = WHOLE_VIEW)
   });
   return { calls, page };
 }
+
+describe('realInputPage reads in the page (shyden-labs/playwright-devices#161)', () => {
+  it("reads the target's box in the page itself, never through boundingBox, which took 0.55 s a call on the iPhone", async () => {
+    boundingBoxReads.length = 0;
+    const { calls, page } = build(inTurn([UNDER_KEYBOARD, UNDER_KEYBOARD, { ...SHOWING, y: 171 }, SHOWING, SHOWING]), TABLET_VIEW);
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+    expect(boundingBoxReads).toEqual([]);
+  });
+});
 
 describe('realInputPage beforeInput (shyden-labs/playwright-devices#161)', () => {
   // Real iPhone Air on Hands-On's calendar: Safari's banners were checked 4 times a tap, 0.35 s each.
