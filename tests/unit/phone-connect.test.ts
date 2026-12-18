@@ -281,6 +281,29 @@ describe('connectPhone on Android over CDP', () => {
     ]);
   });
 
+  it('leaves a base URL that is not a private LAN address alone, as one served by page.route at a made-up origin (shyden-labs/playwright-devices#169)', async () => {
+    for (const route of ['android-cdp', 'android-playwright']) {
+      const calls: string[] = [];
+      const { effects } = fakeEffects(calls);
+      const connection = await connectPhone(route, env, 'https://hands-on.test', files, effects);
+      await connection.session.page.goto('/player');
+      await connection.disconnect();
+      expect(calls.filter((call) => call.startsWith('loopback') || call.startsWith('adb reverse'))).toEqual([]);
+      expect(calls).toContain('goto https://hands-on.test/player');
+    }
+  });
+
+  it('reverses every private IPv4 range Chrome guards, and leaves a public address alone', async () => {
+    const reversed: string[] = [];
+    for (const host of ['10.0.0.2', '172.16.0.2', '172.31.255.2', '192.168.1.3', '169.254.1.2', '172.32.0.2', '8.8.8.8']) {
+      const calls: string[] = [];
+      const { effects } = fakeEffects(calls);
+      await connectPhone('android-cdp', env, `http://${host}:4173`, files, effects);
+      if (calls.includes('adb reverse tcp:4173 tcp:4173')) reversed.push(host);
+    }
+    expect(reversed).toEqual(['10.0.0.2', '172.16.0.2', '172.31.255.2', '192.168.1.3', '169.254.1.2']);
+  });
+
   it('uses the CDP port the environment names', async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
