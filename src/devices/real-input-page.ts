@@ -15,7 +15,8 @@ import { realClock } from './clock.ts';
 
 /** The real input this stand-in sends. */
 export interface RealInput {
-  tapAt(point: ScreenPoint): Promise<void>;
+  /** One real tap; `raisesKeyboard` says a text may be typed next, so the phone's keyboard must be ready. */
+  tapAt(point: ScreenPoint, options: { raisesKeyboard: boolean }): Promise<void>;
   typeText(text: string): Promise<void>;
   /** One real finger dragged across the screen. */
   swipe(from: ScreenPoint, to: ScreenPoint): Promise<void>;
@@ -68,6 +69,16 @@ interface MouseClickOptions {
 /** Whether `element` has focus in its page; run in the page by `locator.evaluate`. */
 export function hasFocus(element: Element): boolean {
   return element === element.ownerDocument.activeElement;
+}
+
+/** Whether a tap on `element`, or on its label, raises the on-screen keyboard; run in the page by `locator.evaluate`. */
+export function raisesKeyboard(element: Element): boolean {
+  const target = element.tagName === 'LABEL' ? (element as HTMLLabelElement).control : element;
+  if (target === null) return false;
+  const { type } = target as HTMLInputElement;
+  const noText = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'range', 'color', 'file'];
+  if (target.tagName === 'INPUT') return !noText.includes(type);
+  return target.tagName === 'TEXTAREA' || (target as HTMLElement).isContentEditable;
 }
 
 /** The page's record of the next touch: unset until one lands, then whether it hit the target and what it was on. */
@@ -244,8 +255,9 @@ export function realInputPage(
       // The aim reads the screen afresh: if what shows moved meanwhile, as a keyboard rising in two steps
       // does (pixel_tablet emulator, run 45353878042), the check above no longer holds, so it is made again.
       if (JSON.stringify(await locator.evaluate(readPlace)) === JSON.stringify(place)) {
+        const keyboard = await locator.evaluate(raisesKeyboard);
         const watch = await locator.evaluateHandle(watchTouch);
-        await input.tapAt(point);
+        await input.tapAt(point, { raisesKeyboard: keyboard });
         return touchLanded(locator, watch, point);
       }
       if (aims + 1 === MAX_AIMS) {
@@ -365,7 +377,8 @@ export function realInputPage(
     if (x < 0 || y < 0 || x > width || y > height) {
       throw new Error(`cannot tap page point (${x}, ${y}): outside what shows (x 0 to ${width}, y 0 to ${height})`);
     }
-    await input.tapAt((await readScreenMap())(pointBox(x, y)));
+    // A point names no element, so it may be a field: the keyboard is waited for.
+    await input.tapAt((await readScreenMap())(pointBox(x, y)), { raisesKeyboard: true });
   }
 
   /** `mouse.click` as one finger tap: a right, double or held click is refused, not faked. */

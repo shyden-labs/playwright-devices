@@ -199,6 +199,38 @@ function touchTap(x: number, y: number) {
 }
 
 describe('tapAt', () => {
+  /** What was sent after the session began. */
+  const sent = (calls: Call[]) => calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body]);
+  const coolOff = (seconds: number) => ['/appium/settings', { settings: { animationCoolOffTimeout: seconds } }];
+
+  it('waits for the app to settle after a tap that raises the keyboard, or a cold one loses the last letter typed (shyden-labs/playwright-devices#187)', async () => {
+    // Real iPhone Air, 2026-12-19: 'Ana' arrived as 'An' in 3 of 12 WebDriverAgent starts with no wait, 0 of 12 with it.
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.tapAt({ x: 120, y: 301 }, { raisesKeyboard: true });
+
+    expect(sent(wda.calls)).toEqual([coolOff(2), ['/actions', touchTap(120, 301)], coolOff(0)]);
+  });
+
+  it('turns the wait off again when that tap is refused, so the next one is not slowed', async () => {
+    const wda = fakeWda(session);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.tapAt({ x: 1, y: 1 }, { raisesKeyboard: true })).rejects.toThrow('WebDriverAgent refused POST /session/s1/actions');
+
+    expect(sent(wda.calls).at(-1)).toEqual(coolOff(0));
+  });
+
+  it('waits after no other tap', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.tapAt({ x: 1, y: 1 }, { raisesKeyboard: false });
+
+    expect(sent(wda.calls)).toEqual([['/actions', touchTap(1, 1)]]);
+  });
+
   it('sends one W3C touch tap at the screen point, rounded to whole points', async () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
