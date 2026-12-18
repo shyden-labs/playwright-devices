@@ -201,7 +201,8 @@ export function realInputPage(
     const { box, centreY, view } = place;
     const bottom = view.top + view.height;
     if (centreY >= view.top && centreY <= bottom) {
-      const point = (await readScreenMap())(box);
+      // The screen map takes boxes relative to what shows, which a keyboard can pan below the page's own top.
+      const point = (await readScreenMap())({ ...box, x: box.x - view.left, y: box.y - view.top });
       // The aim reads the screen afresh: if what shows moved meanwhile, as a keyboard rising in two steps
       // does (pixel_tablet emulator, run 45353878042), the check above no longer holds, so it is made again.
       if (JSON.stringify(await locator.evaluate(readPlace)) === JSON.stringify(place)) {

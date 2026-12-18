@@ -411,7 +411,7 @@ describe('realInputPage', () => {
     await page.getByRole('button').tap();
 
     // Aimed relative to what shows, as the screen map takes boxes (shyden-labs/playwright-devices#101).
-    expect(calls).toEqual(['finger drag 200,175 to 200,325', 'wda tap 20,610']);
+    expect(calls).toEqual(['finger drag 200,175 to 200,325', 'wda tap 20,210']);
   });
 
   it('aims each drag relative to what shows once a drag has panned it, never below the keyboard', async () => {
@@ -424,7 +424,18 @@ describe('realInputPage', () => {
 
     await page.getByLabel('Colour').tap();
 
-    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.796875,421.5']);
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 402.796875,243.5']);
+  });
+
+  it('aims a tap relative to what shows once the keyboard has panned it (shyden-labs/playwright-devices#161)', async () => {
+    // OnePlus, android-cdp-3b402284-2026-12-19-0337: with the page panned under the keyboard, a tap aimed from the
+    // page's own top landed that far below the Agree box, which stayed unchecked.
+    const panned = { left: 0, top: 280, width: 400, height: 440 };
+    const { calls, page } = build({ x: 100, y: 500, width: 40, height: 20 }, panned);
+
+    await page.getByRole('button').tap();
+
+    expect(calls).toEqual(['wda tap 120,330']);
   });
 
   it('taps a target whose centre sits on the edge of what shows without dragging', async () => {
@@ -464,8 +475,7 @@ describe('realInputPage', () => {
     const view = () => ({ ...TABLET_VIEW, top: Math.min(117, Math.floor(clock.now() / 100) * 20) });
     const page = realInputPage(fakePage(calls, SHOWING, view), {
       input: fakeInput(calls),
-      // As on Android: the screen point is read against what shows now.
-      readScreenMap: () => Promise.resolve((box: Box) => ({ x: box.x + box.width / 2, y: 100 + box.y - view().top + box.height / 2 })),
+      readScreenMap: () => Promise.resolve(centreOnScreen),
       baseURL: 'http://127.0.0.1:4173/',
       clock,
     });
