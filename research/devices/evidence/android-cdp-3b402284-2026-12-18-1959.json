@@ -1,0 +1,207 @@
+{
+  "config": {
+    "argv": [
+      "/Users/shyden/.local/share/node/v26.15.1/bin/node",
+      "/Users/shyden/Developer/Repos/playwright-devices/node_modules/.bin/playwright",
+      "test",
+      "--config",
+      "playwright.devices.config.ts",
+      "--project",
+      "android-cdp"
+    ],
+    "configFile": "/Users/shyden/Developer/Repos/playwright-devices/playwright.devices.config.ts",
+    "rootDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "iphone",
+        "name": "iphone",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-cdp",
+        "name": "android-cdp",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-playwright",
+        "name": "android-playwright",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "android-cdp",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "snapshotDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": "journey.spec.ts",
+        "timeout": 300000,
+        "use": {},
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "android-cdp"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "test-results/devices/android-cdp.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.2",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "journey.spec.ts",
+      "file": "journey.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "a page is read, tapped, typed into and scrolled by real input",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 300000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "android-cdp",
+              "projectName": "android-cdp",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 902,
+                  "error": {
+                    "message": "Error: browserContext.grantPermissions: Protocol error (Browser.grantPermissions): Permission can't be granted in current context.",
+                    "stack": "Error: browserContext.grantPermissions: Protocol error (Browser.grantPermissions): Permission can't be granted in current context.\n    at openWithLocalNetwork (/Users/shyden/Developer/Repos/playwright-devices/src/devices/phone-connect.ts:116:17)\n    at connectAndroidCdp (/Users/shyden/Developer/Repos/playwright-devices/src/devices/phone-connect.ts:128:22)\n    at Object.phoneConnection (/Users/shyden/Developer/Repos/playwright-devices/src/devices/phones.ts:53:24)",
+                    "location": {
+                      "file": "/Users/shyden/Developer/Repos/playwright-devices/src/devices/phone-connect.ts",
+                      "column": 17,
+                      "line": 116
+                    },
+                    "snippet": "\u001b[90m   at \u001b[39m../../src/devices/phone-connect.ts:116\n\n \u001b[90m 114 |\u001b[39m \u001b[90m */\u001b[39m\n \u001b[90m 115 |\u001b[39m \u001b[36masync\u001b[39m \u001b[36mfunction\u001b[39m openWithLocalNetwork(context\u001b[33m:\u001b[39m \u001b[33mBrowserContext\u001b[39m\u001b[33m,\u001b[39m baseURL\u001b[33m:\u001b[39m string)\u001b[33m:\u001b[39m \u001b[33mPromise\u001b[39m\u001b[33m<\u001b[39m\u001b[33mPage\u001b[39m\u001b[33m>\u001b[39m {\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 116 |\u001b[39m   \u001b[36mawait\u001b[39m context\u001b[33m.\u001b[39mgrantPermissions([\u001b[32m'local-network-access'\u001b[39m]\u001b[33m,\u001b[39m { origin\u001b[33m:\u001b[39m \u001b[36mnew\u001b[39m \u001b[33mURL\u001b[39m(baseURL)\u001b[33m.\u001b[39morigin })\u001b[33m;\u001b[39m\n \u001b[90m     |\u001b[39m                 \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 117 |\u001b[39m   \u001b[36mreturn\u001b[39m context\u001b[33m.\u001b[39mnewPage()\u001b[33m;\u001b[39m\n \u001b[90m 118 |\u001b[39m }\n \u001b[90m 119 |\u001b[39m"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/Users/shyden/Developer/Repos/playwright-devices/src/devices/phone-connect.ts",
+                        "column": 17,
+                        "line": 116
+                      },
+                      "message": "Error: browserContext.grantPermissions: Protocol error (Browser.grantPermissions): Permission can't be granted in current context.\n\n   at ../../src/devices/phone-connect.ts:116\n\n  114 |  */\n  115 | async function openWithLocalNetwork(context: BrowserContext, baseURL: string): Promise<Page> {\n> 116 |   await context.grantPermissions(['local-network-access'], { origin: new URL(baseURL).origin });\n      |                 ^\n  117 |   return context.newPage();\n  118 | }\n  119 |\n    at openWithLocalNetwork (/Users/shyden/Developer/Repos/playwright-devices/src/devices/phone-connect.ts:116:17)\n    at connectAndroidCdp (/Users/shyden/Developer/Repos/playwright-devices/src/devices/phone-connect.ts:128:22)\n    at Object.phoneConnection (/Users/shyden/Developer/Repos/playwright-devices/src/devices/phones.ts:53:24)"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-18T12:59:49.789Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/Users/shyden/Developer/Repos/playwright-devices/test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-cdp/error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/Users/shyden/Developer/Repos/playwright-devices/src/devices/phone-connect.ts",
+                    "column": 17,
+                    "line": 116
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "bf222bad70f76648f722-4eaca2caa34680506f52",
+          "file": "journey.spec.ts",
+          "line": 8,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-18T12:59:49.289Z",
+    "duration": 1494.663,
+    "expected": 0,
+    "skipped": 0,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

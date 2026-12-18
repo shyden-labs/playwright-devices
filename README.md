@@ -13,9 +13,9 @@ in place from day one (shyden-labs/repo-template#149).
 
 | File | What it does |
 | --- | --- |
-| `.github/workflows/pull-request.yml`, `checks.yml`, `sonarcloud.yml`, `workflow-lint.yml`, `dependabot-automerge.yml`, `daily.yml`, `token-expiry.yml`, `.github/actions/heartbeat/`, `.github/workflows/actions.lock` | repo-template's CI, copied from its v0.3.1 release (shyden-labs/playwright-devices#146; how and what each does: `docs/adopting.md`). Every pull request runs build, format, lint, typecheck, unit tests with coverage, integration tests, dependency review, the title rule, the workflow checks and SonarCloud. |
+| `.github/workflows/pull-request.yml`, `daily.yml`, `release-library.yml`, `.github/workflows/actions.lock` | The entry workflows: each job calls repo-template's workflows at one release, v0.4.3, by its commit SHA, and Dependabot moves them to each new release (shyden-labs/repo-template#361, shyden-labs/playwright-devices#146; how: repo-template's [`docs/adopting.md`](https://github.com/shyden-labs/repo-template/blob/v0.4.3/docs/adopting.md)). Every pull request runs build, format, lint, typecheck, unit tests with coverage, integration tests, dependency review, the title rule, the workflow checks and SonarCloud. A `v*` tag runs `release-library.yml`, which calls the template's: the release gate (merged from a green pull request, with Shyden's device sign-off), the attested build, and a staged npm publish that Shyden approves on npmjs.com with 2FA. |
 | `.github/dependabot.yml` | Version updates for npm, GitHub Actions and the Node pin, against `main`; patch and minor updates merge themselves when green. |
-| `scripts/npm-ci.ts`, `scripts/cli.ts`, `scripts/tools.ts`, `scripts/pr-title.ts`, `scripts/repo-setup.ts`, `scripts/dependabot-update.ts`, `scripts/release-notes.ts`, `scripts/workflow-lint/` | The scripts those workflows and the session run, copied from the template. |
+| `scripts/cli.ts`, `scripts/tools.ts`, `scripts/repo-setup.ts`, `scripts/dependabot-update.ts`, `scripts/release-notes.ts`, `scripts/device-signoff.ts` | The scripts a session runs by hand on the laptop, copied from the release the workflows call; the workflows find the template's own scripts themselves. |
 | `tsconfig.json`, `eslint.config.js`, `.prettierrc.json`, `.husky/pre-commit` | Strict typecheck, lint and format; before each commit, husky's hook formats and lints the staged files only (lint-staged). |
 | `docker/node/Dockerfile` | CI's one exact Node version (`FROM node:<major>.<minor>.<patch>`, then `USER node` so it never runs as root), bumped by Dependabot as a pull request of its own (shyden-labs/repo-template#143). |
 | `scripts/board-*.ts`, `scripts/file-story.ts`, `.github/ISSUE_TEMPLATE/story.yml`, `docs/project-board.md` | The project board: filing stories, Estimate and Priority fields, the next ticket, progress, and orphaned In Progress tickets. |
@@ -59,6 +59,12 @@ export default defineConfig({
   projects: phoneProjects(), // iphone, android-cdp, android-playwright; or a declared few
 });
 ```
+
+Make the phone projects with `phoneProjects()`: each one sets the `devicePage` option to the connected phone's page, so a phone run neither needs nor launches a desktop browser (shyden-labs/playwright-devices#157). A phone project written by hand would launch the config's desktop browser first.
+
+On Android, Chrome refuses a page from a private LAN address (such as `lanBaseURL()`'s) unless the person allows local network access, which a run cannot do. So when `baseURL` is one, both Android routes open the project's pages at `http://localhost:<port>` through `adb reverse`, and remove the reverse when the test ends (shyden-labs/playwright-devices#169). Serve the project on every address (`0.0.0.0`, as Vite's `--host` does), not only the LAN address: a server that does not answer on this Mac's loopback is refused by name before the phone is touched. Any other `baseURL`, such as a made-up origin served through `page.route`, is left as it is. The iPhone keeps the LAN address.
+
+On the iPhone, Safari can slide a banner over the page a few seconds after it loads (its "Try Adaptive Dark Mode" offer), which takes a tap or the keyboard. Before each real tap, key or swipe the run answers it the way a person would, with its "Not Now" button, found by Safari's own id, never a page label (shyden-labs/playwright-devices#170).
 
 A test takes `test` and `expect` from the same entry point:
 
@@ -149,4 +155,4 @@ Publishing is paused while this repository moves to repo-template's CI (shyden-l
 
 ## Using it
 
-This repository follows repo-template's `docs/adopting.md` (copied here): its setup is `node scripts/repo-setup.ts <owner/repo> --kind starter --release-app <app id> --check <context>=<app id> ...`, run by the operator, plus the "Require lockfile" Actions policy by hand. Set up the project board as `docs/project-board.md` describes.
+This repository follows repo-template's [`docs/adopting.md`](https://github.com/shyden-labs/repo-template/blob/v0.4.3/docs/adopting.md): its setup is `node scripts/repo-setup.ts <owner/repo> --kind starter --release-app <app id> --check <context>=<app id> ...`, run by the operator, plus the "Require lockfile" Actions policy by hand. Set up the project board as `docs/project-board.md` describes.
