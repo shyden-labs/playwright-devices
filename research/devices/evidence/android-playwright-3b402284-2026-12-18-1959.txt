@@ -1,0 +1,28 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [android-playwright] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (766ms)
+
+
+  1) [android-playwright] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+
+    Error: browserContext.grantPermissions: Protocol error (Browser.grantPermissions): Permission can't be granted in current context.
+
+       at ../../src/devices/phone-connect.ts:116
+
+      114 |  */
+      115 | async function openWithLocalNetwork(context: BrowserContext, baseURL: string): Promise<Page> {
+    > 116 |   await context.grantPermissions(['local-network-access'], { origin: new URL(baseURL).origin });
+          |                 ^
+      117 |   return context.newPage();
+      118 | }
+      119 |
+        at openWithLocalNetwork (/Users/shyden/Developer/Repos/playwright-devices/src/devices/phone-connect.ts:116:17)
+        at connectAndroidPlaywright (/Users/shyden/Developer/Repos/playwright-devices/src/devices/phone-connect.ts:160:22)
+        at Object.phoneConnection (/Users/shyden/Developer/Repos/playwright-devices/src/devices/phones.ts:53:24)
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-playwright/error-context.md
+
+  1 failed
+    [android-playwright] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: android-playwright-3b402284 exit=1

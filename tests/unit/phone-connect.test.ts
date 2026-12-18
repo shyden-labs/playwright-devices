@@ -15,8 +15,12 @@ function fakeAdb(calls: string[]): Adb {
   };
 }
 
-function fakePage(close = vi.fn(() => Promise.resolve())): Page {
-  return { close } as unknown as Page;
+function fakePage(close = vi.fn(() => Promise.resolve()), calls: string[] = []): Page {
+  const goto = (url: string) => {
+    calls.push(`goto ${url}`);
+    return Promise.resolve(null);
+  };
+  return { close, goto } as unknown as Page;
 }
 
 /** Every effect recorded in order; each answers what a working phone would. */
@@ -32,7 +36,7 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
     context: vi.fn(() => Promise.resolve()),
     device: vi.fn(() => Promise.resolve()),
   };
-  const newPage = fakePage(closes.page);
+  const newPage = fakePage(closes.page, calls);
   const safari = { contexts: () => [{ pages: () => [tab] }], close: closes.safari } as unknown as Browser;
   const chrome = { contexts: () => [{ newPage: () => Promise.resolve(newPage) }], close: closes.chrome } as unknown as Browser;
   const context = { newPage: () => Promise.resolve(newPage), close: closes.context } as unknown as BrowserContext;
@@ -91,6 +95,10 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
     appendLine: (file, line) => {
       calls.push(`append ${line} to ${file}`);
       return Promise.resolve();
+    },
+    answersOnLoopback: (port) => {
+      calls.push(`loopback ${port}`);
+      return Promise.resolve(true);
     },
     dumpCacheRemover: () => {
       calls.push('watch dump cache');
@@ -210,7 +218,13 @@ describe('connectPhone on Android over CDP', () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     await connectPhone('android-cdp', env, BASE, files, effects);
-    expect(calls.slice(0, 4)).toEqual(['adbFor S', 'watch dump cache', 'start chrome on 9230', 'chromium http://127.0.0.1:9230']);
+    expect(calls.slice(0, 5)).toEqual([
+      'adbFor S',
+      'loopback 4173',
+      'watch dump cache',
+      'start chrome on 9230',
+      'chromium http://127.0.0.1:9230',
+    ]);
   });
 
   it('lists each staged file in the cleanup list start names, on both Android routes (shyden-labs/playwright-devices#73)', async () => {
@@ -232,11 +246,69 @@ describe('connectPhone on Android over CDP', () => {
     expect(calls.filter((call) => call.startsWith('append'))).toEqual([]);
   });
 
+  it("opens the project's pages at localhost through adb reverse, Chrome refusing its LAN address, and removes the reverse on disconnect (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    const connection = await connectPhone('android-cdp', env, BASE, files, effects);
+    expect(calls).toContain(`adb reverse tcp:${new URL(BASE).port} tcp:${new URL(BASE).port}`);
+
+    await connection.session.page.goto('/journey.html');
+    expect(calls).toContain(`goto http://localhost:${new URL(BASE).port}/journey.html`);
+
+    await connection.disconnect();
+    expect(calls).toContain(`adb reverse --remove tcp:${new URL(BASE).port}`);
+  });
+
+  it("refuses, before reversing, a server that does not answer on this Mac's loopback, naming the port and the fix (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls, { answersOnLoopback: () => Promise.resolve(false) });
+    await expect(connectPhone('android-cdp', env, BASE, files, effects)).rejects.toThrow(
+      "the project's server does not answer on localhost:4173 on this Mac, where adb reverse sends the phone: listen on every address (0.0.0.0), not only the LAN address",
+    );
+    expect(calls.filter((call) => call.startsWith('adb reverse'))).toEqual([]);
+  });
+
+  it("reverses a scheme's own port when the base URL names none: 80 for http, 443 for https (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    await connectPhone('android-cdp', env, 'http://192.168.1.3', files, effects);
+    await connectPhone('android-cdp', env, 'https://192.168.1.3', files, effects);
+    expect(calls.filter((call) => call.startsWith('loopback') || call.startsWith('adb reverse tcp'))).toEqual([
+      'loopback 80',
+      'adb reverse tcp:80 tcp:80',
+      'loopback 443',
+      'adb reverse tcp:443 tcp:443',
+    ]);
+  });
+
+  it('leaves a base URL that is not a private LAN address alone, as one served by page.route at a made-up origin (shyden-labs/playwright-devices#169)', async () => {
+    for (const route of ['android-cdp', 'android-playwright']) {
+      const calls: string[] = [];
+      const { effects } = fakeEffects(calls);
+      const connection = await connectPhone(route, env, 'https://hands-on.test', files, effects);
+      await connection.session.page.goto('/player');
+      await connection.disconnect();
+      expect(calls.filter((call) => call.startsWith('loopback') || call.startsWith('adb reverse'))).toEqual([]);
+      expect(calls).toContain('goto https://hands-on.test/player');
+    }
+  });
+
+  it('reverses every private IPv4 range Chrome guards, and leaves a public address alone', async () => {
+    const reversed: string[] = [];
+    for (const host of ['10.0.0.2', '172.16.0.2', '172.31.255.2', '192.168.1.3', '169.254.1.2', '172.32.0.2', '8.8.8.8']) {
+      const calls: string[] = [];
+      const { effects } = fakeEffects(calls);
+      await connectPhone('android-cdp', env, `http://${host}:4173`, files, effects);
+      if (calls.includes('adb reverse tcp:4173 tcp:4173')) reversed.push(host);
+    }
+    expect(reversed).toEqual(['10.0.0.2', '172.16.0.2', '172.31.255.2', '192.168.1.3', '169.254.1.2']);
+  });
+
   it('uses the CDP port the environment names', async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     await connectPhone('android-cdp', { ...env, ANDROID_CDP_PORT: '9240' }, BASE, files, effects);
-    expect(calls.slice(2, 4)).toEqual(['start chrome on 9240', 'chromium http://127.0.0.1:9240']);
+    expect(calls.slice(3, 5)).toEqual(['start chrome on 9240', 'chromium http://127.0.0.1:9240']);
   });
 
   it('disconnects page, then browser, then stops Chrome, and stops Chrome even when the browser will not close', async () => {
@@ -247,14 +319,14 @@ describe('connectPhone on Android over CDP', () => {
 
     await expect(connection.disconnect()).rejects.toThrow('gone');
     expect(closes.page).toHaveBeenCalledOnce();
-    expect(calls.slice(-2)).toEqual(['stop chrome', 'remove dump cache']);
+    expect(calls.slice(-3)).toEqual(['stop chrome', 'adb reverse --remove tcp:4173', 'remove dump cache']);
   });
 
   it("notes the screen dumps' folder before starting Chrome, and removes it last on disconnect (shyden-labs/playwright-devices#73)", async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     const connection = await connectPhone('android-cdp', env, BASE, files, effects);
-    expect(calls.slice(0, 2)).toEqual(['adbFor S', 'watch dump cache']);
+    expect(calls.slice(0, 3)).toEqual(['adbFor S', 'loopback 4173', 'watch dump cache']);
     await connection.disconnect();
     expect(calls.at(-1)).toBe('remove dump cache');
   });
@@ -279,12 +351,39 @@ describe("connectPhone on Android through Playwright's own support", () => {
     const calls: string[] = [];
     const { effects, closes } = fakeEffects(calls);
     const connection = await connectPhone('android-playwright', env, BASE, files, effects);
-    expect(calls.slice(0, 3)).toEqual(['adbFor S', 'watch dump cache', 'check debug app']);
+    expect(calls.slice(0, 4)).toEqual(['adbFor S', 'loopback 4173', 'watch dump cache', 'check debug app']);
 
     await connection.disconnect();
     expect(closes.context).toHaveBeenCalledOnce();
     expect(closes.device).toHaveBeenCalledOnce();
-    expect(calls.slice(-3)).toEqual(['stop chrome after playwright', 'remove playwright driver', 'remove dump cache']);
+    expect(calls.slice(-4)).toEqual([
+      'stop chrome after playwright',
+      'remove playwright driver',
+      'adb reverse --remove tcp:4173',
+      'remove dump cache',
+    ]);
+  });
+
+  it("opens the project's pages at localhost through adb reverse, Chrome refusing its LAN address, and removes the reverse on disconnect (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    const connection = await connectPhone('android-playwright', env, BASE, files, effects);
+    expect(calls).toContain(`adb reverse tcp:${new URL(BASE).port} tcp:${new URL(BASE).port}`);
+
+    await connection.session.page.goto('/journey.html');
+    expect(calls).toContain(`goto http://localhost:${new URL(BASE).port}/journey.html`);
+
+    await connection.disconnect();
+    expect(calls).toContain(`adb reverse --remove tcp:${new URL(BASE).port}`);
+  });
+
+  it("refuses, before reversing, a server that does not answer on this Mac's loopback, naming the port and the fix (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls, { answersOnLoopback: () => Promise.resolve(false) });
+    await expect(connectPhone('android-playwright', env, BASE, files, effects)).rejects.toThrow(
+      "the project's server does not answer on localhost:4173 on this Mac, where adb reverse sends the phone: listen on every address (0.0.0.0), not only the LAN address",
+    );
+    expect(calls.filter((call) => call.startsWith('adb reverse'))).toEqual([]);
   });
 
   it("removes Playwright's driver apps from the phone even when closing the browser fails", async () => {
@@ -293,7 +392,12 @@ describe("connectPhone on Android through Playwright's own support", () => {
     closes.context.mockRejectedValueOnce(new Error('context gone'));
     const connection = await connectPhone('android-playwright', env, BASE, files, effects);
     await expect(connection.disconnect()).rejects.toThrow('context gone');
-    expect(calls.slice(-3)).toEqual(['stop chrome after playwright', 'remove playwright driver', 'remove dump cache']);
+    expect(calls.slice(-4)).toEqual([
+      'stop chrome after playwright',
+      'remove playwright driver',
+      'adb reverse --remove tcp:4173',
+      'remove dump cache',
+    ]);
   });
 
   it('fails naming the serial when Playwright does not list the device', async () => {

@@ -26,7 +26,8 @@ export function journeyResponse(path: string, html: string): JourneyResponse {
 /** Starts serving `htmlPath` on the Wi-Fi address and a free port; answers the page's URL and how to stop. */
 /**
  * Serves the journey at `host`: the Mac's Wi-Fi address by default, which the phones reach; a desktop
- * browser on the same machine opens it on loopback (shyden-labs/playwright-devices#68).
+ * browser on the same machine opens it on loopback (shyden-labs/playwright-devices#68). It listens on every
+ * address, so the Android routes reach it at localhost through adb reverse (shyden-labs/playwright-devices#169).
  */
 export async function startJourneyServer(
   htmlPath: string,
@@ -39,7 +40,7 @@ export async function startJourneyServer(
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, host, resolve);
+    server.listen(0, '0.0.0.0', resolve);
   });
   const { port } = server.address() as AddressInfo;
   return {
