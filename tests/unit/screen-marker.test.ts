@@ -11,6 +11,8 @@ interface FakeView {
   scrollX: number;
   scrollY: number;
   markerClient: { x: number; y: number };
+  /** What shows: Safari's toolbar and the keyboard change it. */
+  innerHeight?: number;
 }
 
 const UNSCROLLED: FakeView = { scrollX: 0, scrollY: 0, markerClient: { x: 0, y: 0 } };
@@ -45,14 +47,17 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
   return {
     evaluate: <R, A>(fn: (arg: A) => R, arg: A) => {
       const g = globalThis as Record<string, unknown>;
-      const before = { document: g.document, window: g.window };
+      const before = { document: g.document, window: g.window, visualViewport: g.visualViewport };
       g.document = document;
-      g.window = { scrollX: view.scrollX, scrollY: view.scrollY };
+      const innerHeight = view.innerHeight ?? 800;
+      g.window = { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth: 400, innerHeight };
+      g.visualViewport = { offsetLeft: 0, offsetTop: 0, width: 400, height: innerHeight, scale: 1 };
       try {
         return Promise.resolve(fn(arg));
       } finally {
         g.document = before.document;
         g.window = before.window;
+        g.visualViewport = before.visualViewport;
       }
     },
   };
@@ -124,8 +129,19 @@ describe('screenMapOf', () => {
     expect(await pointOf(screenMapOf(fakePage([], view), reader), box)).toEqual({ x: 68, y: 172 });
   });
 
-  it('measures again on every call, so a Safari toolbar that moved after a scroll is followed', async () => {
+  it('reads the marker once while what shows is unchanged, as each read searches the whole page (shyden-labs/playwright-devices#161)', async () => {
     const log: string[] = [];
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+    const readScreenMap = screenMapOf(fakePage(log), reader);
+
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 184 });
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 184 });
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(1);
+  });
+
+  it('measures again once what shows changes, so a Safari toolbar that moved after a scroll is followed', async () => {
+    const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
     const rects = [
       { x: 0, y: 68, width: 100, height: 100 },
       { x: 0, y: 68, width: 100, height: 100 },
@@ -133,10 +149,11 @@ describe('screenMapOf', () => {
       { x: 0, y: 20, width: 100, height: 100 },
     ];
     const reader = { rectOf: () => Promise.resolve(rects.shift() as Box) };
-    const toScreen = (box: Box) => pointOf(screenMapOf(fakePage(log), reader), box);
+    const readScreenMap = screenMapOf(fakePage(log, view), reader);
 
-    expect(await toScreen(box)).toEqual({ x: 64, y: 184 });
-    expect(await toScreen(box)).toEqual({ x: 64, y: 136 });
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 184 });
+    view.innerHeight = 848;
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 136 });
   });
 
   it('waits for the page to stop moving: a read taken while the keyboard moved it is not used', async () => {
