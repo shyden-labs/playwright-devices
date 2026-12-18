@@ -6,7 +6,7 @@
  * `lanBaseURL(port)` gives; `playwright-devices start` starts the device side.
  */
 import { fileURLToPath } from 'node:url';
-import { test as base } from '@playwright/test';
+import { test as base, type Page } from '@playwright/test';
 import { withNamedSteps, type DeviceSession } from './device-session.ts';
 import { desktopPage, desktopSession } from './desktop-session.ts';
 import { connectPhone, type PhoneFiles } from './phone-connect.ts';
@@ -28,6 +28,12 @@ export interface PhoneFixtures {
   phoneFiles: PhoneFiles;
   /** The connected phone's session on a phone project; none on a desktop project, which connects nothing. */
   phoneConnection: DeviceSession | undefined;
+  /**
+   * The page `page` hands a test: on a desktop project a new page of Playwright's own context, a tap there being
+   * a click; on each project `phoneProjects()` makes, the connected phone's page alone, so a phone run launches no
+   * desktop browser (shyden-labs/playwright-devices#157).
+   */
+  devicePage: Page;
   /** The phone's session, or on a desktop project the same steps as a person takes them at a desktop browser. */
   session: DeviceSession;
   nativeChoose: DeviceSession['nativeChoose'];
@@ -61,9 +67,19 @@ export const test = base.extend<PhoneFixtures>({
     }
   },
   // One spec on the phones and every desktop browser (shyden-labs/playwright-devices#68): on a desktop project
-  // the page is Playwright's own, whose input is already real there, with a tap made a click.
-  page: async ({ page, phoneConnection }, use) => {
-    await use(phoneConnection?.page ?? desktopPage(page));
+  // the page is Playwright's own, whose input is already real there, with a tap made a click. An option, so each
+  // phone project's `use` replaces it with one that asks only for the phone: Playwright resolves a fixture's
+  // dependencies before it runs, so asking for its `context` here would launch a desktop browser on a phone run
+  // too (shyden-labs/playwright-devices#157).
+  devicePage: [
+    async ({ context }, use) => {
+      await use(desktopPage(await context.newPage()));
+    },
+    { option: true },
+  ],
+  // Never Playwright's own `page`, which would launch the project's desktop browser before the phone's page is used.
+  page: async ({ devicePage }, use) => {
+    await use(devicePage);
   },
   session: async ({ phoneConnection, page, phoneFiles }, use) => {
     if (phoneConnection !== undefined) {
