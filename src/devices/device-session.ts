@@ -99,7 +99,7 @@ export async function androidSession({ page, adb, baseURL, files, recordStaged }
     throw error;
   });
   return {
-    page: realInputPage(page, { input: screen, readScreenMap: androidScreenMapOf(page, screen), baseURL }),
+    page: realInputPage(page, { input: screen, ...androidScreenMapOf(page, screen), baseURL }),
     nativeChoose: (option) => androidChooseOption(screen, option),
     nativeChooseFile: () => androidChooseFile(screen, basename(files.document)),
     nativeChoosePhoto: () => androidChoosePhoto(screen),

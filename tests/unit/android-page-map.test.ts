@@ -4,7 +4,8 @@ import type { ScreenPoint, WdaClock } from '../../src/devices/wda-client.ts';
 import { androidPagePoint, androidScreenMapOf, type PageViewport } from '../../src/devices/android-page-map.ts';
 
 /** The screen point at a box's centre, from one read of the screen. */
-const pointOf = (read: () => Promise<(box: Box) => ScreenPoint>, box: Box) => read().then((map) => map(box));
+const pointOf = ({ readScreenMap }: ReturnType<typeof androidScreenMapOf>, box: Box): Promise<ScreenPoint> =>
+  readScreenMap().then((toScreen) => toScreen(box));
 
 /** Chrome's page area on the OnePlus CPH2653 (2026-11-20): its top is under the toolbar. */
 const AREA = { x: 0, y: 160, width: 1440, height: 2854 };
@@ -94,30 +95,49 @@ describe('androidScreenMapOf', () => {
     expect(clock.now()).toBe(5_000);
   });
 
-  it('reads the page’s viewport and the page area afresh for every box', async () => {
-    let reads = 0;
-    const page = {
-      evaluate: () => {
-        reads += 1;
-        return Promise.resolve(VIEWPORT);
-      },
-    };
-    let looks = 0;
-    const screen = {
-      pageArea: () => {
-        looks += 1;
-        return Promise.resolve(AREA);
-      },
-    };
-    const toScreen = (box: Box) => pointOf(androidScreenMapOf(page, screen, fakeClock()), box);
+  /** A page and screen that count their reads; `viewport` is what the page reports now. */
+  function counted() {
+    const seen = { viewport: VIEWPORT, looks: 0 };
+    const page = { evaluate: () => Promise.resolve(seen.viewport) };
+    const screen = { pageArea: () => ((seen.looks += 1), Promise.resolve(AREA)) };
+    return { seen, map: androidScreenMapOf(page, screen, fakeClock()) };
+  }
+  const BOX = { x: 16, y: 100, width: 200, height: 40 };
 
-    await toScreen({ x: 0, y: 0, width: 0, height: 0 });
-    const second = await toScreen({ x: 16, y: 100, width: 200, height: 40 });
+  it('reads the screen once for one action while what shows keeps its size, however many drags it takes (shyden-labs/playwright-devices#161)', async () => {
+    // OnePlus, android-cdp-3b402284-2026-12-19-0351: each read is two screen dumps, ~4 s of the ~5.3 s of each drag.
+    const { seen, map } = counted();
 
-    // Two agreeing reads per box: the layout is still.
-    expect(reads).toBe(4);
-    expect(looks).toBe(4);
+    await map.beforeInput();
+    await pointOf(map, BOX);
+    // A drag can pan what shows without moving the page area.
+    seen.viewport = { ...VIEWPORT, offsetTop: 280 };
+    const second = await pointOf(map, BOX);
+
+    // Two agreeing reads: the layout is still.
+    expect(seen.looks).toBe(2);
     expect(second.y).toBeCloseTo(780, 1);
+  });
+
+  it("reads the screen again when what shows changes size mid-action, as Chrome's toolbar hiding does", async () => {
+    const { seen, map } = counted();
+
+    await pointOf(map, BOX);
+    seen.viewport = { ...VIEWPORT, height: 815.43 };
+    const second = await pointOf(map, BOX);
+
+    expect(seen.looks).toBe(4);
+    expect(second.y).toBeCloseTo(3014 - 815.43 * 3.5 + 120 * 3.5, 1);
+  });
+
+  it('reads the screen again for the next action: right after typing the page can still report the old size', async () => {
+    const { seen, map } = counted();
+
+    await pointOf(map, BOX);
+    await map.beforeInput();
+    await pointOf(map, BOX);
+
+    expect(seen.looks).toBe(4);
   });
 });
 
