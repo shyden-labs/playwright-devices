@@ -62,6 +62,8 @@ export default defineConfig({
 
 Make the phone projects with `phoneProjects()`: each one sets the `devicePage` option to the connected phone's page, so a phone run neither needs nor launches a desktop browser (shyden-labs/playwright-devices#157). A phone project written by hand would launch the config's desktop browser first.
 
+On the iPhone, Safari can slide a banner over the page a few seconds after it loads (its "Try Adaptive Dark Mode" offer), which takes a tap or the keyboard. Before each real tap, key or swipe the run answers it the way a person would, with its "Not Now" button, found by Safari's own id, never a page label (shyden-labs/playwright-devices#170).
+
 A test takes `test` and `expect` from the same entry point:
 
 ```ts

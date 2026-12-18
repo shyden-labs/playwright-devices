@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
-import { androidSession, iosSession, withNamedSteps } from '../../src/devices/device-session.ts';
+import { androidSession, iosSession, withNamedSteps, withSafariBannersCleared } from '../../src/devices/device-session.ts';
 import { PHOTO_GRID_IMAGE } from '../../src/devices/ios-native.ts';
 
 /** A WebDriverAgent stand-in recording each step; `shown` is what the screen lists. */
@@ -30,6 +30,7 @@ function fakeWda(shown: string[] = []) {
       steps.push(`tap top-left of ${predicate}`);
       return Promise.resolve();
     },
+    dismissSafariBanners: () => Promise.resolve([]),
     tapAt: () => Promise.resolve(),
     typeText: () => Promise.resolve(),
     pressKey: () => Promise.resolve(),
@@ -49,6 +50,39 @@ function fakeWda(shown: string[] = []) {
 
 const page = {} as Page;
 const file = { folder: 'WebDriverAgentRunner-Runner', label: 'device-journey' };
+
+describe('withSafariBannersCleared (shyden-labs/playwright-devices#170)', () => {
+  it("clears Safari's banners before a tap's point is read, and before typing, a key or a swipe, so a banner sliding in cannot take the input", async () => {
+    const steps: string[] = [];
+    const wda = {
+      dismissSafariBanners: () => Promise.resolve(void steps.push('clear banners')).then(() => []),
+      tapAt: () => Promise.resolve(void steps.push('tap')),
+      typeText: (text: string) => Promise.resolve(void steps.push(`type ${text}`)),
+      pressKey: (key: string) => Promise.resolve(void steps.push(`press ${key}`)),
+      swipe: () => Promise.resolve(void steps.push('swipe')),
+    };
+    const toScreen = () => Promise.resolve(void steps.push('read point')).then(() => ({ x: 1, y: 2 }));
+    const cleared = withSafariBannersCleared(wda, toScreen);
+
+    expect(await cleared.toScreen({ x: 0, y: 0, width: 1, height: 1 })).toEqual({ x: 1, y: 2 });
+    await cleared.input.tapAt({ x: 1, y: 2 });
+    await cleared.input.typeText('Ada');
+    await cleared.input.pressKey('Enter');
+    await cleared.input.swipe({ x: 0, y: 0 }, { x: 0, y: 1 });
+
+    expect(steps).toEqual([
+      'clear banners',
+      'read point',
+      'tap',
+      'clear banners',
+      'type Ada',
+      'clear banners',
+      'press Enter',
+      'clear banners',
+      'swipe',
+    ]);
+  });
+});
 
 describe('iosSession', () => {
   it('routes each native step through WebDriverAgent', async () => {
