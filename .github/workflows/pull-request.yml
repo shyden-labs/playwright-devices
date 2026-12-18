@@ -16,7 +16,7 @@ jobs:
       contents: read
       pull-requests: read
       id-token: write
-    uses: shyden-labs/repo-template/.github/workflows/checks.yml@9573592ac27c7bb31c3b3869ba1a85e7a5577e07 # v0.4.0
+    uses: shyden-labs/repo-template/.github/workflows/checks.yml@0218b2d3a1c3491645f19f40badd6d3e676d6188 # v0.4.1
     secrets:
       codecov-token: ${{ secrets.CODECOV_TOKEN }}
 
@@ -27,7 +27,7 @@ jobs:
       actions: read # the called workflow downloads this run's artifact
       contents: read
       pull-requests: read
-    uses: shyden-labs/repo-template/.github/workflows/sonarcloud.yml@9573592ac27c7bb31c3b3869ba1a85e7a5577e07 # v0.4.0
+    uses: shyden-labs/repo-template/.github/workflows/sonarcloud.yml@0218b2d3a1c3491645f19f40badd6d3e676d6188 # v0.4.1
     with:
       sonar-organization: shyden-labs
       sonar-project-key: shyden-labs_playwright-devices
@@ -41,11 +41,11 @@ jobs:
   workflow-lint:
     permissions:
       contents: read
-    uses: shyden-labs/repo-template/.github/workflows/workflow-lint.yml@9573592ac27c7bb31c3b3869ba1a85e7a5577e07 # v0.4.0
+    uses: shyden-labs/repo-template/.github/workflows/workflow-lint.yml@0218b2d3a1c3491645f19f40badd6d3e676d6188 # v0.4.1
 
   # Dependabot's patch and minor updates merge themselves once every required check passes.
   dependabot-automerge:
     permissions:
       contents: write # the squash merge, when auto-merge fires
       pull-requests: write # turning auto-merge on
-    uses: shyden-labs/repo-template/.github/workflows/dependabot-automerge.yml@9573592ac27c7bb31c3b3869ba1a85e7a5577e07 # v0.4.0
+    uses: shyden-labs/repo-template/.github/workflows/dependabot-automerge.yml@0218b2d3a1c3491645f19f40badd6d3e676d6188 # v0.4.1
