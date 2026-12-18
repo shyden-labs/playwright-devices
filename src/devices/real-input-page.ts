@@ -86,8 +86,11 @@ const DRAG_FAR = 0.75;
 
 export interface RealInputPageOptions {
   input: RealInput;
-  /** The screen point at the centre of a page box. */
-  toScreen: (box: Box) => Promise<ScreenPoint>;
+  /**
+   * Reads where the page sits on the screen once, giving the screen point at the centre of any page box: one read
+   * serves every point of one action, as a read can take seconds (shyden-labs/playwright-devices#161).
+   */
+  readScreenMap: () => Promise<(box: Box) => ScreenPoint>;
   /** Resolves relative URLs: Playwright gives the iOS route no context of its own to hold it. */
   baseURL: string;
   clock?: WdaClock;
@@ -131,7 +134,7 @@ function refuse(method: string): () => never {
   };
 }
 
-export function realInputPage(page: Page, { input, toScreen, baseURL, clock = realClock }: RealInputPageOptions): Page {
+export function realInputPage(page: Page, { input, readScreenMap, baseURL, clock = realClock }: RealInputPageOptions): Page {
   /**
    * The target's box once two reads in a row agree, both the box and where what shows sits: a keyboard or a
    * finger drag moves the page, and a drag can pan what shows on, as a fling, while the box stays put
@@ -163,8 +166,8 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
     return settle(await read());
   }
 
-  /** A point of the page, as a box with no size, on the screen. */
-  const screenAt = (x: number, y: number) => toScreen({ x, y, width: 0, height: 0 });
+  /** A point of the page, as a box with no size. */
+  const pointBox = (x: number, y: number): Box => ({ x, y, width: 0, height: 0 });
 
   /**
    * Taps the target with one real finger, first dragging the page by finger, as a person would, until the
@@ -180,7 +183,7 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
     const { centreY, view } = place;
     const bottom = view.top + view.height;
     if (centreY >= view.top && centreY <= bottom) {
-      const point = await toScreen(box);
+      const point = (await readScreenMap())(box);
       // The aim reads the screen afresh: if what shows moved meanwhile, as a keyboard rising in two steps
       // does (pixel_tablet emulator, run 45353878042), the check above no longer holds, so it is made again.
       if (JSON.stringify(await locator.evaluate(readPlace)) === JSON.stringify(place)) {
@@ -197,16 +200,15 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
         `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}), after ${MAX_DRAGS} finger drags`,
       );
     }
-    // Relative to what shows, as every toScreen takes boxes: aimed from the page's own top, each drag after
+    // Relative to what shows, as the screen map takes boxes: aimed from the page's own top, each drag after
     // a pan landed that far low, under the keyboard (pixel_tablet emulator, shyden-labs/playwright-devices#101).
     const x = view.width / 2;
     const near = view.height * DRAG_NEAR;
     const far = view.height * DRAG_FAR;
     // Below what shows: the finger pushes the page up; above: down.
     const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
-    const from = await screenAt(x, fromY);
-    const to = await screenAt(x, toY);
-    await input.swipe(from, to);
+    const toScreen = await readScreenMap();
+    await input.swipe(toScreen(pointBox(x, fromY)), toScreen(pointBox(x, toY)));
     return tapFrom(locator, await settledBox(locator), aims, drags + 1);
   }
 
@@ -269,7 +271,7 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
   );
 
   /**
-   * One real tap at a point of what shows, in Playwright's viewport coordinates, which `toScreen` takes too
+   * One real tap at a point of what shows, in Playwright's viewport coordinates, which the screen map takes too
    * (shyden-labs/playwright-devices#118). A point outside what shows cannot be touched, so it fails naming both.
    */
   async function tapPoint(x: number, y: number): Promise<void> {
@@ -277,7 +279,7 @@ export function realInputPage(page: Page, { input, toScreen, baseURL, clock = re
     if (x < 0 || y < 0 || x > width || y > height) {
       throw new Error(`cannot tap page point (${x}, ${y}): outside what shows (x 0 to ${width}, y 0 to ${height})`);
     }
-    await input.tapAt(await screenAt(x, y));
+    await input.tapAt((await readScreenMap())(pointBox(x, y)));
   }
 
   /** `mouse.click` as one finger tap: a right, double or held click is refused, not faked. */

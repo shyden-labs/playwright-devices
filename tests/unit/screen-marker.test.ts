@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { WdaClock } from '../../src/devices/wda-client.ts';
-import { MARKER_LABEL, screenPointsOf, type MarkerPage } from '../../src/devices/screen-marker.ts';
+import type { ScreenPoint, WdaClock } from '../../src/devices/wda-client.ts';
+import { MARKER_LABEL, screenMapOf, type MarkerPage } from '../../src/devices/screen-marker.ts';
 import { MARKER_CSS_SIZE, type Box } from '../../src/devices/screen-map.ts';
+
+/** The screen point at a box's centre, from one read of the screen. */
+const pointOf = (read: () => Promise<(box: Box) => ScreenPoint>, box: Box) => read().then((map) => map(box));
 
 /** Where the page is scrolled, and where the marker's own client rect says it sits. */
 interface FakeView {
@@ -70,7 +73,7 @@ function fakeClock(): WdaClock {
   };
 }
 
-describe('screenPointsOf', () => {
+describe('screenMapOf', () => {
   it('draws the marker at the scroll position, reads it back through WebDriverAgent, removes it, and maps the box centre', async () => {
     const log: string[] = [];
     const reader = {
@@ -80,7 +83,7 @@ describe('screenPointsOf', () => {
       },
     };
 
-    const point = await screenPointsOf(fakePage(log), reader)(box);
+    const point = await pointOf(screenMapOf(fakePage(log), reader), box);
 
     expect(point).toEqual({ x: 64, y: 184 });
     expect(log).toEqual([
@@ -110,7 +113,7 @@ describe('screenPointsOf', () => {
     const view = { scrollX: 0, scrollY: 49, markerClient: { x: 0, y: 0 } };
     const fileInput: Box = { x: 69.59375, y: 301.59375, width: 266, height: 20 };
 
-    expect(await screenPointsOf(fakePage(log, view), reader)(fileInput)).toEqual({ x: 202.59375, y: 379.59375 });
+    expect(await pointOf(screenMapOf(fakePage(log, view), reader), fileInput)).toEqual({ x: 202.59375, y: 379.59375 });
     expect(log[0]).toContain('"position":"absolute","left":"0px","top":"49px"');
   });
 
@@ -118,7 +121,7 @@ describe('screenPointsOf', () => {
     const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
     const view = { scrollX: 30, scrollY: 200, markerClient: { x: -4, y: 12 } };
 
-    expect(await screenPointsOf(fakePage([], view), reader)(box)).toEqual({ x: 68, y: 172 });
+    expect(await pointOf(screenMapOf(fakePage([], view), reader), box)).toEqual({ x: 68, y: 172 });
   });
 
   it('measures again on every call, so a Safari toolbar that moved after a scroll is followed', async () => {
@@ -130,7 +133,7 @@ describe('screenPointsOf', () => {
       { x: 0, y: 20, width: 100, height: 100 },
     ];
     const reader = { rectOf: () => Promise.resolve(rects.shift() as Box) };
-    const toScreen = screenPointsOf(fakePage(log), reader);
+    const toScreen = (box: Box) => pointOf(screenMapOf(fakePage(log), reader), box);
 
     expect(await toScreen(box)).toEqual({ x: 64, y: 184 });
     expect(await toScreen(box)).toEqual({ x: 64, y: 136 });
@@ -146,7 +149,7 @@ describe('screenPointsOf', () => {
     ];
     const reader = { rectOf: () => Promise.resolve(rects.shift() as Box) };
 
-    expect(await screenPointsOf(fakePage([]), reader, fakeClock())(box)).toEqual({ x: 64, y: 184 });
+    expect(await pointOf(screenMapOf(fakePage([]), reader, fakeClock()), box)).toEqual({ x: 64, y: 184 });
   });
 
   it('fails at 5 s when the marker never reads the same twice, naming the last two reads, and removes it', async () => {
@@ -155,7 +158,7 @@ describe('screenPointsOf', () => {
     const reader = { rectOf: () => Promise.resolve({ x: 0, y: (y += 1), width: 100, height: 100 }) };
     const clock = fakeClock();
 
-    await expect(screenPointsOf(fakePage(log), reader, clock)(box)).rejects.toThrow(
+    await expect(pointOf(screenMapOf(fakePage(log), reader, clock), box)).rejects.toThrow(
       /^the marker did not settle within 5000 ms; last two reads: \{"x":0,"y":\d+,"width":100,"height":100\} then \{/,
     );
     expect(clock.now()).toBe(5_000);
@@ -166,7 +169,7 @@ describe('screenPointsOf', () => {
     const log: string[] = [];
     const reader = { rectOf: () => Promise.reject(new Error('no element showed')) };
 
-    await expect(screenPointsOf(fakePage(log), reader)(box)).rejects.toThrow('no element showed');
+    await expect(pointOf(screenMapOf(fakePage(log), reader), box)).rejects.toThrow('no element showed');
     expect(log.at(-1)).toBe(`removed ${MARKER_LABEL}`);
   });
 });

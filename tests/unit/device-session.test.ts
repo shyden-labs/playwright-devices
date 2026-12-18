@@ -61,10 +61,10 @@ describe('withSafariBannersCleared (shyden-labs/playwright-devices#170)', () => 
       pressKey: (key: string) => Promise.resolve(void steps.push(`press ${key}`)),
       swipe: () => Promise.resolve(void steps.push('swipe')),
     };
-    const toScreen = () => Promise.resolve(void steps.push('read point')).then(() => ({ x: 1, y: 2 }));
-    const cleared = withSafariBannersCleared(wda, toScreen);
+    const readScreenMap = () => Promise.resolve(void steps.push('read point')).then(() => () => ({ x: 1, y: 2 }));
+    const cleared = withSafariBannersCleared(wda, readScreenMap);
 
-    expect(await cleared.toScreen({ x: 0, y: 0, width: 1, height: 1 })).toEqual({ x: 1, y: 2 });
+    expect((await cleared.readScreenMap())({ x: 0, y: 0, width: 1, height: 1 })).toEqual({ x: 1, y: 2 });
     await cleared.input.tapAt({ x: 1, y: 2 });
     await cleared.input.typeText('Ada');
     await cleared.input.pressKey('Enter');

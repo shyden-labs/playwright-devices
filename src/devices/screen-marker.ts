@@ -84,17 +84,21 @@ async function settledRect(reader: MarkerReader, clock: WdaClock): Promise<Box> 
 }
 
 /**
- * A `toScreen` for the page stand-in: the screen point at the centre of a page
- * box. The marker is read until two reads agree: right after typing on the
- * iPhone Air it read back 100 by 102 points while the keyboard moved the page
- * (2026-11-20).
+ * A `readScreenMap` for the page stand-in: reads where the page sits on the
+ * screen once, then maps any number of page boxes to screen points. The marker
+ * is read until two reads agree: right after typing on the iPhone Air it read
+ * back 100 by 102 points while the keyboard moved the page (2026-11-20). Each
+ * read is a search of the page's accessibility tree, 1.95 s on a large page
+ * (shyden-labs/playwright-devices#161), so a finger drag maps both its ends
+ * from one read.
  */
-export function screenPointsOf(page: MarkerPage, reader: MarkerReader, clock: WdaClock = realClock): (box: Box) => Promise<ScreenPoint> {
+export function screenMapOf(page: MarkerPage, reader: MarkerReader, clock: WdaClock = realClock): () => Promise<(box: Box) => ScreenPoint> {
   const spec: MarkerSpec = { label: MARKER_LABEL, size: MARKER_CSS_SIZE };
-  return async (box) => {
+  return async () => {
     const place = await page.evaluate(drawMarker, spec);
     try {
-      return screenMap(place, await settledRect(reader, clock)).centreOf(box);
+      const map = screenMap(place, await settledRect(reader, clock));
+      return (box) => map.centreOf(box);
     } finally {
       await page.evaluate(removeMarker, spec);
     }

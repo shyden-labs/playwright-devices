@@ -123,7 +123,6 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
 
 /** Screen point = page box centre, shifted down by a 100-point toolbar. */
 const centreOnScreen = (box: Box): ScreenPoint => ({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
-const toScreen = (box: Box) => Promise.resolve(centreOnScreen(box));
 
 function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState) {
   const calls: string[] = [];
@@ -132,7 +131,6 @@ function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?:
   const clock = fakeClock();
   const page = realInputPage(fakePage(calls, box, view, state), {
     input: fakeInput(calls, state),
-    toScreen: (target: Box) => (screenReads.push('read'), toScreen(target)),
     readScreenMap: () => (screenReads.push('read'), Promise.resolve(centreOnScreen)),
     baseURL: 'http://127.0.0.1:4173/',
     clock,
@@ -288,7 +286,7 @@ describe('realInputPage', () => {
     };
     const page = realInputPage({ locator: () => bare } as unknown as Page, {
       input,
-      toScreen: () => Promise.resolve({ x: 0, y: 0 }),
+      readScreenMap: () => Promise.resolve(() => ({ x: 0, y: 0 })),
       baseURL: 'http://127.0.0.1:4321',
     });
 
@@ -339,7 +337,7 @@ describe('realInputPage', () => {
 
     await page.getByRole('button').tap();
 
-    // Aimed relative to what shows, as every toScreen takes boxes (shyden-labs/playwright-devices#101).
+    // Aimed relative to what shows, as the screen map takes boxes (shyden-labs/playwright-devices#101).
     expect(calls).toEqual(['finger drag 200,175 to 200,325', 'wda tap 20,610']);
   });
 
@@ -394,7 +392,7 @@ describe('realInputPage', () => {
     const page = realInputPage(fakePage(calls, SHOWING, view), {
       input: fakeInput(calls),
       // As on Android: the screen point is read against what shows now.
-      toScreen: (box: Box) => Promise.resolve({ x: box.x + box.width / 2, y: 100 + box.y - view().top + box.height / 2 }),
+      readScreenMap: () => Promise.resolve((box: Box) => ({ x: box.x + box.width / 2, y: 100 + box.y - view().top + box.height / 2 })),
       baseURL: 'http://127.0.0.1:4173/',
       clock,
     });
@@ -420,7 +418,7 @@ describe('realInputPage', () => {
       ),
       {
         input: { ...input, swipe: (from, to) => ((dragged = true), input.swipe(from, to)) },
-        toScreen: (box: Box) => ((keyboardUp = true), toScreen(box)),
+        readScreenMap: () => ((keyboardUp = true), Promise.resolve(centreOnScreen)),
         baseURL: 'http://127.0.0.1:4173/',
         clock: fakeClock(),
       },
@@ -438,7 +436,7 @@ describe('realInputPage', () => {
       fakePage(calls, SHOWING, () => ({ ...TABLET_VIEW, height })),
       {
         input: fakeInput(calls),
-        toScreen: (box: Box) => ((height += 1), toScreen(box)),
+        readScreenMap: () => ((height += 1), Promise.resolve(centreOnScreen)),
         baseURL: 'http://127.0.0.1:4173/',
         clock: fakeClock(),
       },

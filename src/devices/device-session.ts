@@ -14,9 +14,9 @@ import {
   connectAndroidScreen,
   stageAndroidFile,
 } from './android-native.ts';
-import { androidScreenPointsOf } from './android-page-map.ts';
+import { androidScreenMapOf } from './android-page-map.ts';
 import { androidFingerScroll, iosFingerScroll, type Adb, type IosSwiper } from './finger-scroll.ts';
-import { screenPointsOf, type MarkerReader } from './screen-marker.ts';
+import { screenMapOf, type MarkerReader } from './screen-marker.ts';
 import { iosChooseFile, iosChooseOption, iosChoosePhoto, iosClosePicker, type FileInFiles, type NativeScreen } from './ios-native.ts';
 import { realInputPage, type RealInput } from './real-input-page.ts';
 import type { Box } from './screen-map.ts';
@@ -57,8 +57,8 @@ export type BannerClearer = RealInput & { dismissSafariBanners(): Promise<string
  */
 export function withSafariBannersCleared(
   wda: BannerClearer,
-  toScreen: (box: Box) => Promise<ScreenPoint>,
-): { input: RealInput; toScreen: (box: Box) => Promise<ScreenPoint> } {
+  readScreenMap: () => Promise<(box: Box) => ScreenPoint>,
+): { input: RealInput; readScreenMap: () => Promise<(box: Box) => ScreenPoint> } {
   const cleared = async <T>(action: () => Promise<T>): Promise<T> => {
     await wda.dismissSafariBanners();
     return action();
@@ -70,7 +70,7 @@ export function withSafariBannersCleared(
       pressKey: (key) => cleared(() => wda.pressKey(key)),
       swipe: (from, to) => cleared(() => wda.swipe(from, to)),
     },
-    toScreen: (box) => cleared(() => toScreen(box)),
+    readScreenMap: () => cleared(readScreenMap),
   };
 }
 
@@ -84,9 +84,9 @@ export interface IosSessionOptions {
 }
 
 export function iosSession({ page, wda, baseURL, file }: IosSessionOptions): DeviceSession {
-  const { input, toScreen } = withSafariBannersCleared(wda, screenPointsOf(page, wda));
+  const { input, readScreenMap } = withSafariBannersCleared(wda, screenMapOf(page, wda));
   return {
-    page: realInputPage(page, { input, toScreen, baseURL }),
+    page: realInputPage(page, { input, readScreenMap, baseURL }),
     nativeChoose: (option) => iosChooseOption(wda, option),
     nativeChooseFile: () => iosChooseFile(wda, file),
     nativeChoosePhoto: () => iosChoosePhoto(wda),
@@ -121,7 +121,7 @@ export async function androidSession({ page, adb, baseURL, files, recordStaged }
     throw error;
   });
   return {
-    page: realInputPage(page, { input: screen, toScreen: androidScreenPointsOf(page, screen), baseURL }),
+    page: realInputPage(page, { input: screen, readScreenMap: androidScreenMapOf(page, screen), baseURL }),
     nativeChoose: (option) => androidChooseOption(screen, option),
     nativeChooseFile: () => androidChooseFile(screen, basename(files.document)),
     nativeChoosePhoto: () => androidChoosePhoto(screen),
