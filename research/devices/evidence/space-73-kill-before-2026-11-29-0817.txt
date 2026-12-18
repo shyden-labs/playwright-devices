@@ -1,0 +1,14 @@
+== kill before 2026-11-29 08:17:57 WIB
+/dev/block/dm-83 482217020 13535824 468550124   3% /data/user/0
+11	/sdcard/Download
+15	/sdcard/Pictures
+4	/data/local/tmp
+/sdcard/Download:
+update
+
+/sdcard/Pictures:
+Screenshots
+android packages:
+  none
+iphone TotalDataAvailable: 486131277824
+iphone apps:

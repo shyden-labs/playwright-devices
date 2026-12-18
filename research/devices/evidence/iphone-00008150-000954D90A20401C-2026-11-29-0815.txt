@@ -1,0 +1,21 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (22.8s)
+
+
+  1) [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+
+    TypeError: fetch failed
+    [cause]: SocketError: other side closed
+
+    TypeError: fetch failed
+    [cause]: Error: connect ECONNREFUSED 127.0.0.1:8100
+
+    Error: browserContext.close: Protocol error (Target.disposeBrowserContext): Failed to find context with id 3641A6279296ABCC80664979F845DD0D
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-iphone/error-context.md
+
+  1 failed
+    [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: iphone-00008150-000954D90A20401C exit=130

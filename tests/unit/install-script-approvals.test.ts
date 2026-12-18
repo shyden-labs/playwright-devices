@@ -112,7 +112,8 @@ describe('no workflow approves an install script past allowScripts', () => {
 
   it.each(files)('%s approves no install script, read to its last line', (file) => {
     const text = readFileSync(`${GITHUB}/${file}`, 'utf8');
-    expect(approvals(file, text)).toEqual({ read: text.split('\n').length, findings: [] });
+    const { read, findings } = approvals(file, text);
+    expect({ read, findings }).toEqual({ read: text.split('\n').length, findings: [] });
   });
 });
 

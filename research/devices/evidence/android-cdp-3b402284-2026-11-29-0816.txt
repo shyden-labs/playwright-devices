@@ -1,0 +1,29 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (42.9s)
+
+
+  1) [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+
+    Error: adb exec-out uiautomator dump /dev/tty failed: Command failed: adb -s 3b402284 exec-out uiautomator dump /dev/tty
+
+
+       at ../../src/devices/phone-effects.ts:22
+
+      20 |   return new Promise((resolve, reject) => {
+      21 |     execFile(file, args, { timeout: CALL_CEILING_MS, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    > 22 |       if (error) reject(new Error(`${describe(error.killed === true)}: ${stderr || error.message}`));
+         |                         ^
+      23 |       else resolve(stdout);
+      24 |     });
+      25 |   });
+        at /Users/shyden/Developer/Repos/pd-73/src/devices/phone-effects.ts:22:25
+
+    Error: browserContext.close: Protocol error (Target.disposeBrowserContext): Failed to find context with id 8A405389B8954AFA0A51BC7AD6AF030C
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-cdp/error-context.md
+
+  1 failed
+    [android-cdp] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: android-cdp-3b402284 exit=130

@@ -4,7 +4,7 @@
     "target": "es2024",
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "lib": ["es2024"],
+    "lib": ["es2024", "dom"],
     "types": ["node"],
     "noEmit": true,
     "allowJs": true,
@@ -26,5 +26,5 @@
     "skipLibCheck": false
   },
   "include": ["**/*.ts", "**/*.js"],
-  "exclude": ["node_modules", "coverage"]
+  "exclude": ["node_modules", "coverage", "dist"]
 }

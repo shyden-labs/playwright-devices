@@ -16,6 +16,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { runIfEntry } from './cli.ts';
+import { trustedBin } from './trusted-bin.ts';
 
 export interface BoardItem {
   /** `null` for a draft card, which has no number. */
@@ -329,9 +330,8 @@ export function main(args: string[]): number {
   if (id === undefined || title === undefined) {
     throw new Error('usage: node scripts/board-progress.ts <board-node-id> "<board title>"');
   }
-  const out = execFileSync('gh', ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${QUERY}`, '-f', `id=${id}`], {
-    encoding: 'utf8',
-  });
+  const query = ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${QUERY}`, '-f', `id=${id}`];
+  const out = execFileSync(trustedBin('gh'), query, { encoding: 'utf8' });
   const pages = JSON.parse(out) as RawPage[];
   if (assertWholeRead(pages, title) === 0) {
     process.stdout.write(`${emptyBoardNote(title)}: no progress to report.\n`);
