@@ -45,6 +45,7 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
     querySelectorAll: () => body.children,
   };
   return {
+    isClosed: () => false,
     evaluate: <R, A>(fn: (arg: A) => R, arg: A) => {
       const g = globalThis as Record<string, unknown>;
       const before = { document: g.document, window: g.window, visualViewport: g.visualViewport };
@@ -180,6 +181,35 @@ describe('screenMapOf', () => {
     );
     expect(clock.now()).toBe(5_000);
     expect(log.at(-1)).toBe(`removed ${MARKER_LABEL}`);
+  });
+
+  it("leaves the marker to a page that closed mid-read, with no 'Target closed' from removing it (shyden-labs/playwright-devices#161)", async () => {
+    // Hands-On on the iPhone: a test timed out mid-tap, Playwright closed the page, and removing the marker failed
+    // with 'Target closed' on top of the timeout.
+    const log: string[] = [];
+    const open = fakePage(log);
+    let closed = false;
+    const page: MarkerPage = {
+      evaluate: (fn, arg) =>
+        closed ? Promise.reject(new Error('Target page, context or browser has been closed')) : open.evaluate(fn, arg),
+      isClosed: () => closed,
+    };
+    const reader = { rectOf: () => ((closed = true), Promise.resolve({ x: 0, y: 68, width: 100, height: 100 })) };
+
+    expect(await pointOf(screenMapOf(page, reader), box)).toEqual({ x: 64, y: 184 });
+    expect(log.filter((entry) => entry.startsWith('removed'))).toEqual([]);
+  });
+
+  it('still passes on a failure to remove the marker while the page is open', async () => {
+    const log: string[] = [];
+    const open = fakePage(log);
+    const page: MarkerPage = {
+      evaluate: (fn, arg) => (log.length > 0 ? Promise.reject(new Error('removal failed')) : open.evaluate(fn, arg)),
+      isClosed: () => false,
+    };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+
+    await expect(pointOf(screenMapOf(page, reader), box)).rejects.toThrow('removal failed');
   });
 
   it('removes the marker even when WebDriverAgent cannot find it, and passes the failure on', async () => {
