@@ -347,14 +347,31 @@ describe('realInputPage', () => {
     expect(calls).toEqual(['wda tap 20,412']);
   });
 
-  it('refuses, naming the target and where it stayed, when five finger drags never bring it into view, and taps nothing', async () => {
+  it('refuses at once, naming the target and where it stayed, when a finger drag no longer moves the page, and taps nothing (shyden-labs/playwright-devices#163)', async () => {
     const { calls, page } = build(UNDER_KEYBOARD, TABLET_VIEW);
 
     await expect(page.getByLabel('Colour').tap()).rejects.toThrow(
-      'cannot tap label=Colour: its centre stayed at page y 372.5, outside what shows (0 to 312), after 5 finger drags',
+      'cannot tap label=Colour: its centre stayed at page y 372.5, outside what shows (0 to 312): a finger drag no longer moves the page',
     );
-    expect(calls.filter((c) => c.startsWith('finger drag'))).toHaveLength(5);
+    expect(calls.filter((c) => c.startsWith('finger drag'))).toHaveLength(1);
     expect(calls.filter((c) => c.startsWith('wda tap'))).toEqual([]);
+  });
+
+  it('keeps dragging while each finger drag moves the page, however many it takes, then taps (shyden-labs/playwright-devices#163)', async () => {
+    const calls: string[] = [];
+    // Each drag brings the target 100 px up: from page y 2000 its centre shows after 17 drags (y 300, centre 310 of 312).
+    const box = () => ({ x: 0, y: 2000 - 100 * calls.filter((c) => c.startsWith('finger drag')).length, width: 40, height: 20 });
+    const page = realInputPage(fakePage(calls, box, TABLET_VIEW), {
+      input: fakeInput(calls),
+      toScreen,
+      baseURL: 'http://127.0.0.1:4173/',
+      clock: fakeClock(),
+    });
+
+    await page.getByRole('button').tap();
+
+    expect(calls.filter((c) => c.startsWith('finger drag'))).toHaveLength(17);
+    expect(calls.at(-1)).toBe('wda tap 20,410');
   });
 
   it('refuses, naming the last two reads, when the target never stops moving within 5 s', async () => {
