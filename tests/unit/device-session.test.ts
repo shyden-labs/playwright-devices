@@ -123,6 +123,24 @@ describe('iosSession', () => {
     expect(wda.steps).toEqual(['close']);
   });
 
+  it("clears Safari's banners once, before anything of a tap is read (shyden-labs/playwright-devices#161, shyden-labs/playwright-devices#170)", async () => {
+    const steps: string[] = [];
+    const wda = {
+      ...fakeWda(),
+      dismissSafariBanners: () => Promise.resolve(void steps.push('clear banners')).then(() => []),
+      tapAt: () => Promise.resolve(void steps.push('tap')),
+    };
+    // What shows, the marker's place and its removal: each a read of the page.
+    const shownPage = {
+      evaluate: () => Promise.resolve(void steps.push('read page')).then(() => ({ width: 400, height: 800, cssLeft: 0, cssTop: 0 })),
+    } as unknown as Page;
+    const session = iosSession({ page: shownPage, wda, baseURL: 'http://mac.local:4321', file });
+
+    await session.page.mouse.click(10, 20);
+
+    expect(steps).toEqual(['clear banners', 'read page', 'read page', 'read page', 'tap']);
+  });
+
   it('screenshots the device through WebDriverAgent', async () => {
     const session = iosSession({ page, wda: fakeWda(), baseURL: 'http://mac.local:4321', file });
     expect(await session.screenshot()).toEqual(Buffer.from('ios screen'));

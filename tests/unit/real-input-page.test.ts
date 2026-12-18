@@ -143,6 +143,58 @@ const UNDER_KEYBOARD = { x: 16, y: 351, width: 873, height: 43 };
 const TABLET_VIEW = { left: 0, top: 0, width: 1280, height: 312 };
 const SHOWING = { x: 16, y: 151, width: 873, height: 43 };
 
+/** A page whose input first clears what could cover it, as the iPhone clears Safari's banners, recording each clear. */
+function buildClearing(box?: Box | null | (() => Box | null), view = WHOLE_VIEW) {
+  const calls: string[] = [];
+  const page = realInputPage(fakePage(calls, box, view), {
+    input: fakeInput(calls),
+    readScreenMap: () => Promise.resolve(centreOnScreen),
+    beforeInput: () => Promise.resolve(void calls.push('clear banners')),
+    baseURL: 'http://127.0.0.1:4173/',
+    clock: fakeClock(),
+  });
+  return { calls, page };
+}
+
+describe('realInputPage beforeInput (shyden-labs/playwright-devices#161)', () => {
+  // Real iPhone Air on Hands-On's calendar: Safari's banners were checked 4 times a tap, 0.35 s each.
+  it('runs once before a tap, however many drags and screen reads the tap takes', async () => {
+    const { calls, page } = buildClearing(inTurn([UNDER_KEYBOARD, UNDER_KEYBOARD, { ...SHOWING, y: 171 }, SHOWING, SHOWING]), TABLET_VIEW);
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['clear banners', 'finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+  });
+
+  it('runs once before typing into a locator, which taps the field and then types', async () => {
+    const { calls, page } = buildClearing();
+
+    await page.getByLabel('Email').pressSequentially('ana@example.test');
+
+    expect(calls).toEqual(['clear banners', 'wda tap 25,140', 'wda type ana@example.test']);
+  });
+
+  it('runs once before each keyboard key, typing, mouse click and touchscreen tap', async () => {
+    const { calls, page } = buildClearing();
+
+    await page.keyboard.type('hi');
+    await page.keyboard.press('Enter');
+    await page.mouse.click(5, 6);
+    await page.touchscreen.tap(7, 8);
+
+    expect(calls).toEqual([
+      'clear banners',
+      'wda type hi',
+      'clear banners',
+      'wda key Enter',
+      'clear banners',
+      'wda tap 5,106',
+      'clear banners',
+      'wda tap 7,108',
+    ]);
+  });
+});
+
 describe('realInputPage', () => {
   it('opens a relative URL against the base URL, which this route ignores otherwise', async () => {
     const { calls, page } = build();
