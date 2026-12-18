@@ -36,9 +36,10 @@ it('packs dist/ with every file exports and bin name, from a checkout with no bu
   rmSync(archive);
   symlinkSync(join(repo, 'node_modules'), join(clean, 'node_modules'));
 
-  // Lifecycle scripts print to the same stdout, before npm's JSON, which starts on a line of its own with `[`.
+  // Lifecycle scripts print to the same stdout, before npm's JSON and with no newline (husky's "HUSKY=0 skip install"
+  // ran straight into it, measured 2026-12-18), so the JSON starts at its first `[` and newline.
   const output = run('npm', ['pack', '--dry-run', '--json'], clean);
-  const [packed] = JSON.parse(output.slice(output.search(/^\[/m))) as [{ files: { path: string }[] }];
+  const [packed] = JSON.parse(output.slice(output.indexOf('[\n'))) as [{ files: { path: string }[] }];
   const files = new Set(packed.files.map((file) => file.path));
   const manifest = JSON.parse(readFileSync(join(clean, 'package.json'), 'utf8')) as PackageJson;
   const named = [...Object.values(manifest.exports).flatMap((targets) => Object.values(targets)), ...Object.values(manifest.bin)].map(
