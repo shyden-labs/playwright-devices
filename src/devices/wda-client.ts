@@ -135,6 +135,11 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
 
   const created = (await call('POST', '/session', { capabilities: {} })) as { sessionId: string };
   const base = `/session/${created.sessionId}`;
+  // XCTest waits after each input for the app to go idle: a 0.3 s finger drag returned after 2.8 s on a plain page
+  // and 16 s on Hands-On's calendar, 1.06 s with both waits off (real iPhone Air, 2026-12-18,
+  // shyden-labs/playwright-devices#161). Appium XCUITest's documented settings; a moving page is waited for by
+  // the tap's own settling step instead.
+  await call('POST', `${base}/appium/settings`, { settings: { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 } });
 
   /**
    * The ids of the elements WebDriverAgent finds, none when nothing matches.

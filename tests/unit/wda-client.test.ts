@@ -560,6 +560,7 @@ describe('a look while the view changes', () => {
     const fetchFn = (input: string | URL | Request): Promise<Response> => {
       const path = new URL(input instanceof Request ? input.url : input).pathname;
       if (path === '/session') return Promise.resolve(Response.json({ value: { sessionId: 's1' } }));
+      if (path === '/session/s1/appium/settings') return Promise.resolve(Response.json({ value: {} }));
       return Promise.resolve(Response.json({ value: { error: 'invalid selector', message: 'bad predicate' } }, { status: 400 }));
     };
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn, clock: fakeClock() });
