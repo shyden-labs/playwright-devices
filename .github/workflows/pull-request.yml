@@ -50,22 +50,3 @@ jobs:
       pull-requests: write # turning auto-merge on
     uses: shyden-labs/repo-template/.github/workflows/dependabot-automerge.yml@b3d8e18d0eae3eca92ee9cd85f91d7c8020c6990 # v0.4.2
 
-  # TEMPORARY (shyden-labs/playwright-devices#146, repo-template's AC3 for shyden-labs/repo-template#403): one dry-run
-  # stage of the release on main's head for tag v0.4.0, with a stand-in sign-off context the real gate never accepts.
-  # Removed before this pull request merges.
-  release-dry-run:
-    permissions:
-      contents: read
-      checks: read
-      statuses: read
-      pull-requests: read
-      actions: read
-      id-token: write
-      attestations: write
-    uses: shyden-labs/repo-template/.github/workflows/release-library.yml@b3d8e18d0eae3eca92ee9cd85f91d7c8020c6990 # v0.4.2
-    with:
-      dry-run: true
-      sha: af23391f24446d0097d10e9147b7b6d97800510e
-      tag: v0.4.0
-      signoff-context: dry-run / stand-in-sign-off
-      signoff-app: playwright-devices-agent[bot]
