@@ -1,6 +1,15 @@
 import type { Locator, Page } from '@playwright/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hasFocus, readPlace, readView, realInputPage, type Place, type RealInput } from '../../src/devices/real-input-page.ts';
+import {
+  hasFocus,
+  readPlace,
+  readView,
+  realInputPage,
+  watchTouch,
+  type Place,
+  type RealInput,
+  type TouchWatch,
+} from '../../src/devices/real-input-page.ts';
 import type { Box } from '../../src/devices/screen-map.ts';
 import type { ScreenPoint, WdaClock } from '../../src/devices/wda-client.ts';
 
@@ -32,6 +41,8 @@ interface FakeState {
   checked: boolean;
   flips: boolean;
   focused: boolean;
+  /** What the page says of the tap's touch, read after read; unset, it landed on the target. */
+  touch?: () => Promise<TouchWatch>;
 }
 
 const UNTOUCHED = (): FakeState => ({ checked: false, flips: true, focused: false });
@@ -64,6 +75,9 @@ function fakeLocator(
       const now = boxNow();
       return Promise.resolve({ box: now, centreY: (now?.y ?? 0) + (now?.height ?? 0) / 2, view: viewNow() } satisfies Place);
     },
+    // The page's record of where the next touch lands.
+    evaluateHandle: () =>
+      Promise.resolve({ jsonValue: state.touch ?? (() => Promise.resolve<TouchWatch>({ landed: { hit: true, on: name } })) }),
     textContent: () => Promise.resolve(`text of ${name}`),
     click: () => {
       calls.push(`playwright click ${name}`);
@@ -436,6 +450,108 @@ describe('realInputPage', () => {
     await page.getByRole('button').tap();
 
     expect(calls).toEqual(['wda tap 120,330']);
+  });
+
+  describe('watchTouch, run in the page', () => {
+    /** An element in a window that keeps its listeners, so a touch can be sent to it. */
+    function inWindow() {
+      let listener: ((event: unknown) => void) | undefined;
+      const options: unknown[] = [];
+      const view = {
+        addEventListener: (type: string, listen: (event: unknown) => void, how: unknown) => {
+          options.push(type, how);
+          listener = listen;
+        },
+      };
+      const element = { ownerDocument: { defaultView: view } };
+      const touch = (...path: unknown[]) => listener?.({ composedPath: () => path });
+      return { element: element as unknown as Element, touch, options };
+    }
+    const node = (tagName: string, attributes: Record<string, string> = {}, more: object = {}) => ({
+      tagName,
+      getAttribute: (name: string) => attributes[name] ?? null,
+      ...more,
+    });
+
+    it('listens for the next touch alone, before the page can stop it, and never holds up scrolling', () => {
+      const { element, options } = inWindow();
+      expect(watchTouch(element)).toEqual({});
+      expect(options).toEqual(['touchstart', { capture: true, once: true, passive: true }]);
+    });
+
+    it('records a hit when the touch lands on the element or inside it', () => {
+      const { element, touch } = inWindow();
+      const watch = watchTouch(element);
+      touch(node('SPAN'), element);
+      expect(watch).toEqual({ landed: { hit: true, on: '<span>' } });
+    });
+
+    it("records a hit when the touch lands on the element's own label, which passes the tap on", () => {
+      const { element, touch } = inWindow();
+      const watch = watchTouch(element);
+      touch(node('SPAN'), node('LABEL', {}, { control: element }));
+      expect(watch.landed?.hit).toBe(true);
+    });
+
+    it('records a miss naming what the touch landed on', () => {
+      const { element, touch } = inWindow();
+      const watch = watchTouch(element);
+      touch(node('DIV', { id: 'banner', 'aria-label': 'Cookies' }), node('BODY'));
+      expect(watch).toEqual({ landed: { hit: false, on: '<div id="banner" aria-label="Cookies">' } });
+    });
+  });
+
+  describe('a tap whose touch does not reach its target (shyden-labs/playwright-devices#162)', () => {
+    const BUTTON = { x: 0, y: 0, width: 40, height: 20 };
+
+    it('fails at once naming what the touch landed on instead', async () => {
+      const touch = () => Promise.resolve<TouchWatch>({ landed: { hit: false, on: '<div id="banner">' } });
+      const { page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch });
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        'the tap on role=button at screen point (20, 110) landed on <div id="banner"> instead',
+      );
+      // Only the 100 ms the target was watched for before the tap.
+      expect(clock.now()).toBe(100);
+    });
+
+    it('fails, saying so, when the page sees no touch within 2 s', async () => {
+      const { calls, page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch: () => Promise.resolve<TouchWatch>({}) });
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        'the tap on role=button at screen point (20, 110) never reached the page: it saw no touch within 2000 ms, so something of the phone or its browser covers that point',
+      );
+      expect(clock.now()).toBe(2_100);
+      // Never tapped a second time.
+      expect(calls).toEqual(['wda tap 20,110']);
+    });
+
+    it('waits for a touch the page reports late', async () => {
+      const touch = inTurn([Promise.resolve<TouchWatch>({}), Promise.resolve<TouchWatch>({ landed: { hit: true, on: 'button' } })]);
+      const { calls, page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch });
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['wda tap 20,110']);
+      expect(clock.now()).toBeGreaterThan(0);
+    });
+
+    it('passes when the tap left the page: its record went with it', async () => {
+      const gone = () =>
+        Promise.reject(new Error('jsHandle.jsonValue: Execution context was destroyed, most likely because of a navigation'));
+      const { calls, page } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch: gone });
+
+      await page.getByRole('link').tap();
+
+      expect(calls).toEqual(['wda tap 20,110']);
+    });
+
+    it('fails with any other error of reading the record', async () => {
+      const closed = () => Promise.reject(new Error('jsHandle.jsonValue: Target page, context or browser has been closed'));
+      const { page } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch: closed });
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow('has been closed');
+    });
   });
 
   it('taps a target whose centre sits on the edge of what shows without dragging', async () => {
