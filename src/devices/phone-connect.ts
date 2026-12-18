@@ -47,6 +47,8 @@ export interface ConnectEffects {
   appendLine(file: string, line: string): Promise<void>;
   /** Answers what removes the screen dumps' folder when the run ends. */
   dumpCacheRemover(adb: Adb): Promise<() => Promise<void>>;
+  /** Whether something on this Mac accepts a connection at 127.0.0.1:`port`, where adb reverse sends the phone. */
+  answersOnLoopback(port: number): Promise<boolean>;
 }
 
 export interface Connection {
@@ -106,6 +108,27 @@ function cleanupRecorder(env: NodeJS.ProcessEnv, effects: ConnectEffects): (path
   return list === undefined || list === '' ? () => Promise.resolve() : (path) => effects.appendLine(list, path);
 }
 
+/**
+ * Chrome on Android refuses a page from the Mac's LAN address (net::ERR_LOCAL_NETWORK_PERMISSION_MISSING): only a
+ * secure context may ask for local network access, and every DevTools grant is refused for the LAN origin, measured
+ * on Chrome 159 (shyden-labs/playwright-devices#169). So the Android routes open the project's pages at
+ * `http://localhost:<port>` through `adb reverse`, the standard way a phone reaches a dev server on the computer,
+ * which also makes the page a secure context. The project's server answers on this Mac's loopback as well as the
+ * LAN address, as a server listening on every address does. `remove` takes the reverse away at disconnect.
+ */
+async function reverseToLocalhost(adb: Adb, baseURL: string): Promise<{ baseURL: string; remove: () => Promise<void> }> {
+  const url = new URL(baseURL);
+  const port = url.port === '' ? (url.protocol === 'https:' ? '443' : '80') : url.port;
+  await adb(['reverse', `tcp:${port}`, `tcp:${port}`]);
+  url.hostname = 'localhost';
+  return {
+    baseURL: url.href,
+    remove: async () => {
+      await adb(['reverse', '--remove', `tcp:${port}`]);
+    },
+  };
+}
+
 async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files: PhoneFiles, effects: ConnectEffects): Promise<Connection> {
   const adb = effects.adbFor(required(env, 'ANDROID_SERIAL', 'android'));
   const port = Number(env.ANDROID_CDP_PORT ?? DEFAULTS.ANDROID_CDP_PORT);
@@ -115,8 +138,9 @@ async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files:
   const [context] = browser.contexts();
   if (context === undefined) throw new Error('Chrome on the phone offered no browser context');
   const page = await context.newPage();
+  const local = await reverseToLocalhost(adb, baseURL);
   return {
-    session: await androidSession({ page, adb, baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
+    session: await androidSession({ page, adb, baseURL: local.baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
     disconnect: () =>
       thenAlways(
         () =>
@@ -127,7 +151,7 @@ async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files:
             },
             () => chrome.stop(),
           ),
-        removeDumpCache,
+        () => thenAlways(local.remove, removeDumpCache),
       ),
   };
 }
@@ -146,8 +170,9 @@ async function connectAndroidPlaywright(
   if (device === undefined) throw new Error(`Playwright lists no Android device ${serial}`);
   const context = await device.launchBrowser();
   const page = await context.newPage();
+  const local = await reverseToLocalhost(adb, baseURL);
   return {
-    session: await androidSession({ page, adb, baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
+    session: await androidSession({ page, adb, baseURL: local.baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
     disconnect: () =>
       thenAlways(
         async () => {
@@ -157,7 +182,11 @@ async function connectAndroidPlaywright(
         () =>
           thenAlways(
             () => effects.stopChromeAfterPlaywright(adb),
-            () => thenAlways(() => effects.removePlaywrightDriver(adb), removeDumpCache),
+            () =>
+              thenAlways(
+                () => effects.removePlaywrightDriver(adb),
+                () => thenAlways(local.remove, removeDumpCache),
+              ),
           ),
       ),
   };

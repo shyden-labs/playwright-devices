@@ -49,6 +49,7 @@ async function removeFromSimulator(udid: string, runnerId: string, file: string)
 }
 
 export const REAL_EFFECTS: ConnectEffects = {
+  answersOnLoopback: () => Promise.reject(new Error('not built yet (shyden-labs/playwright-devices#169)')),
   webkitOverCDP: (url) => webkit.connectOverCDP(url),
   chromiumOverCDP: (url) => chromium.connectOverCDP(url),
   androidDevices: () => _android.devices(),
