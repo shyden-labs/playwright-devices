@@ -18,7 +18,7 @@ afterAll(() => {
 
 /** Runs `command`, failing the test with its output when it does not exit 0. */
 function run(command: string, args: string[], cwd: string): string {
-  // HUSKY=0 (husky's documented switch): the clean copy has no .git, and husky's `prepare` would print into npm's JSON.
+  // HUSKY=0 (husky's documented switch): the clean copy has no .git for husky's `prepare` to install into.
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', env: { ...process.env, HUSKY: '0' } });
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} exited ${String(result.status)}: ${result.stderr}`);
   return result.stdout;
@@ -36,7 +36,9 @@ it('packs dist/ with every file exports and bin name, from a checkout with no bu
   rmSync(archive);
   symlinkSync(join(repo, 'node_modules'), join(clean, 'node_modules'));
 
-  const [packed] = JSON.parse(run('npm', ['pack', '--dry-run', '--json'], clean)) as [{ files: { path: string }[] }];
+  // Lifecycle scripts print to the same stdout, before npm's JSON, which starts on a line of its own with `[`.
+  const output = run('npm', ['pack', '--dry-run', '--json'], clean);
+  const [packed] = JSON.parse(output.slice(output.search(/^\[/m))) as [{ files: { path: string }[] }];
   const files = new Set(packed.files.map((file) => file.path));
   const manifest = JSON.parse(readFileSync(join(clean, 'package.json'), 'utf8')) as PackageJson;
   const named = [...Object.values(manifest.exports).flatMap((targets) => Object.values(targets)), ...Object.values(manifest.bin)].map(
