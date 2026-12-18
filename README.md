@@ -62,6 +62,8 @@ export default defineConfig({
 
 Make the phone projects with `phoneProjects()`: each one sets the `devicePage` option to the connected phone's page, so a phone run neither needs nor launches a desktop browser (shyden-labs/playwright-devices#157). A phone project written by hand would launch the config's desktop browser first.
 
+On Android, Chrome refuses a page from the Mac's LAN address unless the person allows local network access, which a run cannot do, so both Android routes open the project's pages at `http://localhost:<port>` through `adb reverse` and remove the reverse when the test ends (shyden-labs/playwright-devices#169). Serve the project on every address (`0.0.0.0`, as Vite's `--host` does), not only the LAN address: a server that does not answer on this Mac's loopback is refused by name before the phone is touched. The iPhone keeps the LAN address.
+
 A test takes `test` and `expect` from the same entry point:
 
 ```ts
