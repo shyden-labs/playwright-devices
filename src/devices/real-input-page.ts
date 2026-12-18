@@ -23,8 +23,10 @@ export interface RealInput {
   pressKey(key: string): Promise<void>;
 }
 
-/** Where an element's centre is, and what of the page shows, in the same page (client) coordinates. */
+/** Where an element is, and what of the page shows, in the same page (client) coordinates. */
 export interface Place {
+  /** The element's client rect, or null when it has none: hidden or detached. */
+  box: Box | null;
   centreY: number;
   view: { left: number; top: number; width: number; height: number };
 }
@@ -39,6 +41,9 @@ export function readPlace(element: Element): Place {
   const rect = element.getBoundingClientRect();
   const visual = window.visualViewport;
   return {
+    // Read here, not by Playwright's boundingBox: over Safari's inspector one boundingBox took 0.55 s, this 14 ms
+    // (shyden-labs/playwright-devices#161). An element with no client rects has no box, as boundingBox says.
+    box: element.getClientRects().length === 0 ? null : { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
     centreY: rect.top + rect.height / 2,
     view:
       visual === null
@@ -153,29 +158,26 @@ export function realInputPage(
     };
 
   /**
-   * The target's box once two reads in a row agree, both the box and where what shows sits: a keyboard or a
+   * The target's place once two reads in a row agree, both its box and where what shows sits: a keyboard or a
    * finger drag moves the page, and a drag can pan what shows on, as a fling, while the box stays put
    * (pixel_tablet emulator, run 45027508984: aimed mid-fling, the finger landed on Chrome's bar above the keyboard).
    */
-  async function settledBox(locator: Locator): Promise<Box> {
-    const read = async (): Promise<Box & { viewTop: number; viewLeft: number }> => {
-      const box = await locator.boundingBox();
+  async function settledPlace(locator: Locator): Promise<Place & { box: Box }> {
+    const read = async (): Promise<Place & { box: Box }> => {
+      const place = await locator.evaluate(readPlace);
+      const { box } = place;
       if (box === null) throw new Error(`cannot tap ${locator.toString()}: it has no box on the page (hidden or detached)`);
-      const { view } = await locator.evaluate(readPlace);
-      return { ...box, viewTop: view.top, viewLeft: view.left };
+      return { ...place, box };
     };
     const deadline = clock.now() + SETTLE_CEILING_MS;
     // Reads a poll apart: two back to back agree even mid-fling. Each step reads again until two agree.
-    const settle = async (previous: Box & { viewTop: number; viewLeft: number }): Promise<Box> => {
+    const settle = async (previous: Place & { box: Box }): Promise<Place & { box: Box }> => {
       await clock.sleep(SETTLE_POLL_MS);
       const current = await read();
-      if (JSON.stringify(current) === JSON.stringify(previous)) {
-        const { x, y, width, height } = current;
-        return { x, y, width, height };
-      }
+      if (JSON.stringify(current) === JSON.stringify(previous)) return current;
       if (clock.now() >= deadline) {
         throw new Error(
-          `cannot tap ${locator.toString()}: it did not stop moving within ${SETTLE_CEILING_MS} ms; last two boxes: ${JSON.stringify(previous)} then ${JSON.stringify(current)}`,
+          `cannot tap ${locator.toString()}: it did not stop moving within ${SETTLE_CEILING_MS} ms; last two places: ${JSON.stringify(previous)} then ${JSON.stringify(current)}`,
         );
       }
       return settle(current);
@@ -191,13 +193,12 @@ export function realInputPage(
    * target's centre shows: one under the keyboard cannot be touched where it is.
    */
   async function tap(locator: Locator): Promise<void> {
-    return tapFrom(locator, await settledBox(locator), 0, 0);
+    return tapFrom(locator, await settledPlace(locator), 0, 0);
   }
 
   /** One step of a tap: tap if the centre shows and held still while aimed, else aim again or drag once, and step again. */
-  async function tapFrom(locator: Locator, box: Box, aims: number, drags: number): Promise<void> {
-    const place = await locator.evaluate(readPlace);
-    const { centreY, view } = place;
+  async function tapFrom(locator: Locator, place: Place & { box: Box }, aims: number, drags: number): Promise<void> {
+    const { box, centreY, view } = place;
     const bottom = view.top + view.height;
     if (centreY >= view.top && centreY <= bottom) {
       const point = (await readScreenMap())(box);
@@ -210,7 +211,7 @@ export function realInputPage(
       if (aims + 1 === MAX_AIMS) {
         throw new Error(`cannot tap ${locator.toString()}: what shows moved while each of ${MAX_AIMS} taps was aimed`);
       }
-      return tapFrom(locator, await settledBox(locator), aims + 1, drags);
+      return tapFrom(locator, await settledPlace(locator), aims + 1, drags);
     }
     if (drags === MAX_DRAGS) {
       throw new Error(
@@ -226,7 +227,7 @@ export function realInputPage(
     const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
     const toScreen = await readScreenMap();
     await input.swipe(toScreen(pointBox(x, fromY)), toScreen(pointBox(x, toY)));
-    return tapFrom(locator, await settledBox(locator), aims, drags + 1);
+    return tapFrom(locator, await settledPlace(locator), aims, drags + 1);
   }
 
   /** Types into a field as a person does: one real tap on it, then the phone's own typing (shyden-labs/playwright-devices#67). */

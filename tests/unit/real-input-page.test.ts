@@ -49,21 +49,21 @@ function fakeLocator(
 ): Locator {
   const boxNow = typeof box === 'function' ? box : () => box;
   const viewNow = typeof view === 'function' ? view : () => view;
-  let last: Box | null = null;
   const locator: Record<string, unknown> = {
     toString: () => name,
     selector: name,
     boundingBox: () => {
       boundingBoxReads.push(name);
-      return Promise.resolve((last = boxNow()));
+      return Promise.resolve(boxNow());
     },
     // The place is read in the page; here it is the box last read, seen against `view`.
     isChecked: () => Promise.resolve(state.checked),
-    // Focus and the place are read in the page; here focus is the state's, the place the box last read, seen against `view`.
-    evaluate: (read: unknown) =>
-      Promise.resolve(
-        read === hasFocus ? state.focused : ({ centreY: (last?.y ?? 0) + (last?.height ?? 0) / 2, view: viewNow() } satisfies Place),
-      ),
+    // Focus and the place are read in the page; here focus is the state's, the place the box in turn, seen against `view`.
+    evaluate: (read: unknown) => {
+      if (read === hasFocus) return Promise.resolve(state.focused);
+      const now = boxNow();
+      return Promise.resolve({ box: now, centreY: (now?.y ?? 0) + (now?.height ?? 0) / 2, view: viewNow() } satisfies Place);
+    },
     textContent: () => Promise.resolve(`text of ${name}`),
     click: () => {
       calls.push(`playwright click ${name}`);
@@ -347,7 +347,10 @@ describe('realInputPage', () => {
   });
 
   it('names a real Playwright locator, which has no name of its own, by its description when it cannot tap it', async () => {
-    const bare = { boundingBox: () => Promise.resolve(null), toString: () => "locator('#gone')" };
+    const bare = {
+      evaluate: () => Promise.resolve({ box: null, centreY: 0, view: WHOLE_VIEW } satisfies Place),
+      toString: () => "locator('#gone')",
+    };
     const input: RealInput = {
       tapAt: () => Promise.resolve(),
       typeText: () => Promise.resolve(),
@@ -447,7 +450,7 @@ describe('realInputPage', () => {
     const { calls, page } = build(() => ({ x: 0, y: (y += 10), width: 40, height: 20 }));
 
     await expect(page.getByRole('button').tap()).rejects.toThrow(
-      /^cannot tap role=button: it did not stop moving within 5000 ms; last two boxes: \{"x":0,"y":\d+0,"width":40,"height":20,"viewTop":0,"viewLeft":0\} then \{"x":0,"y":\d+0,"width":40,"height":20,"viewTop":0,"viewLeft":0\}$/,
+      /^cannot tap role=button: it did not stop moving within 5000 ms; last two places: \{"box":\{"x":0,"y":\d+0,"width":40,"height":20\},"centreY":\d+,"view":\{[^}]+\}\} then \{"box":\{"x":0,"y":\d+0,"width":40,"height":20\},"centreY":\d+,"view":\{[^}]+\}\}$/,
     );
     expect(calls).toEqual([]);
   });
@@ -620,9 +623,16 @@ describe('readPlace', () => {
       innerWidth: 390,
       innerHeight: 580,
     });
-    const element = { getBoundingClientRect: () => ({ top: 257, height: 42 }) } as unknown as Element;
+    const element = {
+      getBoundingClientRect: () => ({ x: 8, y: 257, top: 257, width: 100, height: 42 }),
+      getClientRects: () => [{}],
+    } as unknown as Element;
 
-    expect(readPlace(element)).toEqual({ centreY: 278, view: { left: 4, top: 92, width: 382, height: 310.5 } });
+    expect(readPlace(element)).toEqual({
+      box: { x: 8, y: 257, width: 100, height: 42 },
+      centreY: 278,
+      view: { left: 4, top: 92, width: 382, height: 310.5 },
+    });
   });
 
   it("reads the top of what shows in the element's own frame on Safari, where a client rect is relative to what shows", () => {
@@ -635,15 +645,26 @@ describe('readPlace', () => {
       innerWidth: 402,
       innerHeight: 714,
     });
-    const element = { getBoundingClientRect: () => ({ top: 274.578125, height: 42 }) } as unknown as Element;
+    const element = {
+      getBoundingClientRect: () => ({ x: 16, y: 274.578125, top: 274.578125, width: 200, height: 42 }),
+      getClientRects: () => [{}],
+    } as unknown as Element;
 
-    expect(readPlace(element)).toEqual({ centreY: 295.578125, view: { left: 0, top: 0, width: 402, height: 411 } });
+    expect(readPlace(element)).toEqual({
+      box: { x: 16, y: 274.578125, width: 200, height: 42 },
+      centreY: 295.578125,
+      view: { left: 0, top: 0, width: 402, height: 411 },
+    });
   });
 
   it('falls back to the whole window where there is no visual viewport', () => {
     vi.stubGlobal('window', { visualViewport: null, innerWidth: 390, innerHeight: 580 });
-    const element = { getBoundingClientRect: () => ({ top: 10, height: 20 }) } as unknown as Element;
+    // A hidden element: no client rects, so no box.
+    const element = {
+      getBoundingClientRect: () => ({ x: 0, y: 10, top: 10, width: 0, height: 20 }),
+      getClientRects: () => [],
+    } as unknown as Element;
 
-    expect(readPlace(element)).toEqual({ centreY: 20, view: { left: 0, top: 0, width: 390, height: 580 } });
+    expect(readPlace(element)).toEqual({ box: null, centreY: 20, view: { left: 0, top: 0, width: 390, height: 580 } });
   });
 });
