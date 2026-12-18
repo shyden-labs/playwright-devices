@@ -23,6 +23,7 @@ export const MARKER_LABEL = 'playwright-devices screen marker';
 /** The part of Playwright's `Page` the marker needs. */
 export interface MarkerPage {
   evaluate<R, A>(fn: (arg: A) => R, arg: A): Promise<R>;
+  isClosed(): boolean;
 }
 
 /** Where the phone lists an element, by its accessibility label. */
@@ -109,11 +110,16 @@ export function screenMapOf(page: MarkerPage, reader: MarkerReader, clock: WdaCl
     const place = await page.evaluate(drawMarker, spec);
     try {
       const map = screenMap(place, await settledRect(reader, clock));
+      const toScreen = (box: Box) => map.centreOf(box);
+      // A page that closed mid-read, as when its test timed out, keeps nothing.
+      if (page.isClosed()) return toScreen;
       // Read once the marker has settled, so the map is kept against what shows once the page stopped moving.
-      kept = { shows: await page.evaluate(whatShows, undefined), toScreen: (box) => map.centreOf(box) };
-      return kept.toScreen;
+      kept = { shows: await page.evaluate(whatShows, undefined), toScreen };
+      return toScreen;
     } finally {
-      await page.evaluate(removeMarker, spec);
+      // The marker goes with a closed page: removing it there would only add 'Target closed' to the test's own
+      // failure (Hands-On on the iPhone, shyden-labs/playwright-devices#161).
+      if (!page.isClosed()) await page.evaluate(removeMarker, spec);
     }
   };
 }

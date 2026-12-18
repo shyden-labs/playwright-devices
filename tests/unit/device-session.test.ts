@@ -99,6 +99,7 @@ describe('iosSession', () => {
     };
     const shownPage = {
       evaluate: () => Promise.resolve(void steps.push('read page')).then(() => ({ width: 400, height: 800, cssLeft: 0, cssTop: 0 })),
+      isClosed: () => false,
     } as unknown as Page;
     const session = iosSession({ page: shownPage, wda, baseURL: 'http://mac.local:4321', file });
 
