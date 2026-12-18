@@ -122,18 +122,22 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
 }
 
 /** Screen point = page box centre, shifted down by a 100-point toolbar. */
-const toScreen = (box: Box) => Promise.resolve({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
+const centreOnScreen = (box: Box): ScreenPoint => ({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
+const toScreen = (box: Box) => Promise.resolve(centreOnScreen(box));
 
 function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState) {
   const calls: string[] = [];
+  /** Each read of where the page sits on the screen: one marker search on the iPhone, ~2 s on a large page. */
+  const screenReads: string[] = [];
   const clock = fakeClock();
   const page = realInputPage(fakePage(calls, box, view, state), {
     input: fakeInput(calls, state),
-    toScreen,
+    toScreen: (target: Box) => (screenReads.push('read'), toScreen(target)),
+    readScreenMap: () => (screenReads.push('read'), Promise.resolve(centreOnScreen)),
     baseURL: 'http://127.0.0.1:4173/',
     clock,
   });
-  return { calls, page, clock };
+  return { calls, page, clock, screenReads };
 }
 
 /** Colour on the pixel_tablet emulator with the keyboard up (run 44974365844): 351 to 394, below what shows. */
@@ -307,6 +311,19 @@ describe('realInputPage', () => {
 
     // From 75% to 25% of what shows, at its middle; the toolbar stand-in adds 100 to y.
     expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+  });
+
+  it('reads the screen once for a finger drag, mapping both its ends from that one read (shyden-labs/playwright-devices#161)', async () => {
+    // Real iPhone Air on Hands-On's calendar: each read searched a large accessibility tree, 1.95 s, 3 per tap.
+    const { calls, page, screenReads } = build(
+      inTurn([UNDER_KEYBOARD, UNDER_KEYBOARD, { ...SHOWING, y: 171 }, SHOWING, SHOWING]),
+      TABLET_VIEW,
+    );
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+    expect(screenReads).toHaveLength(2);
   });
 
   it('drags the page down by finger when the target is above what shows', async () => {
