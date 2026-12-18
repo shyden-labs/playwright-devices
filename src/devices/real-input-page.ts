@@ -81,18 +81,19 @@ export interface TouchWatch {
  */
 export function watchTouch(element: Element): TouchWatch {
   const watch: TouchWatch = {};
-  element.ownerDocument.defaultView?.addEventListener(
+  window.addEventListener(
     'touchstart',
     (event) => {
-      const path = event.composedPath() as (Element & { control?: Element | null })[];
-      const on = path[0];
+      // A dispatched event's path starts at the element it landed on.
+      const path = event.composedPath() as [Element, ...(Element & { control?: Element | null })[]];
+      const [on] = path;
       const named = (name: string): string => {
-        const value = on?.getAttribute(name);
+        const value = on.getAttribute(name);
         return value ? ` ${name}="${value}"` : '';
       };
       watch.landed = {
-        hit: path.some((node) => node === element || node.control === element),
-        on: `<${on?.tagName.toLowerCase() ?? 'unknown'}${named('id')}${named('aria-label')}>`,
+        hit: path.some((node) => node === element || ('control' in node && node.control === element)),
+        on: `<${on.tagName.toLowerCase()}${named('id')}${named('aria-label')}>`,
       };
     },
     { capture: true, once: true, passive: true },
@@ -283,7 +284,7 @@ export function realInputPage(
       try {
         ({ landed } = await watch.jsonValue());
       } catch (error) {
-        if (error instanceof Error && PAGE_LEFT.test(error.message)) return;
+        if (PAGE_LEFT.test(String(error))) return;
         throw error;
       }
       if (landed?.hit) return;
