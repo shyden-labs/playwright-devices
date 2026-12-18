@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 /**
  * Other projects install the package from npm (Shyden 2026-11-18 on shyden-labs/playwright-devices#16:
- * the registry, with trusted publishing); .github/workflows/publish.yml builds dist/ and publishes it.
+ * the registry, with trusted publishing).
  * These pin what projects import and run; installing a pack built that way was measured
  * (research/package/install-2026-11-18.txt, section 10).
  */

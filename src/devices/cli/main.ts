@@ -10,7 +10,7 @@
  * ~/Library/Caches/playwright-devices/wda, or PLAYWRIGHT_DEVICES_WDA_DIR.
  */
 import { homedir } from 'node:os';
-import { runIfEntry } from '../../../scripts/cli.ts';
+import { runIfEntry } from '../../entry.ts';
 import { NODE_SPAWNER } from './node-spawner.ts';
 import { setupIphone, type SetupOptions } from './setup.ts';
 import type { Spawner } from './spawner.ts';
