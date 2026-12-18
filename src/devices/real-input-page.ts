@@ -91,6 +91,12 @@ export interface RealInputPageOptions {
    * serves every point of one action, as a read can take seconds (shyden-labs/playwright-devices#161).
    */
   readScreenMap: () => Promise<(box: Box) => ScreenPoint>;
+  /**
+   * Runs once at the start of each input action, before anything of it is read: on the iPhone it clears Safari's
+   * banners, which can slide over the page (shyden-labs/playwright-devices#170). Once per action, not per read or
+   * drag: each check took 0.35 s on a large page (shyden-labs/playwright-devices#161).
+   */
+  beforeInput?: () => Promise<void>;
   /** Resolves relative URLs: Playwright gives the iOS route no context of its own to hold it. */
   baseURL: string;
   clock?: WdaClock;
@@ -134,7 +140,18 @@ function refuse(method: string): () => never {
   };
 }
 
-export function realInputPage(page: Page, { input, readScreenMap, baseURL, clock = realClock }: RealInputPageOptions): Page {
+export function realInputPage(
+  page: Page,
+  { input, readScreenMap, beforeInput = () => Promise.resolve(), baseURL, clock = realClock }: RealInputPageOptions,
+): Page {
+  /** One input action, after `beforeInput`. */
+  const action =
+    <A extends unknown[]>(body: (...args: A) => Promise<void>) =>
+    async (...args: A): Promise<void> => {
+      await beforeInput();
+      await body(...args);
+    };
+
   /**
    * The target's box once two reads in a row agree, both the box and where what shows sits: a keyboard or a
    * finger drag moves the page, and a drag can pan what shows on, as a fling, while the box stays put
@@ -243,12 +260,12 @@ export function realInputPage(page: Page, { input, readScreenMap, baseURL, clock
   function wrapLocator(locator: Locator): Locator {
     return new Proxy(locator, {
       get(target, prop, receiver) {
-        if (prop === 'tap' || prop === 'click') return () => tap(target);
-        if (prop === 'pressSequentially') return (text: string) => pressSequentially(target, text);
-        if (prop === 'check') return () => setChecked(target, true);
-        if (prop === 'uncheck') return () => setChecked(target, false);
-        if (prop === 'setChecked') return (checked: boolean) => setChecked(target, checked);
-        if (prop === 'press') return (key: string) => press(target, key);
+        if (prop === 'tap' || prop === 'click') return action(() => tap(target));
+        if (prop === 'pressSequentially') return action((text: string) => pressSequentially(target, text));
+        if (prop === 'check') return action(() => setChecked(target, true));
+        if (prop === 'uncheck') return action(() => setChecked(target, false));
+        if (prop === 'setChecked') return action((checked: boolean) => setChecked(target, checked));
+        if (prop === 'press') return action((key: string) => press(target, key));
         if (typeof prop === 'string' && UNROUTED_LOCATOR_INPUT.has(prop)) return refuse(prop);
         const value: unknown = Reflect.get(target, prop, receiver);
         if (typeof prop === 'string' && LOCATOR_MAKERS.has(prop)) {
@@ -263,8 +280,8 @@ export function realInputPage(page: Page, { input, readScreenMap, baseURL, clock
     {},
     {
       get: (_target, prop) => {
-        if (prop === 'type') return (text: string) => input.typeText(text);
-        if (prop === 'press') return (key: string) => input.pressKey(key);
+        if (prop === 'type') return action((text: string) => input.typeText(text));
+        if (prop === 'press') return action((key: string) => input.pressKey(key));
         return refuse(`keyboard.${String(prop)}`);
       },
     },
@@ -291,9 +308,9 @@ export function realInputPage(page: Page, { input, readScreenMap, baseURL, clock
     await tapPoint(x, y);
   }
 
-  const mouse = new Proxy({}, { get: (_target, prop) => (prop === 'click' ? click : refuse(`mouse.${String(prop)}`)) });
+  const mouse = new Proxy({}, { get: (_target, prop) => (prop === 'click' ? action(click) : refuse(`mouse.${String(prop)}`)) });
   // Playwright's touchscreen has only tap.
-  const touchscreen = { tap: tapPoint };
+  const touchscreen = { tap: action(tapPoint) };
 
   return new Proxy(page, {
     get(target, prop, receiver) {
