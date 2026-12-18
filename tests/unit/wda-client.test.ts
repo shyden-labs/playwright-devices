@@ -437,6 +437,38 @@ describe('tapIfShown', () => {
   });
 });
 
+describe('dismissSafariBanners (shyden-labs/playwright-devices#170)', () => {
+  /** WebDriverAgent listing Safari's banner button by its own id when `shown`. */
+  function screenWith(shown: boolean) {
+    return fakeWda({
+      ...session,
+      'POST /session/s1/elements': (call) => {
+        const { using, value } = call.body as { using: string; value: string };
+        return shown && using === 'accessibility id' && value === 'DismissAutoDarkModeBannerButton' ? [{ ELEMENT: 'el-banner' }] : [];
+      },
+      'POST /session/s1/element/el-banner/click': () => null,
+    });
+  }
+
+  it("taps Not Now on Safari's adaptive dark mode banner by Safari's own id, never a page label, and answers what it dismissed", async () => {
+    const wda = screenWith(true);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.dismissSafariBanners()).toEqual(['DismissAutoDarkModeBannerButton']);
+    expect(wda.calls.filter((c) => c.path.endsWith('/click')).map((c) => c.path)).toEqual(['/session/s1/element/el-banner/click']);
+  });
+
+  it('looks once, without waiting, and taps nothing when no banner shows', async () => {
+    const wda = screenWith(false);
+    const clock = fakeClock();
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock });
+
+    expect(await client.dismissSafariBanners()).toEqual([]);
+    expect(clock.now()).toBe(0);
+    expect(wda.calls.some((c) => c.path.endsWith('/click'))).toBe(false);
+  });
+});
+
 describe('tapCellIcon', () => {
   /** WebDriverAgent listing the Files grid as measured on the iPhone Air (2026-11-20), from the n-th look onwards. */
   function filesGrid(fromLook = 1) {

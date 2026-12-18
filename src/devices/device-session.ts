@@ -19,6 +19,8 @@ import { androidFingerScroll, iosFingerScroll, type Adb, type IosSwiper } from '
 import { screenPointsOf, type MarkerReader } from './screen-marker.ts';
 import { iosChooseFile, iosChooseOption, iosChoosePhoto, iosClosePicker, type FileInFiles, type NativeScreen } from './ios-native.ts';
 import { realInputPage, type RealInput } from './real-input-page.ts';
+import type { Box } from './screen-map.ts';
+import type { ScreenPoint } from './wda-client.ts';
 
 /** What the journey's fixtures hand the test. */
 export interface DeviceSession {
@@ -44,6 +46,17 @@ async function thenAlways(first: () => Promise<void>, last: () => Promise<void>)
 
 /** The WebDriverAgent client, as the iOS session uses it. */
 export type IosDevice = RealInput & MarkerReader & IosSwiper & NativeScreen & { screenshot(): Promise<Buffer>; close(): Promise<void> };
+
+/** What clearing Safari's banners needs of WebDriverAgent (shyden-labs/playwright-devices#170). */
+export type BannerClearer = RealInput & { dismissSafariBanners(): Promise<string[]> };
+
+/** Not built yet (shyden-labs/playwright-devices#170): hands both on unchanged until the tests have run red. */
+export function withSafariBannersCleared(
+  wda: BannerClearer,
+  toScreen: (box: Box) => Promise<ScreenPoint>,
+): { input: RealInput; toScreen: (box: Box) => Promise<ScreenPoint> } {
+  return { input: wda, toScreen };
+}
 
 export interface IosSessionOptions {
   /** Safari's one tab, reached through ios_webkit_debug_proxy. */

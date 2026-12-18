@@ -330,6 +330,11 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
       await waitFor(gone, NATIVE_CEILING_MS, `${predicate} was still on the screen after ${NATIVE_CEILING_MS} ms`);
     },
 
+    /** Not built yet (shyden-labs/playwright-devices#170): the tests come first. */
+    dismissSafariBanners(): Promise<string[]> {
+      return Promise.reject(new Error('not built yet (shyden-labs/playwright-devices#170)'));
+    },
+
     /** Looks once, without waiting, and taps the first of `labels` listed; answers it, or undefined when none showed. */
     async tapIfShown(labels: string[]): Promise<string | undefined> {
       const hit = await firstShown(labels);
