@@ -5,6 +5,9 @@
  */
 import { expect, test } from './journey-fixture.ts';
 
+/** One real tap's budget on a long page (shyden-labs/playwright-devices#161). */
+const TAP_BUDGET_MS = 5_000;
+
 test('a page is read, tapped, typed into and scrolled by real input', async ({
   page,
   nativeChoose,
@@ -87,5 +90,17 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
       await test.info().attach('page y as each finger landed', { body: `button at ${pageY}: ${touches}`, contentType: 'text/plain' });
     }
     await expect.soft(page.getByTestId('far-result')).toHaveText('Tapped far down');
+  });
+
+  // One tap on a 15 by 15 px target far down a long page with a large accessibility tree, as on Hands-On's calendar,
+  // where it took ~20 s on the iPhone (shyden-labs/playwright-devices#161). The budget: a few seconds, 5 s at most.
+  await test.step('tap a small target far down a long page within 5 s', async () => {
+    await page.goto('/journey.html?long');
+    await expect(page.getByRole('heading', { name: 'A year of days' })).toBeVisible();
+    const started = performance.now();
+    await page.getByRole('button', { name: 'Day 300', exact: true }).tap();
+    const took = Math.round(performance.now() - started);
+    await expect.soft(page.getByTestId('day-result')).toHaveText('Day 300');
+    expect.soft(took, `one tap took ${took} ms`).toBeLessThanOrEqual(TAP_BUDGET_MS);
   });
 });

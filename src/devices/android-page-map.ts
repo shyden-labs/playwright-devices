@@ -64,26 +64,27 @@ const SETTLE_CEILING_MS = 5_000;
 const SETTLE_POLL_MS = 100;
 
 /**
- * A `toScreen` for the Android page stand-in: the screen point at the centre
- * of a page box. The page's viewport and Chrome's page area are read until two
+ * A `readScreenMap` for the Android page stand-in: reads where the page sits
+ * on the screen once, then maps any number of page boxes to the screen points
+ * at their centres. The page's viewport and Chrome's page area are read until two
  * reads in a row agree: right after typing, the page still reported the old
  * viewport while the screen already showed the keyboard (measured 2026-11-20),
  * and a tap from that mix landed 1,127 pixels too high.
  */
-export function androidScreenPointsOf(
+export function androidScreenMapOf(
   page: ViewportPage,
   screen: PageAreaReader,
   clock: WdaClock = realClock,
-): (box: Box) => Promise<ScreenPoint> {
+): () => Promise<(box: Box) => ScreenPoint> {
   const read = async () => JSON.stringify({ viewport: await page.evaluate(readViewport), area: await screen.pageArea() });
-  return async (box) => {
+  return async () => {
     const deadline = clock.now() + SETTLE_CEILING_MS;
     // Each read waits for the one before: a recursive wait, not a loop.
-    const settle = async (previous: string): Promise<ScreenPoint> => {
+    const settle = async (previous: string): Promise<(box: Box) => ScreenPoint> => {
       const current = await read();
       if (current === previous) {
         const { viewport, area } = JSON.parse(current) as { viewport: PageViewport; area: ScreenRect };
-        return androidPagePoint(box, viewport, area);
+        return (box) => androidPagePoint(box, viewport, area);
       }
       if (clock.now() >= deadline) {
         throw new Error(`the page did not settle within ${SETTLE_CEILING_MS} ms; last two reads: ${previous} then ${current}`);
