@@ -48,6 +48,7 @@
     "lint": "eslint --max-warnings 0 .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "prepack": "npm run build",
     "prepare": "husky",
     "build": "tsc -p tsconfig.build.json",
     "postbuild": "node scripts/copy-phone-files.ts src/devices/phone-files dist/src/devices/phone-files",
