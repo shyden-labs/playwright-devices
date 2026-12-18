@@ -18,7 +18,8 @@ afterAll(() => {
 
 /** Runs `command`, failing the test with its output when it does not exit 0. */
 function run(command: string, args: string[], cwd: string): string {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8' });
+  // HUSKY=0 (husky's documented switch): the clean copy has no .git, and husky's `prepare` would print into npm's JSON.
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', env: { ...process.env, HUSKY: '0' } });
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} exited ${String(result.status)}: ${result.stderr}`);
   return result.stdout;
 }
