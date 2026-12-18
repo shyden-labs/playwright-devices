@@ -202,9 +202,15 @@ export async function androidChooseOption(screen: AndroidScreen, option: string)
   await screen.tapFirstShown([option]);
 }
 
-/** The chooser's Files, then the file (staged first with `stageAndroidFile`). */
+/**
+ * What the chooser calls its file browser: "Files" on the real phone, "Media picker" or "Photos & videos"
+ * on emulator builds (shyden-labs/playwright-devices#144; research round 19).
+ */
+const FILE_BROWSERS = ['Files', 'Media picker', 'Photos & videos'];
+
+/** The chooser's file browser, then the file (staged first with `stageAndroidFile`). */
 export async function androidChooseFile(screen: AndroidScreen, name: string): Promise<void> {
-  await screen.tapFirstShown(['Files']);
+  await screen.tapFirstShown(FILE_BROWSERS);
   await screen.tapFirstShown([name]);
 }
 
