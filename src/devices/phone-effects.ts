@@ -4,6 +4,7 @@
  */
 import { appendFile, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { createConnection } from 'node:net';
 import { basename } from 'node:path';
 import { _android, chromium, webkit } from '@playwright/test';
 import { removePlaywrightDriver, requireChromeDebugApp, startChromeCold, stopChromeAfterPlaywright } from './android-chrome-start.ts';
@@ -48,7 +49,27 @@ async function removeFromSimulator(udid: string, runnerId: string, file: string)
   await rm(`${container}/Documents/${basename(file)}`, { force: true });
 }
 
+/** A server on this Mac's loopback accepts at once; two seconds of silence is no server. */
+const LOOPBACK_CEILING_MS = 2000;
+
 export const REAL_EFFECTS: ConnectEffects = {
+  // A connect, then closed at once: whether the project's server answers where adb reverse sends the phone.
+  answersOnLoopback: (port) =>
+    new Promise((resolve) => {
+      const socket = createConnection({ host: '127.0.0.1', port });
+      socket
+        .once('connect', () => {
+          socket.destroy();
+          resolve(true);
+        })
+        .once('error', () => {
+          resolve(false);
+        })
+        .setTimeout(LOOPBACK_CEILING_MS, () => {
+          socket.destroy();
+          resolve(false);
+        });
+    }),
   webkitOverCDP: (url) => webkit.connectOverCDP(url),
   chromiumOverCDP: (url) => chromium.connectOverCDP(url),
   androidDevices: () => _android.devices(),

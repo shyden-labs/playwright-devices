@@ -14,7 +14,11 @@ vi.mock('../../src/devices/phone-effects.ts', () => ({ REAL_EFFECTS: 'real effec
 
 const phones = await import('../../src/devices/phones.ts');
 const { definitions } = phones.test as unknown as { definitions: Record<string, unknown> };
-const fixture = (name: string) => definitions[name] as Fixture;
+/** A fixture's function, whether registered bare or as `[fn, options]`. */
+const fixture = (name: string): Fixture => {
+  const definition = definitions[name];
+  return (Array.isArray(definition) ? definition[0] : definition) as Fixture;
+};
 
 /** A connected phone whose every step and teardown is recorded. */
 function connected(calls: string[]) {
@@ -148,15 +152,23 @@ async function handedBy(name: string, args: Record<string, unknown>, project = '
   return handed;
 }
 
-describe('the page fixture (shyden-labs/playwright-devices#68)', () => {
-  it("is the phone's page on a phone project", async () => {
-    expect(await handedBy('page', { page: 'desktop page', phoneConnection: { page: 'phone page' } })).toBe('phone page');
+describe('the page fixture (shyden-labs/playwright-devices#68, shyden-labs/playwright-devices#157)', () => {
+  it("is the device page, and never asks for Playwright's own page or context, which would launch a desktop browser", async () => {
+    expect(await handedBy('page', { devicePage: 'the device page' })).toBe('the device page');
+    expect(fixture('page').toString()).not.toMatch(/[{,]\s*(page|context)\s*[,}]/);
+  });
+});
+
+describe('the device page option (shyden-labs/playwright-devices#157)', () => {
+  it('is an option, so phoneProjects() can hand phone projects their own', () => {
+    expect((definitions.devicePage as [unknown, unknown])[1]).toEqual({ option: true });
   });
 
-  it("is Playwright's own page on a desktop project, a tap there being a real click", async () => {
+  it("is a new page of Playwright's own context on a desktop project, a tap there being a real click", async () => {
     const calls: string[] = [];
     const button = { click: () => Promise.resolve(void calls.push('click')) };
-    const page = (await handedBy('page', { page: { getByRole: () => button }, phoneConnection: undefined }, 'chromium')) as {
+    const context = { newPage: () => Promise.resolve({ getByRole: () => button }) };
+    const page = (await handedBy('devicePage', { context }, 'chromium')) as {
       getByRole: (role: string) => { tap: () => Promise<void> };
     };
 

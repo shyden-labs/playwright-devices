@@ -19,6 +19,8 @@ import { androidFingerScroll, iosFingerScroll, type Adb, type IosSwiper } from '
 import { screenPointsOf, type MarkerReader } from './screen-marker.ts';
 import { iosChooseFile, iosChooseOption, iosChoosePhoto, iosClosePicker, type FileInFiles, type NativeScreen } from './ios-native.ts';
 import { realInputPage, type RealInput } from './real-input-page.ts';
+import type { Box } from './screen-map.ts';
+import type { ScreenPoint } from './wda-client.ts';
 
 /** What the journey's fixtures hand the test. */
 export interface DeviceSession {
@@ -43,7 +45,34 @@ async function thenAlways(first: () => Promise<void>, last: () => Promise<void>)
 }
 
 /** The WebDriverAgent client, as the iOS session uses it. */
-export type IosDevice = RealInput & MarkerReader & IosSwiper & NativeScreen & { screenshot(): Promise<Buffer>; close(): Promise<void> };
+export type IosDevice = BannerClearer & MarkerReader & IosSwiper & NativeScreen & { screenshot(): Promise<Buffer>; close(): Promise<void> };
+
+/** What clearing Safari's banners needs of WebDriverAgent (shyden-labs/playwright-devices#170). */
+export type BannerClearer = RealInput & { dismissSafariBanners(): Promise<string[]> };
+
+/**
+ * Clears Safari's banners before each real input on the iPhone: before a tap's screen point is read (the tap
+ * itself then lands where the point was read), and before typing, a key or a swipe. Safari slid a banner over the
+ * page a few seconds after it loaded and the journey's typing failed (shyden-labs/playwright-devices#170).
+ */
+export function withSafariBannersCleared(
+  wda: BannerClearer,
+  toScreen: (box: Box) => Promise<ScreenPoint>,
+): { input: RealInput; toScreen: (box: Box) => Promise<ScreenPoint> } {
+  const cleared = async <T>(action: () => Promise<T>): Promise<T> => {
+    await wda.dismissSafariBanners();
+    return action();
+  };
+  return {
+    input: {
+      tapAt: (point) => wda.tapAt(point),
+      typeText: (text) => cleared(() => wda.typeText(text)),
+      pressKey: (key) => cleared(() => wda.pressKey(key)),
+      swipe: (from, to) => cleared(() => wda.swipe(from, to)),
+    },
+    toScreen: (box) => cleared(() => toScreen(box)),
+  };
+}
 
 export interface IosSessionOptions {
   /** Safari's one tab, reached through ios_webkit_debug_proxy. */
@@ -55,8 +84,9 @@ export interface IosSessionOptions {
 }
 
 export function iosSession({ page, wda, baseURL, file }: IosSessionOptions): DeviceSession {
+  const { input, toScreen } = withSafariBannersCleared(wda, screenPointsOf(page, wda));
   return {
-    page: realInputPage(page, { input: wda, toScreen: screenPointsOf(page, wda), baseURL }),
+    page: realInputPage(page, { input, toScreen, baseURL }),
     nativeChoose: (option) => iosChooseOption(wda, option),
     nativeChooseFile: () => iosChooseFile(wda, file),
     nativeChoosePhoto: () => iosChoosePhoto(wda),
