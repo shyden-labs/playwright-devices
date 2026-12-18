@@ -11,6 +11,10 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+    # Set, not guessed from recent commits: a title without it fails pr-title (shyden-labs/playwright-devices#184).
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
     # No typescript-eslint release accepts these yet, and trying one fails the whole run. Remove this
     # when one does (shyden-labs/repo-template#127); tests/unit/supply-chain.test.ts goes red then.
     ignore:
@@ -48,6 +52,10 @@ updates:
     directories: ['/', '/.github/actions/*']
     schedule:
       interval: 'weekly'
+    # Set, not guessed from recent commits: a title without it fails pr-title (shyden-labs/playwright-devices#184).
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
@@ -80,6 +88,10 @@ updates:
     directory: '/docker/node'
     schedule:
       interval: 'weekly'
+    # Set, not guessed from recent commits: a title without it fails pr-title (shyden-labs/playwright-devices#184).
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
     ignore:
       - dependency-name: 'node'
         update-types:
