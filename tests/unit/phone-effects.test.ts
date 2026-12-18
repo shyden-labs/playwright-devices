@@ -18,6 +18,25 @@ const chromeStart = {
   removePlaywrightDriver: vi.fn(() => Promise.resolve()),
 };
 vi.mock('../../src/devices/android-chrome-start.ts', () => chromeStart);
+/** A socket whose connect or error the test sets off, recording whether it was closed (shyden-labs/playwright-devices#169). */
+const socket = { handlers: {} as Record<string, () => void>, destroy: vi.fn(), setTimeout: vi.fn() };
+const createConnection = vi.fn(() => {
+  socket.handlers = {};
+  const fake = {
+    once: (event: string, handler: () => void) => {
+      socket.handlers[event] = handler;
+      return fake;
+    },
+    setTimeout: (ms: number, handler: () => void) => {
+      socket.setTimeout(ms);
+      socket.handlers.timeout = handler;
+      return fake;
+    },
+    destroy: socket.destroy,
+  };
+  return fake;
+});
+vi.mock('node:net', () => ({ createConnection }));
 
 const { REAL_EFFECTS } = await import('../../src/devices/phone-effects.ts');
 
@@ -41,6 +60,26 @@ describe('REAL_EFFECTS', () => {
     expect(await REAL_EFFECTS.chromiumOverCDP('http://127.0.0.1:9230')).toBe('chrome');
     expect(chromium.connectOverCDP).toHaveBeenCalledWith('http://127.0.0.1:9230');
     expect(await REAL_EFFECTS.androidDevices()).toEqual(['phone']);
+  });
+
+  it("says the Mac's loopback answers on a port when a connection there is accepted, and closes it (shyden-labs/playwright-devices#169)", async () => {
+    socket.destroy.mockReset();
+    const answer = REAL_EFFECTS.answersOnLoopback(4173);
+    expect(createConnection).toHaveBeenLastCalledWith({ host: '127.0.0.1', port: 4173 });
+    socket.handlers.connect?.();
+    await expect(answer).resolves.toBe(true);
+    expect(socket.destroy).toHaveBeenCalled();
+  });
+
+  it('says it does not when the connection is refused or does not answer within 2 s', async () => {
+    const refused = REAL_EFFECTS.answersOnLoopback(4173);
+    socket.handlers.error?.();
+    await expect(refused).resolves.toBe(false);
+
+    const silent = REAL_EFFECTS.answersOnLoopback(4173);
+    expect(socket.setTimeout).toHaveBeenLastCalledWith(2000);
+    socket.handlers.timeout?.();
+    await expect(silent).resolves.toBe(false);
   });
 
   it('connects WebDriverAgent at the URL given', async () => {

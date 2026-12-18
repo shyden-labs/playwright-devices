@@ -62,6 +62,8 @@ export default defineConfig({
 
 Make the phone projects with `phoneProjects()`: each one sets the `devicePage` option to the connected phone's page, so a phone run neither needs nor launches a desktop browser (shyden-labs/playwright-devices#157). A phone project written by hand would launch the config's desktop browser first.
 
+On Android, Chrome refuses a page from a private LAN address (such as `lanBaseURL()`'s) unless the person allows local network access, which a run cannot do. So when `baseURL` is one, both Android routes open the project's pages at `http://localhost:<port>` through `adb reverse`, and remove the reverse when the test ends (shyden-labs/playwright-devices#169). Serve the project on every address (`0.0.0.0`, as Vite's `--host` does), not only the LAN address: a server that does not answer on this Mac's loopback is refused by name before the phone is touched. Any other `baseURL`, such as a made-up origin served through `page.route`, is left as it is. The iPhone keeps the LAN address.
+
 On the iPhone, Safari can slide a banner over the page a few seconds after it loads (its "Try Adaptive Dark Mode" offer), which takes a tap or the keyboard. Before each real tap, key or swipe the run answers it the way a person would, with its "Not Now" button, found by Safari's own id, never a page label (shyden-labs/playwright-devices#170).
 
 A test takes `test` and `expect` from the same entry point:
