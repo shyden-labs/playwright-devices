@@ -36,6 +36,20 @@
       #below {
         height: 300vh;
       }
+      /* A year of 15 by 15 px days, as Hands-On's calendar draws them (shyden-labs/playwright-devices#161). */
+      #days {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, 15px);
+        gap: 3px;
+      }
+      #days button {
+        width: 15px;
+        height: 15px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: rgb(46, 125, 50);
+      }
     </style>
   </head>
   <body>
@@ -81,6 +95,11 @@
     <output data-testid="photo-result"></output>
 
     <output data-testid="scroll-result"></output>
+    <section id="long" hidden>
+      <h2>A year of days</h2>
+      <div id="days"></div>
+      <output data-testid="day-result"></output>
+    </section>
     <div id="below"></div>
 
     <script>
@@ -99,6 +118,19 @@
       document.getElementById('colour').addEventListener('change', (event) => show('colour-result', event.target.value));
       document.getElementById('file').addEventListener('change', (event) => show('file-result', event.target.files[0]?.name ?? ''));
       document.getElementById('photo').addEventListener('change', (event) => show('photo-result', event.target.files[0]?.type ?? ''));
+      // Opened with ?long, the page also shows a year of small day buttons below the fields: a long page with a large
+      // accessibility tree, where Hands-On measured one tap at ~20 s (shyden-labs/playwright-devices#161).
+      if (new URLSearchParams(location.search).has('long')) {
+        const days = document.getElementById('days');
+        for (let day = 1; day <= 365; day += 1) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.setAttribute('aria-label', `Day ${day}`);
+          button.addEventListener('click', () => show('day-result', `Day ${day}`));
+          days.append(button);
+        }
+        document.getElementById('long').hidden = false;
+      }
       addEventListener('scroll', () => {
         if (scrollY > 0) show('scroll-result', 'Scrolled');
       });
