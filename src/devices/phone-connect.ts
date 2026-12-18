@@ -106,17 +106,6 @@ function cleanupRecorder(env: NodeJS.ProcessEnv, effects: ConnectEffects): (path
   return list === undefined || list === '' ? () => Promise.resolve() : (path) => effects.appendLine(list, path);
 }
 
-/**
- * Chrome asks a person before a page loads from a private address (Local Network Access), and a run cannot
- * answer that prompt: `page.goto` failed with net::ERR_LOCAL_NETWORK_PERMISSION_MISSING on the real phone
- * (shyden-labs/playwright-devices#169). The project's own origin is granted the permission through Chrome's
- * DevTools, the path Playwright's `grantPermissions` takes, before the page opens; disconnect clears it.
- */
-async function openWithLocalNetwork(context: BrowserContext, baseURL: string): Promise<Page> {
-  await context.grantPermissions(['local-network-access'], { origin: new URL(baseURL).origin });
-  return context.newPage();
-}
-
 async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files: PhoneFiles, effects: ConnectEffects): Promise<Connection> {
   const adb = effects.adbFor(required(env, 'ANDROID_SERIAL', 'android'));
   const port = Number(env.ANDROID_CDP_PORT ?? DEFAULTS.ANDROID_CDP_PORT);
@@ -125,7 +114,7 @@ async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files:
   const browser = await effects.chromiumOverCDP(`http://127.0.0.1:${port}`);
   const [context] = browser.contexts();
   if (context === undefined) throw new Error('Chrome on the phone offered no browser context');
-  const page = await openWithLocalNetwork(context, baseURL);
+  const page = await context.newPage();
   return {
     session: await androidSession({ page, adb, baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
     disconnect: () =>
@@ -134,7 +123,6 @@ async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files:
           thenAlways(
             async () => {
               await page.close();
-              await context.clearPermissions();
               await browser.close();
             },
             () => chrome.stop(),
@@ -157,13 +145,12 @@ async function connectAndroidPlaywright(
   const device = (await effects.androidDevices()).find((found) => found.serial() === serial);
   if (device === undefined) throw new Error(`Playwright lists no Android device ${serial}`);
   const context = await device.launchBrowser();
-  const page = await openWithLocalNetwork(context, baseURL);
+  const page = await context.newPage();
   return {
     session: await androidSession({ page, adb, baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
     disconnect: () =>
       thenAlways(
         async () => {
-          await context.clearPermissions();
           await context.close();
           await device.close();
         },
