@@ -1,0 +1,113 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (21.0s)
+
+
+  1) [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input › type 
+
+    Error: the on-screen keyboard did not show within 15000 ms; no keys were sent
+
+       at ../../src/devices/wda-client.ts:126
+
+      124 |     const look = async (): Promise<void> => {
+      125 |       if (await ready()) return;
+    > 126 |       if (clock.now() >= deadline) throw new Error(failure);
+          |                                          ^
+      127 |       await clock.sleep(POLL_MS);
+      128 |       await look();
+      129 |     };
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:126:42)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at look (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:128:7)
+        at waitFor (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:130:5)
+        at Object.typeText (/Users/shyden/Developer/Repos/playwright-devices/src/devices/wda-client.ts:197:7)
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:27:5
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:25:3
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-iphone/error-context.md
+
+  1 failed
+    [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: iphone-00008150-000954D90A20401C exit=1
