@@ -34,8 +34,23 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
   };
   const newPage = fakePage(closes.page);
   const safari = { contexts: () => [{ pages: () => [tab] }], close: closes.safari } as unknown as Browser;
-  const chrome = { contexts: () => [{ newPage: () => Promise.resolve(newPage) }], close: closes.chrome } as unknown as Browser;
-  const context = { newPage: () => Promise.resolve(newPage), close: closes.context } as unknown as BrowserContext;
+  // Each Android context records the permission steps and the page it opens, in order (shyden-labs/playwright-devices#169).
+  const permissions = (route: string) => ({
+    grantPermissions: (names: string[], options: { origin: string }) => {
+      calls.push(`${route} grant ${names.join(',')} to ${options.origin}`);
+      return Promise.resolve();
+    },
+    clearPermissions: () => {
+      calls.push(`${route} clear permissions`);
+      return Promise.resolve();
+    },
+    newPage: () => {
+      calls.push(`${route} new page`);
+      return Promise.resolve(newPage);
+    },
+  });
+  const chrome = { contexts: () => [permissions('cdp')], close: closes.chrome } as unknown as Browser;
+  const context = { ...permissions('playwright'), close: closes.context } as unknown as BrowserContext;
   const device = { serial: () => 'S', launchBrowser: () => Promise.resolve(context), close: closes.device };
   const effects: ConnectEffects = {
     webkitOverCDP: (url) => {
@@ -232,6 +247,17 @@ describe('connectPhone on Android over CDP', () => {
     expect(calls.filter((call) => call.startsWith('append'))).toEqual([]);
   });
 
+  it("grants Chrome's local network access to the project's own origin before opening the page, and clears it on disconnect (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    const connection = await connectPhone('android-cdp', env, BASE, files, effects);
+    const opened = calls.filter((call) => call.startsWith('cdp '));
+    expect(opened).toEqual([`cdp grant local-network-access to ${new URL(BASE).origin}`, 'cdp new page']);
+
+    await connection.disconnect();
+    expect(calls.filter((call) => call.startsWith('cdp ')).slice(-1)).toEqual(['cdp clear permissions']);
+  });
+
   it('uses the CDP port the environment names', async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
@@ -285,6 +311,19 @@ describe("connectPhone on Android through Playwright's own support", () => {
     expect(closes.context).toHaveBeenCalledOnce();
     expect(closes.device).toHaveBeenCalledOnce();
     expect(calls.slice(-3)).toEqual(['stop chrome after playwright', 'remove playwright driver', 'remove dump cache']);
+  });
+
+  it("grants Chrome's local network access to the project's own origin before opening the page, and clears it on disconnect (shyden-labs/playwright-devices#169)", async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    const connection = await connectPhone('android-playwright', env, BASE, files, effects);
+    expect(calls.filter((call) => call.startsWith('playwright '))).toEqual([
+      `playwright grant local-network-access to ${new URL(BASE).origin}`,
+      'playwright new page',
+    ]);
+
+    await connection.disconnect();
+    expect(calls.filter((call) => call.startsWith('playwright ')).slice(-1)).toEqual(['playwright clear permissions']);
   });
 
   it("removes Playwright's driver apps from the phone even when closing the browser fails", async () => {
