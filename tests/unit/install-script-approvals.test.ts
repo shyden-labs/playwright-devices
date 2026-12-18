@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { yamlLinesWithoutComments } from './source-text.ts';
-import { withoutSmokeExemption } from './post-publish-smoke-exemption.ts';
 
 /**
  * No workflow approves a dependency's install script past package.json's
@@ -107,16 +106,14 @@ describe('no workflow approves an install script past allowScripts', () => {
       'dependabot.yml',
       'workflows/check-release-cut.yml',
       'workflows/ci.yml',
-      'workflows/publish.yml',
       'workflows/sonarcloud.yml',
     ]);
   });
 
   it.each(files)('%s approves no install script, read to its last line', (file) => {
     const text = readFileSync(`${GITHUB}/${file}`, 'utf8');
-    // The post-publish smoke job alone installs the version from the tag (Shyden, 2026-12-06, shyden-labs/playwright-devices#114).
     const { read, findings } = approvals(file, text);
-    expect({ read, findings: withoutSmokeExemption(findings) }).toEqual({ read: text.split('\n').length, findings: [] });
+    expect({ read, findings }).toEqual({ read: text.split('\n').length, findings: [] });
   });
 });
 
