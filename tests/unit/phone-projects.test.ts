@@ -3,8 +3,7 @@ import { PHONE_PROJECTS, phoneGroup, phoneProjects, routeOfProject, targetOfProj
 
 type PhoneFixture = (args: object, use: (value: unknown) => Promise<void>) => Promise<void>;
 interface PhoneUse {
-  page: PhoneFixture;
-  session: PhoneFixture;
+  devicePage: PhoneFixture;
 }
 
 describe('phoneProjects', () => {
@@ -15,22 +14,20 @@ describe('phoneProjects', () => {
     expect(PHONE_PROJECTS).toEqual(['iphone', 'android-cdp', 'android-playwright']);
   });
 
-  it('gives each phone project a page and session from the phone alone, so no desktop browser launches (shyden-labs/playwright-devices#157)', async () => {
+  it("gives each phone project the phone's page alone, so no desktop browser launches (shyden-labs/playwright-devices#157)", async () => {
     const phone = { page: 'phone page' };
     for (const project of phoneProjects()) {
-      const use = project.use as PhoneUse;
-      const handed: unknown[] = [];
-      await use.page({ phoneConnection: phone }, (value) => Promise.resolve(void handed.push(value)));
-      await use.session({ phoneConnection: phone }, (value) => Promise.resolve(void handed.push(value)));
-      expect(handed).toEqual(['phone page', phone]);
-      expect(use.page.toString()).not.toMatch(/\{\s*page\b|[,{]\s*page\s*[,}]/);
-      expect(use.session.toString()).not.toMatch(/[,{]\s*page\s*[,}]/);
+      const use = project.use as unknown as PhoneUse;
+      let handed: unknown;
+      await use.devicePage({ phoneConnection: phone }, (value) => Promise.resolve(void (handed = value)));
+      expect(handed).toBe('phone page');
+      expect(use.devicePage.toString()).not.toMatch(/[{,]\s*(page|context)\s*[,}]/);
     }
   });
 
-  it('refuses a phone fixture with no phone connected, naming the cause', async () => {
-    const use = phoneProjects(['iphone'])[0]?.use as PhoneUse;
-    await expect(use.page({ phoneConnection: undefined }, () => Promise.resolve())).rejects.toThrow(
+  it('refuses a device page with no phone connected, naming the project', async () => {
+    const use = phoneProjects(['iphone'])[0]?.use as unknown as PhoneUse;
+    await expect(use.devicePage({ phoneConnection: undefined }, () => Promise.resolve())).rejects.toThrow(
       'no phone is connected on project iphone',
     );
   });
