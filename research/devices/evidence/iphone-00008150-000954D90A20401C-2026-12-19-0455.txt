@@ -1,0 +1,58 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (1.3m)
+
+
+  1) [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  getByTestId('typed-result')
+    Expected: "Hello, Ana"
+    Received: "Hello, An"
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "soft toHaveText" getByTestId('typed-result') with timeout 30000ms
+      - waiting for getByTestId('typed-result')
+        63 × locator resolved to <output data-testid="typed-result">Hello, An</output>
+           - unexpected value "Hello, An"
+
+
+      26 |     await page.getByLabel('Name').tap();
+      27 |     await page.keyboard.type('Ana');
+    > 28 |     await expect.soft(page.getByTestId('typed-result')).toHaveText('Hello, Ana');
+         |                                                         ^
+      29 |   });
+      30 |
+      31 |   // shyden-labs/playwright-devices#67: the rest of Playwright's text, checkbox and key input, routed to the phone's own.
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:28:57
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:25:3
+
+    Error: cannot tap getByRole('button', { name: 'Far down', exact: true }): its centre stayed at page y 17935.984375, outside what shows (0 to 786), after 5 finger drags
+
+       at ../../src/devices/real-input-page.ts:258
+
+      256 |     }
+      257 |     if (drags === MAX_DRAGS) {
+    > 258 |       throw new Error(
+          |             ^
+      259 |         `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}), after ${MAX_DRAGS} finger drags`,
+      260 |       );
+      261 |     }
+        at tapFrom (/Users/shyden/Developer/Repos/playwright-devices/src/devices/real-input-page.ts:258:13)
+        at tapFrom (/Users/shyden/Developer/Repos/playwright-devices/src/devices/real-input-page.ts:271:12)
+        at Proxy.<anonymous> (/Users/shyden/Developer/Repos/playwright-devices/src/devices/real-input-page.ts:196:7)
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:84:7
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:77:3
+
+    attachment #1: page y as each finger landed (text/plain) ───────────────────────────────────────
+    button at 22069: 0 798 1635 2475 3321
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-iphone/error-context.md
+
+  1 failed
+    [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: iphone-00008150-000954D90A20401C exit=1

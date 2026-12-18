@@ -110,12 +110,6 @@ const TOUCH_POLL_MS = 50;
 /** Playwright's error for a record whose page is gone: the tap followed a link, say. */
 const PAGE_LEFT = /Execution context was destroyed/;
 
-/**
- * Finger drags allowed to bring a target into view. A field under the keyboard
- * on the pixel_tablet emulator sat 60 CSS px below what showed (run 44974365844).
- */
-const MAX_DRAGS = 5;
-
 /** Aims allowed while what shows keeps moving between the check that the target shows and the aim. */
 const MAX_AIMS = 5;
 
@@ -233,11 +227,15 @@ export function realInputPage(
    * target's centre shows: one under the keyboard cannot be touched where it is.
    */
   async function tap(locator: Locator): Promise<void> {
-    return tapFrom(locator, await settledPlace(locator), 0, 0);
+    return tapFrom(locator, await settledPlace(locator), 0, undefined);
   }
 
-  /** One step of a tap: tap if the centre shows and held still while aimed, else aim again or drag once, and step again. */
-  async function tapFrom(locator: Locator, place: Place & { box: Box }, aims: number, drags: number): Promise<void> {
+  /**
+   * One step of a tap: tap if the centre shows and held still while aimed, else aim again or drag once, and step
+   * again. `draggedFrom` is where the centre was before the last drag: dragging goes on while each drag moves the
+   * page, however long it is, and stops, naming the target, when one no longer does (shyden-labs/playwright-devices#163).
+   */
+  async function tapFrom(locator: Locator, place: Place & { box: Box }, aims: number, draggedFrom: number | undefined): Promise<void> {
     const { box, centreY, view } = place;
     const bottom = view.top + view.height;
     if (centreY >= view.top && centreY <= bottom) {
@@ -253,11 +251,11 @@ export function realInputPage(
       if (aims + 1 === MAX_AIMS) {
         throw new Error(`cannot tap ${locator.toString()}: what shows moved while each of ${MAX_AIMS} taps was aimed`);
       }
-      return tapFrom(locator, await settledPlace(locator), aims + 1, drags);
+      return tapFrom(locator, await settledPlace(locator), aims + 1, draggedFrom);
     }
-    if (drags === MAX_DRAGS) {
+    if (draggedFrom === centreY) {
       throw new Error(
-        `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}), after ${MAX_DRAGS} finger drags`,
+        `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}): a finger drag no longer moves the page`,
       );
     }
     // Relative to what shows, as the screen map takes boxes: aimed from the page's own top, each drag after
@@ -269,7 +267,7 @@ export function realInputPage(
     const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
     const toScreen = await readScreenMap();
     await input.swipe(toScreen(pointBox(x, fromY)), toScreen(pointBox(x, toY)));
-    return tapFrom(locator, await settledPlace(locator), aims, drags + 1);
+    return tapFrom(locator, await settledPlace(locator), aims, centreY);
   }
 
   /**

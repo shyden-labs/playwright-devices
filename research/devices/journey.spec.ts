@@ -72,6 +72,23 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
     await expect.soft(page.getByTestId('scroll-result')).toHaveText('Scrolled');
   });
 
+  // Scrolling goes on while each drag moves the page, however long it is (shyden-labs/playwright-devices#163). The
+  // page keeps where it was as each finger landed, so the report holds how far each drag moved it.
+  await test.step('tap a button beyond page y 20,000', async () => {
+    await page.goto('/journey.html?far');
+    const button = page.getByRole('button', { name: 'Far down', exact: true });
+    await expect(button).toBeVisible();
+    const pageY = await button.evaluate((element) => Math.round(element.getBoundingClientRect().top + scrollY));
+    expect(pageY).toBeGreaterThan(20_000);
+    try {
+      await button.tap();
+    } finally {
+      const touches = await page.getByTestId('far-touches').innerText();
+      await test.info().attach('page y as each finger landed', { body: `button at ${pageY}: ${touches}`, contentType: 'text/plain' });
+    }
+    await expect.soft(page.getByTestId('far-result')).toHaveText('Tapped far down');
+  });
+
   // One tap on a 15 by 15 px target far down a long page with a large accessibility tree, as on Hands-On's calendar,
   // where it took ~20 s on the iPhone (shyden-labs/playwright-devices#161). Its time is kept in the report;
   // the limit it must hold is still to be set there.

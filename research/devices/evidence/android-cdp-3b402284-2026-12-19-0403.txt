@@ -1,0 +1,34 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [android-cdp] › research/devices/journey.spec.ts:11:1 › a page is read, tapped, typed into and scrolled by real input (2.0m)
+
+
+  1) [android-cdp] › research/devices/journey.spec.ts:11:1 › a page is read, tapped, typed into and scrolled by real input › tap a small target far down a long page within 5 s 
+
+    Error: one tap took 11010 ms
+
+    expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 5000
+    Received:    11010
+
+      102 |     const took = Math.round(performance.now() - started);
+      103 |     await expect.soft(page.getByTestId('day-result')).toHaveText('Day 300');
+    > 104 |     expect.soft(took, `one tap took ${took} ms`).toBeLessThanOrEqual(TAP_BUDGET_MS);
+          |                                                  ^
+      105 |   });
+      106 | });
+      107 |
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:104:50
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:97:3
+
+    attachment #1: page y as each finger landed (text/plain) ───────────────────────────────────────
+    button at 22079: 0 490 1088 1686 2288 2890 3489 4091 4691 5294 5891 6495 7094 7699 8299 8906 9503 10104 10701 11298 11903 12507 13106 13709 14309 14907 15506 16106 16709 17306 17906 18502 19105 19701 20302 20905 21510
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-cdp/error-context.md
+
+  1 failed
+    [android-cdp] › research/devices/journey.spec.ts:11:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: android-cdp-3b402284 exit=1
