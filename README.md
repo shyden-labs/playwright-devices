@@ -13,18 +13,13 @@ in place from day one (shyden-labs/repo-template#149).
 
 | File | What it does |
 | --- | --- |
-| `.github/workflows/ci.yml` | On every pull request and every push to `develop`: install, `node scripts/audit.ts` (`npm audit`: any known vulnerability fails, except one with a dated exception in that script), typecheck, lint, format check and unit tests (`build-and-test`), then coverage as one overall threshold over the TypeScript under `scripts/` (`coverage`). Its first step fails unless the default branch is `develop`. |
-| `.github/dependabot.yml` | Version updates for npm, GitHub Actions and the Node pin, each targeting `develop`. |
+| `.github/workflows/pull-request.yml`, `checks.yml`, `sonarcloud.yml`, `workflow-lint.yml`, `dependabot-automerge.yml`, `daily.yml`, `token-expiry.yml`, `.github/actions/heartbeat/`, `.github/workflows/actions.lock` | repo-template's CI, copied from its v0.3.1 release (shyden-labs/playwright-devices#146; how and what each does: `docs/adopting.md`). Every pull request runs build, format, lint, typecheck, unit tests with coverage, integration tests, dependency review, the title rule, the workflow checks and SonarCloud. |
+| `.github/dependabot.yml` | Version updates for npm, GitHub Actions and the Node pin, against `main`; patch and minor updates merge themselves when green. |
+| `scripts/npm-ci.ts`, `scripts/cli.ts`, `scripts/tools.ts`, `scripts/pr-title.ts`, `scripts/repo-setup.ts`, `scripts/dependabot-update.ts`, `scripts/release-notes.ts`, `scripts/workflow-lint/` | The scripts those workflows and the session run, copied from the template. |
+| `tsconfig.json`, `eslint.config.js`, `.prettierrc.json`, `.husky/pre-commit` | Strict typecheck, lint and format; before each commit, husky's hook formats and lints the staged files only (lint-staged). |
 | `docker/node/Dockerfile` | CI's one exact Node version (`FROM node:<major>.<minor>.<patch>`, then `USER node` so it never runs as root), bumped by Dependabot as a pull request of its own (shyden-labs/repo-template#143). |
-| `scripts/npm-ci.ts` | Every workflow installs through it: `npm ci` that fails on any warning npm prints, naming each line (shyden-labs/repo-template#140). |
-| `.github/workflows/sonarcloud.yml`, `scripts/sonar-verdict.ts`, `docs/sonarcloud.md` | A reusable SonarCloud scan whose quality gate blocks the pull request. |
-| `.github/workflows/publish.yml` | Publishes the package to npm when a release is published, through npm trusted publishing (no stored token), after Shyden approves the `npm` environment (shyden-labs/playwright-devices#16). |
-| `.github/workflows/check-release-cut.yml`, `scripts/release-cut.ts`, `docs/release-cut.md` | Proves each pull request into `main` lands exactly a release cut CI tested. |
-| `scripts/branch-rules-setup.ts` | Sets the `develop` (squash only) and `main` (merge commit only) rulesets, head-branch deletion, rebase merging off and opens the `dev` environment to every branch (any branch may deploy to dev), and reads each back. |
 | `scripts/board-*.ts`, `scripts/file-story.ts`, `.github/ISSUE_TEMPLATE/story.yml`, `docs/project-board.md` | The project board: filing stories, Estimate and Priority fields, the next ticket, progress, and orphaned In Progress tickets. |
-| `tests/unit/supply-chain.test.ts` | Actions pinned to SHAs, Dependabot covering every ecosystem and targeting `develop`, Node read from the Dockerfile. |
 | `tests/unit/licences.test.ts`, `tests/unit/licences.ts` | Every package in `package-lock.json` has a licence the global rule accepts: permissive if shipped, LGPL or MPL also allowed for build and test tools, GPL, AGPL, SSPL and unknown refused (shyden-labs/repo-template#169). |
-| `tsconfig.json`, `eslint.config.js`, `.prettierrc.json`, `.githooks/pre-push`, `docs/static-checks.md` | Strict typecheck, lint and format, in CI and before every push. |
 | `package.json` `overrides` | `minimatch` held at 11.0.3, past its ReDoS advisory GHSA-g3hv-75wg-m249, until eslint and typescript-eslint accept minimatch 11 themselves; then remove it (shyden-labs/repo-template#154). |
 | `LICENSE`, `NOTICE` | Apache-2.0, the ASF's text verbatim in `LICENSE`; the copyright line in `NOTICE`, as the ASF advises (shyden-labs/repo-template#147). |
 
@@ -141,25 +136,17 @@ The one-suite checks (shyden-labs/playwright-devices#16) and the desktop browser
 
 ### Publishing a version
 
-1. Raise `version` in `package.json` on a branch, and merge it through `develop` and a release cut into `main`.
-2. Publish a GitHub release on `main` tagged `v<version>`. `.github/workflows/publish.yml` checks the tag matches, builds, and publishes to npm once Shyden approves the `npm` environment. It uses npm trusted publishing, so no npm token is stored, and npm attaches provenance.
+Publishing is paused while this repository moves to repo-template's CI (shyden-labs/playwright-devices#146): the old `publish.yml` is removed, and releases will go through the template's `release-library.yml`, published to npm by trusted publishing once Shyden approves on npmjs.com with 2FA.
 
 ## The rules
 
-1. **Pin actions to full commit SHAs**, with a trailing `# vX.Y.Z` comment so a Dependabot bump is reviewable.
-2. **Dependabot covers every ecosystem and `github-actions`, targeting `develop`.**
-3. **`develop` is the default branch**, because GitHub opens Dependabot security fixes against the default branch only.
+1. **Actions are locked by GitHub's workflow lockfile**: workflows name each action's exact version tag, and `.github/workflows/actions.lock` (`gh actions-lock`) holds the commits; the repository's "Require lockfile" policy refuses a workflow missing from it.
+2. **Dependabot covers every ecosystem and `github-actions`, against `main`.**
+3. **One branch, `main`**: nothing reaches it but a squash-merged pull request whose required checks pass, and a merge never publishes.
 4. **Warnings are build failures**: a vite or node warning fails the unit run.
 5. **A unit test runs in under 1 s and starts no process and opens no connection** (`tests/setup/unit-refusal.ts`).
 6. **Comments and docs cite issues in full**, as `owner/repo#N`, never a bare `#N` (`tests/unit/issue-refs.test.ts`; shyden-labs/repo-template#146). A repository made from this template copies every file, so a template reference such as `shyden-labs/repo-template#115` keeps pointing at the template's issue, and the new repository cites its own issues the same way. Test titles and messages are strings and are left as they are.
 
 ## Using it
 
-1. `gh repo create <name> --public --template shyden-labs/repo-template`. A repo carrying game, art or learning content adds its own content licence.
-2. Create `develop` and make it the default branch before Dependabot first runs. CI fails until this is done.
-3. Set up SonarCloud as `docs/sonarcloud.md` describes (CI fails until `SONAR_TOKEN` is set). Then, as the operator, set the branch rules: `node scripts/branch-rules-setup.ts <owner/repo> build-and-test coverage "sonarcloud / sonarcloud"`, and add any check the project adds later.
-4. Add the ecosystems your repo uses to `.github/dependabot.yml`, and enable Dependabot alerts and security updates.
-5. `npm ci && npm run test:unit`.
-6. Set up the project board as `docs/project-board.md` describes.
-7. The template's dev-deploy stub was removed: this package hosts nothing, so there is no dev environment to deploy to (shyden-labs/playwright-devices#9).
-8. Turn on SonarCloud as `docs/sonarcloud.md` describes.
+This repository follows repo-template's `docs/adopting.md` (copied here): its setup is `node scripts/repo-setup.ts <owner/repo> --kind starter --release-app <app id> --check <context>=<app id> ...`, run by the operator, plus the "Require lockfile" Actions policy by hand. Set up the project board as `docs/project-board.md` describes.
