@@ -1,5 +1,5 @@
-# Every pull request's checks, copied from repo-template v0.3.1 (shyden-labs/repo-template#292, Task 3;
-# shyden-labs/playwright-devices#146). The template's self-test stays in the template.
+# Every pull request's checks (shyden-labs/repo-template#292, Task 3): repo-template's reusable checks, called at
+# one release (shyden-labs/repo-template#361; shyden-labs/playwright-devices#146).
 name: pull-request
 on:
   # `edited` so a retitled pull request is checked again: without it, a title edit starts no run and the
@@ -16,7 +16,7 @@ jobs:
       contents: read
       pull-requests: read
       id-token: write
-    uses: $/.github/workflows/checks.yml
+    uses: shyden-labs/repo-template/.github/workflows/checks.yml@9573592ac27c7bb31c3b3869ba1a85e7a5577e07 # v0.4.0
     secrets:
       codecov-token: ${{ secrets.CODECOV_TOKEN }}
 
@@ -24,13 +24,14 @@ jobs:
   sonarcloud:
     needs: checks
     permissions:
+      actions: read # the called workflow downloads this run's artifact
       contents: read
       pull-requests: read
-    uses: $/.github/workflows/sonarcloud.yml
+    uses: shyden-labs/repo-template/.github/workflows/sonarcloud.yml@9573592ac27c7bb31c3b3869ba1a85e7a5577e07 # v0.4.0
     with:
       sonar-organization: shyden-labs
       sonar-project-key: shyden-labs_playwright-devices
-      # The code paths and the tests are disjoint, with nothing excluded.
+      # Every tracked path but the tests is code, so the two sets are disjoint with nothing excluded.
       sonar-sources: .github,docker,e2e,scripts,src,eslint.config.js,playwright.desktop.config.ts,playwright.devices.config.ts,vitest.integration.config.ts,vitest.unit.config.ts
       sonar-tests: tests
     secrets:
@@ -40,11 +41,11 @@ jobs:
   workflow-lint:
     permissions:
       contents: read
-    uses: $/.github/workflows/workflow-lint.yml
+    uses: shyden-labs/repo-template/.github/workflows/workflow-lint.yml@9573592ac27c7bb31c3b3869ba1a85e7a5577e07 # v0.4.0
 
   # Dependabot's patch and minor updates merge themselves once every required check passes.
   dependabot-automerge:
     permissions:
       contents: write # the squash merge, when auto-merge fires
       pull-requests: write # turning auto-merge on
-    uses: $/.github/workflows/dependabot-automerge.yml
+    uses: shyden-labs/repo-template/.github/workflows/dependabot-automerge.yml@9573592ac27c7bb31c3b3869ba1a85e7a5577e07 # v0.4.0
