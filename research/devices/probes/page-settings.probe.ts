@@ -184,9 +184,17 @@ test('arrow keys', async ({ page }, testInfo) => {
           document.addEventListener('keydown', (event) => keys.push(`${event.key}${event.isTrusted ? '' : ' (not real)'}`), true);
         }),
     ],
+    // Over android-cdp the tablet's page saw no keys at all (round 50509228320): whether it had focus.
+    ['page has focus', () => page.evaluate(() => document.hasFocus())],
     ['ArrowLeft', press(0x50, 'KEYCODE_DPAD_LEFT')],
     ['ArrowRight', press(0x4f, 'KEYCODE_DPAD_RIGHT')],
     ['wait', () => page.waitForTimeout(1_000)],
     ['the page saw', read],
+    ['one real tap', () => page.mouse.click(200, 200)],
+    ['page has focus after a tap', () => page.evaluate(() => document.hasFocus())],
+    ['ArrowLeft after a tap', press(0x50, 'KEYCODE_DPAD_LEFT')],
+    ['ArrowRight after a tap', press(0x4f, 'KEYCODE_DPAD_RIGHT')],
+    ['wait', () => page.waitForTimeout(1_000)],
+    ['the page saw after a tap', read],
   ]);
 });
