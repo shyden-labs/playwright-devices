@@ -205,7 +205,9 @@ function touchTap(x: number, y: number) {
 describe('tapAt', () => {
   /** What was sent after the session began. */
   const sent = (calls: Call[]) => calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body]);
-  const coolOff = (seconds: number) => ['/appium/settings', { settings: { animationCoolOffTimeout: seconds } }];
+  const settings = (set: object) => ['/appium/settings', { settings: set }];
+  const SHALLOW = settings({ snapshotMaxDepth: 10 });
+  const DEEP = settings({ snapshotMaxDepth: 50 });
 
   it('waits for the app to settle after a tap that raises the keyboard, or a cold one loses the last letter typed (shyden-labs/playwright-devices#187)', async () => {
     // Real iPhone Air, 2026-12-19: 'Ana' arrived as 'An' in 3 of 12 WebDriverAgent starts with no wait, 0 of 12 with it.
@@ -214,7 +216,11 @@ describe('tapAt', () => {
 
     await client.tapAt({ x: 120, y: 301 }, { raisesKeyboard: true });
 
-    expect(sent(wda.calls)).toEqual([coolOff(2), ['/actions', touchTap(120, 301)], coolOff(0)]);
+    expect(sent(wda.calls)).toEqual([
+      settings({ snapshotMaxDepth: 10, animationCoolOffTimeout: 2 }),
+      ['/actions', touchTap(120, 301)],
+      settings({ snapshotMaxDepth: 50, animationCoolOffTimeout: 0 }),
+    ]);
   });
 
   it('turns the wait off again when that tap is refused, so the next one is not slowed', async () => {
@@ -223,16 +229,17 @@ describe('tapAt', () => {
 
     await expect(client.tapAt({ x: 1, y: 1 }, { raisesKeyboard: true })).rejects.toThrow('WebDriverAgent refused POST /session/s1/actions');
 
-    expect(sent(wda.calls).at(-1)).toEqual(coolOff(0));
+    expect(sent(wda.calls).at(-1)).toEqual(settings({ snapshotMaxDepth: 50, animationCoolOffTimeout: 0 }));
   });
 
-  it('waits after no other tap', async () => {
+  it('looks only ten levels deep while it touches, then as deep as before, and waits after no other tap (shyden-labs/playwright-devices#161)', async () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
     await client.tapAt({ x: 1, y: 1 }, { raisesKeyboard: false });
 
-    expect(sent(wda.calls)).toEqual([['/actions', touchTap(1, 1)]]);
+    // Real iPhone Air, 2026-12-19: 1.18 s a tap at WebDriverAgent's own 50 levels, 0.40 s at 10.
+    expect(sent(wda.calls)).toEqual([SHALLOW, ['/actions', touchTap(1, 1)], DEEP]);
   });
 
   it('sends one W3C touch tap at the screen point, rounded to whole points', async () => {
@@ -271,7 +278,18 @@ describe('swipe', () => {
     ]);
   });
 
-  it('holds the finger still before lifting it when asked, so the page does not coast on (shyden-labs/playwright-devices#194)', async () => {
+  it('looks only ten levels deep while it drags, then as deep as before, even when the drag is refused (shyden-labs/playwright-devices#161)', async () => {
+    // Real iPhone Air, 2026-12-19: 2.4 s a drag at WebDriverAgent's own 50 levels, 0.77 s at 10.
+    const wda = fakeWda(session);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.swipe({ x: 1, y: 2 }, { x: 1, y: 1 })).rejects.toThrow('WebDriverAgent refused POST /session/s1/actions');
+
+    const depths = wda.calls.filter((c) => c.path === '/session/s1/appium/settings').slice(1);
+    expect(depths.map((c) => c.body)).toEqual([{ settings: { snapshotMaxDepth: 10 } }, { settings: { snapshotMaxDepth: 50 } }]);
+  });
+
+  it('crawls the last ten points when asked, so the page stops where the finger lifts (shyden-labs/playwright-devices#194, shyden-labs/playwright-devices#161)', async () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
@@ -281,9 +299,35 @@ describe('swipe', () => {
     expect(sent?.actions[0]?.actions).toEqual([
       { type: 'pointerMove', duration: 0, x: 200, y: 600 },
       { type: 'pointerDown', button: 0 },
-      { type: 'pointerMove', duration: 300, x: 200, y: 200 },
-      { type: 'pause', duration: 200 },
+      { type: 'pointerMove', duration: 200, x: 200, y: 210 },
+      { type: 'pointerMove', duration: 100, x: 200, y: 200 },
       { type: 'pointerUp', button: 0 },
+    ]);
+  });
+
+  it('crawls the whole of a drag no longer than that, never starting back behind the finger', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.swipe({ x: 200, y: 200 }, { x: 200, y: 206 }, { hold: true });
+
+    const [sent] = wda.calls.filter((c) => c.path === '/session/s1/actions').map((c) => c.body as { actions: { actions: object[] }[] });
+    expect(sent?.actions[0]?.actions.slice(2, 4)).toEqual([
+      { type: 'pointerMove', duration: 200, x: 200, y: 200 },
+      { type: 'pointerMove', duration: 100, x: 200, y: 206 },
+    ]);
+  });
+
+  it('crawls the last ten points of a drag down the screen too', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.swipe({ x: 200, y: 200 }, { x: 200, y: 600 }, { hold: true });
+
+    const [sent] = wda.calls.filter((c) => c.path === '/session/s1/actions').map((c) => c.body as { actions: { actions: object[] }[] });
+    expect(sent?.actions[0]?.actions.slice(2, 4)).toEqual([
+      { type: 'pointerMove', duration: 200, x: 200, y: 590 },
+      { type: 'pointerMove', duration: 100, x: 200, y: 600 },
     ]);
   });
 });
@@ -383,18 +427,22 @@ describe('rectOf', () => {
       'POST /session/s1/elements': (call) => {
         looks += 1;
         const body = call.body as { using: string; value: string };
-        return body.using === 'accessibility id' && body.value === label && looks >= shownFromLook ? [{ ELEMENT: 'm1' }] : [];
+        return body.using === 'accessibility id' && body.value === label && looks >= shownFromLook ? [{ ELEMENT: 'm1', rect }] : [];
       },
-      'GET /session/s1/element/m1/rect': () => rect,
     });
   }
 
-  it('answers the screen rectangle of the element with that accessibility id', async () => {
+  it('answers the screen rectangle of the element with that accessibility id, asked for with the look, then not any more (shyden-labs/playwright-devices#161)', async () => {
+    // Real iPhone Air, 2026-12-19: 0.41 s with the rectangle in the answer, 0.63 s asking for it afterwards.
     const wda = screenWithRect('marker', { x: 0, y: 68, width: 100, height: 100 });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
     expect(await client.rectOf('marker')).toEqual({ x: 0, y: 68, width: 100, height: 100 });
-    expect(wda.calls.at(-1)).toMatchObject({ method: 'GET', path: '/session/s1/element/m1/rect' });
+    expect(wda.calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body])).toEqual([
+      ['/appium/settings', { settings: { shouldUseCompactResponses: false, elementResponseAttributes: 'rect' } }],
+      ['/elements', { using: 'accessibility id', value: 'marker' }],
+      ['/appium/settings', { settings: { shouldUseCompactResponses: true } }],
+    ]);
   });
 
   it('keeps looking while the element is not yet listed', async () => {
@@ -406,14 +454,21 @@ describe('rectOf', () => {
     expect(wda.calls.filter((c) => c.path === '/session/s1/elements')).toHaveLength(4);
   });
 
-  it('fails at 5 s naming the element when it is never listed, and reads no rectangle', async () => {
+  it('fails at 5 s naming the element when it is never listed, and puts the answers back as they were', async () => {
     const wda = screenWithRect('marker', {}, Number.POSITIVE_INFINITY);
     const clock = fakeClock();
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock });
 
     await expect(client.rectOf('marker')).rejects.toThrow('no element with accessibility id "marker" showed within 5000 ms');
     expect(clock.now()).toBe(5_000);
-    expect(wda.calls.some((c) => c.path.endsWith('/rect'))).toBe(false);
+    expect(wda.calls.at(-1)?.body).toEqual({ settings: { shouldUseCompactResponses: true } });
+  });
+
+  it('fails naming the element when WebDriverAgent leaves its rectangle out', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{ ELEMENT: 'm1' }] });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.rectOf('marker')).rejects.toThrow('WebDriverAgent listed "marker" with no rectangle: {"ELEMENT":"m1"}');
   });
 });
 
@@ -820,15 +875,16 @@ describe("WebDriverAgent's answers in their other shapes", () => {
     const wda = fakeWda({
       ...session,
       'POST /session/s1/elements': () => [{ 'element-6066-11e4-a52e-4f735466cecf': 'w3c-1' }],
-      'GET /session/s1/element/w3c-1/rect': () => ({ x: 1, y: 2, width: 3, height: 4 }),
+      'POST /session/s1/element/w3c-1/click': () => null,
     });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
-    expect(await client.rectOf('marker')).toEqual({ x: 1, y: 2, width: 3, height: 4 });
+    expect(await client.tapFirstShown(['Done'])).toBe('Done');
+    expect(wda.calls.at(-1)?.path).toBe('/session/s1/element/w3c-1/click');
   });
 
   it('fails naming it when WebDriverAgent lists an element with no id', async () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{}] });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
-    await expect(client.rectOf('marker')).rejects.toThrow('WebDriverAgent listed an element with no id: {}');
+    await expect(client.typeText('a')).rejects.toThrow('WebDriverAgent listed an element with no id: {}');
   });
 });

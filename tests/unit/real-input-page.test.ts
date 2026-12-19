@@ -858,11 +858,10 @@ describe('realInputPage how a drag ends (shyden-labs/playwright-devices#194)', (
   // Real iPhone Air, 2026-12-19: each flick coasted 400 px, past what shows with the keyboard up, and the next one
   // back again: up to 11 touches and 33 s for one tick.
   it.each([
-    ['holds still, as the target is within a screen of the middle', 1200, true],
-    ['holds still, above what shows too', -400, true],
-    ['lets the page coast, as the target is further', 1201, false],
-    ['lets the page coast, further above too', -401, false],
-  ])('%s: centre at %i', async (_what, centre, hold) => {
+    ['below what shows', 1200],
+    ['above what shows', -400],
+    ['far below: coasting took 2.6 s for 720 px, a drag that stops 0.9 s for 300 (shyden-labs/playwright-devices#161)', 9000],
+  ])('stops the page where the finger lifts, for a target %s', async (_what, centre) => {
     const calls: string[] = [];
     const box = { x: 10, y: centre - 20, width: 30, height: 40 };
     const ends: unknown[] = [];
@@ -878,7 +877,7 @@ describe('realInputPage how a drag ends (shyden-labs/playwright-devices#194)', (
 
     await page.getByLabel('Agree').tap();
 
-    expect(ends).toEqual([{ hold }]);
+    expect(ends).toEqual([{ hold: true }]);
   });
 });
 
