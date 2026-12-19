@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /**
- * On the iPhone 18 Pro's CI runner xcodebuild listed no simulator at all, though simctl had booted one: it looked for
- * 14 minutes, then failed (round 50501941368, shyden-labs/playwright-devices#38). So the simulator's WebDriverAgent is
- * built for any simulator and launched by simctl, and xcodebuild never has to find one.
+ * On the iPhone 18 Pro's CI runner xcodebuild, asked to build for one simulator by its id, listed none at all, though
+ * simctl had booted it: it looked for 14 minutes, then failed (round 50501941368, shyden-labs/playwright-devices#38).
+ * So the simulator's WebDriverAgent is built for any simulator, and only its launch names one.
  */
 const setup = readFileSync('research/devices/ci/setup-ios-sim.zsh', 'utf8');
 const run = readFileSync('research/devices/run-journey.zsh', 'utf8');
@@ -15,24 +15,15 @@ describe("the simulator's WebDriverAgent", () => {
     expect(setup).not.toMatch(/-destination id=/);
   });
 
-  it('is installed and launched by simctl, its output in the log of that launch', () => {
-    const install = run.indexOf('xcrun simctl install $udid $app');
-    const launch = run.indexOf(
-      'xcrun simctl launch --console --terminate-running-process $udid $runner_id >$logs/wda-$stamp-$$.log 2>&1 &',
-    );
-    expect(run).toContain('wda_pid=$! wda_log=$logs/wda-$stamp-$$.log');
-    expect(install).toBeGreaterThan(-1);
-    expect(launch).toBeGreaterThan(install);
-    expect(run).not.toContain('xcodebuild test-without-building');
-  });
-
-  // xcodebuild hands a test app Xcode's own XCTest; launched by simctl without it, dyld found no
-  // XCTest.framework and the app never started (round 50506447537). The same two paths as Xcode's .xctestrun file.
-  it("is handed Xcode's own test frameworks and libraries", () => {
-    expect(run).toContain('local platform=$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer');
+  // Launched by simctl it got no UI-testing session: four of the five launches that ended in rounds 50513679630 and
+  // 50513728420 said "Failed to background test runner within 30.0s", one of them 16 minutes after the boot.
+  it('is launched by xcodebuild from the built test run file, its output in the log of that launch', () => {
+    expect(run).toContain('local testrun=($derived/Build/Products/*.xctestrun(N))');
+    expect(run).toContain('(( $#testrun == 1 )) || die "expected one .xctestrun under $derived/Build/Products, found $#testrun"');
     expect(run).toMatch(
-      /SIMCTL_CHILD_DYLD_FRAMEWORK_PATH=\$platform\/Library\/Frameworks SIMCTL_CHILD_DYLD_LIBRARY_PATH=\$platform\/usr\/lib \\\n\s+xcrun simctl launch /,
+      /xcodebuild test-without-building -xctestrun \$testrun\[1\] -destination id=\$udid \\\n\s+>\$logs\/wda-\$stamp-\$\$\.log 2>&1 &/,
     );
+    expect(run).not.toContain('simctl launch');
   });
 
   // Four launches that died at once were each waited for 300 s (round 50506447537).
@@ -44,6 +35,7 @@ describe("the simulator's WebDriverAgent", () => {
   });
 
   it('is stopped when the run ends', () => {
-    expect(run).toMatch(/cleanup\(\) \{[^}]*xcrun simctl terminate \$sim \$runner_id/);
+    expect(run).toContain('pids+=$wda_pid');
+    expect(run).toMatch(/cleanup\(\) \{\n\s+for pid in \$pids; do kill \$pid/);
   });
 });
