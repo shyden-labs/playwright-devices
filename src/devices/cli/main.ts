@@ -26,6 +26,8 @@ export interface MainDeps {
   env: NodeJS.ProcessEnv;
   now: () => Date;
   pid: number;
+  /** One line on standard output; `spawner.print` is for standard error. */
+  log: (line: string) => void;
   start: (options: StartOptions, spawner: Spawner) => Promise<number>;
   setupIphone: (options: SetupOptions, spawner: Spawner) => Promise<number>;
 }
@@ -87,6 +89,7 @@ export function run(argv: string[]): Promise<number> {
     env: process.env,
     now: () => new Date(),
     pid: process.pid,
+    log: console.log,
     start,
     setupIphone,
   });

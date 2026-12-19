@@ -2,7 +2,8 @@
  * The npm tarball carries the built code (shyden-labs/playwright-devices#178). repo-template's build-release.yml
  * packs with plain `npm pack`, which runs only the package's own lifecycle scripts, and a release dry run's tarball
  * held 6 files and no dist/. This packs a clean copy of the committed files, with no dist/, the way the release
- * does (npm's own `npm pack --dry-run --json`), and checks every file `exports` and `bin` name is in it.
+ * does (npm's own `npm pack --dry-run --json`), and checks every file `exports` and `bin` name is in it, and that each
+ * command just built answers `--help` with its usage (shyden-labs/playwright-devices#209).
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -29,7 +30,7 @@ interface PackageJson {
   bin: Record<string, string>;
 }
 
-it('packs dist/ with every file exports and bin name, from a checkout with no build', () => {
+it('packs dist/ with every file exports and bin name, from a checkout with no build, and each command answers --help', () => {
   const archive = join(clean, 'head.tar');
   run('git', ['archive', '--format=tar', '-o', archive, 'HEAD'], repo);
   run('tar', ['-xf', archive, '-C', clean], repo);
@@ -47,4 +48,7 @@ it('packs dist/ with every file exports and bin name, from a checkout with no bu
   );
 
   expect(named.filter((path) => !files.has(path))).toEqual([]);
+  for (const [name, path] of Object.entries(manifest.bin)) {
+    expect(run(process.execPath, [join(clean, path), '--help'], clean)).toMatch(new RegExp(`^usage: ${name} `));
+  }
 }, 120_000);
