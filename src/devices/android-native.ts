@@ -3,11 +3,12 @@
  * (shyden-labs/playwright-devices#7, AC 4; steps measured on the OnePlus
  * CPH2653, Android 16, Chrome 157, 2026-11-18).
  *
- * The screen is read with a uiautomator dump and touched with
+ * Pickers are read with a uiautomator dump, Chrome's page area from its own views, and both are touched with
  * `adb shell input tap`, Android's own input service.
  */
 import { basename } from 'node:path';
-import { centreOfFirstDescribed, centreOfText, rectOfResourceId } from './android-screen.ts';
+import { centreOfFirstDescribed, centreOfText } from './android-screen.ts';
+import { chromeViews } from './android-views.ts';
 import { androidSwipeArgs, type Adb } from './finger-scroll.ts';
 import type { ScreenPoint, ScreenRect, WdaClock } from './wda-client.ts';
 import { realClock } from './clock.ts';
@@ -17,6 +18,9 @@ import { realClock } from './clock.ts';
  * Assumed, not yet measured on the phone: the first device run checks it.
  */
 export const DUMP_COMMAND = ['exec-out', 'uiautomator', 'dump', '/dev/tty'];
+
+/** Lists Chrome's own views, thirty times faster than a dump (see android-views.ts). */
+const VIEWS_COMMAND = ['shell', 'dumpsys', 'activity', 'top'];
 
 /** How often a wait reads the screen again. */
 const POLL_MS = 250;
@@ -41,22 +45,46 @@ export function dumpCacheRemover(adb: Adb): Promise<() => Promise<void>> {
 }
 
 /** Chrome's page area, under its toolbar (measured on the OnePlus CPH2653, Chrome 157, 2026-11-20). */
-export const PAGE_AREA_ID = 'com.android.chrome:id/compositor_view_holder';
+const PAGE_AREA_ID = 'compositor_view_holder';
 
 /**
  * The opaque part of the bar Chrome shows above the keyboard (saved passwords, cards, addresses), drawn inside its
  * page area. Measured on the OPPO CPH2653, Chrome 158, 2026-11-28 (shyden-labs/playwright-devices#77): the page
  * area reached 1503 while this began at 1335, and the page's visual viewport ended at 1338, so the page ends here.
  */
-export const KEYBOARD_BAR_ID = 'com.android.chrome:id/accessory_bar_contents';
+const KEYBOARD_BAR_ID = 'accessory_bar_contents';
 
 /** Chrome's page area, ending at the top of its bar above the keyboard when that bar is on the screen. */
-function pageAreaOf(dump: string): ScreenRect | undefined {
-  const area = rectOfResourceId(dump, PAGE_AREA_ID);
-  const bar = rectOfResourceId(dump, KEYBOARD_BAR_ID);
+function pageAreaOf(listing: string): ScreenRect | undefined {
+  const views = chromeViews(listing, [PAGE_AREA_ID, KEYBOARD_BAR_ID]);
+  const area = views.get(PAGE_AREA_ID);
+  const bar = views.get(KEYBOARD_BAR_ID);
   if (area === undefined || bar === undefined || bar.y <= area.y || bar.y >= area.y + area.height) return area;
   return { ...area, height: bar.y - area.y };
 }
+
+/**
+ * A message Chrome itself lays over the bottom of the page, which takes the touches there. "Chrome is loading flags
+ * from a command-line file" shows for the first 8 s of every cold start (OnePlus CPH2653, 2026-12-19,
+ * shyden-labs/playwright-devices#161).
+ */
+const MESSAGE_ID = 'snackbar';
+
+/** Well past the 8 s measured. */
+const MESSAGE_CEILING_MS = 15_000;
+
+/**
+ * Where the message shows. With the keyboard up Chrome slides it above its bar, which the listing does not say: it
+ * put the message at 1325 when uiautomator's dump had it at 1157, the bar's 168 px higher.
+ */
+function messageOf(listing: string): ScreenRect | undefined {
+  const views = chromeViews(listing, [MESSAGE_ID, KEYBOARD_BAR_ID]);
+  const message = views.get(MESSAGE_ID);
+  return message === undefined ? undefined : { ...message, y: message.y - (views.get(KEYBOARD_BAR_ID)?.height ?? 0) };
+}
+
+const contains = ({ x, y, width, height }: ScreenRect, point: ScreenPoint): boolean =>
+  point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
 
 /** Chrome is open before any tap, so its page area is listed at once; a short ceiling. */
 const PAGE_AREA_CEILING_MS = 5_000;
@@ -120,14 +148,29 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
     return attempt();
   }
 
+  /** Waits while a message of Chrome's own covers `point`, as a person would. */
+  async function uncovered(point: ScreenPoint): Promise<void> {
+    await waitFor(
+      async () => {
+        const message = messageOf(await adb(VIEWS_COMMAND));
+        return message === undefined || !contains(message, point) ? true : undefined;
+      },
+      `a message of Chrome's own still covered the point (${point.x}, ${point.y}) after ${MESSAGE_CEILING_MS} ms; nothing was touched`,
+      MESSAGE_CEILING_MS,
+    );
+  }
+
   return {
     /** The screen as PNG bytes, sent base64 so adb's text output keeps them whole: the evidence kept when a test fails. */
     async screenshot(): Promise<Buffer> {
       return Buffer.from((await adb(['exec-out', 'screencap -p | base64'])).trim(), 'base64');
     },
 
-    /** A real touch at a screen point, in the phone's pixels. */
-    tapAt: touch,
+    /** A real touch on the page at a screen point, in the phone's pixels. */
+    async tapAt(point: ScreenPoint): Promise<void> {
+      await uncovered(point);
+      await touch(point);
+    },
 
     /** Types `text` into the focused field through Android's input service. */
     async typeText(text: string): Promise<void> {
@@ -136,6 +179,7 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
 
     /** One real finger dragged from `from` to `to`, in the phone's pixels. */
     async swipe(from: ScreenPoint, to: ScreenPoint): Promise<void> {
+      await uncovered(from);
       await adb(androidSwipeArgs(from, to));
     },
 
@@ -162,7 +206,7 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
     /** Where Chrome draws the page on the screen, read afresh: its toolbar moves as the page scrolls. */
     async pageArea(): Promise<ScreenRect> {
       return waitFor(
-        async () => pageAreaOf(await dump()),
+        async () => pageAreaOf(await adb(VIEWS_COMMAND)),
         `Chrome's page area (${PAGE_AREA_ID}) was not on the screen within ${PAGE_AREA_CEILING_MS} ms`,
         PAGE_AREA_CEILING_MS,
       );

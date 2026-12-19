@@ -20,7 +20,7 @@ function fakePage(close = vi.fn(() => Promise.resolve()), calls: string[] = []):
     calls.push(`goto ${url}`);
     return Promise.resolve(null);
   };
-  return { close, goto } as unknown as Page;
+  return { close, goto, on: () => undefined } as unknown as Page;
 }
 
 /** Every effect recorded in order; each answers what a working phone would. */
@@ -50,6 +50,13 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
       calls.push(`webkit ${url}`);
       return Promise.resolve(safari);
     },
+    safariTabs: (url) => ({
+      list: () => {
+        calls.push(`tabs ${url}`);
+        return Promise.resolve([{ webSocketDebuggerUrl: 'ws://first' }]);
+      },
+      connect: () => Promise.reject(new Error('no second tab here')),
+    }),
     chromiumOverCDP: (url) => {
       calls.push(`chromium ${url}`);
       return Promise.resolve(chrome);
@@ -129,19 +136,25 @@ describe('connectPhone on the iPhone', () => {
       'copy /project/files/brief.txt to U org.example.WebDriverAgentRunner.xctrunner',
       'late answers http://127.0.0.1:9222',
       'webkit http://127.0.0.1:9222',
+      'tabs http://127.0.0.1:9222',
       'wda http://127.0.0.1:8100',
     ]);
     await connection.disconnect();
     expect(closes.safari).toHaveBeenCalledOnce();
     // Uninstalling the runner at the end of the run removes the document on a real iPhone.
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
   });
 
   it('uses the addresses and the Files folder the environment names', async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     await connectPhone('iphone', { ...env, IWDP_URL: 'http://127.0.0.1:9300', WDA_URL: 'http://127.0.0.1:8101' }, BASE, files, effects);
-    expect(calls.slice(1)).toEqual(['late answers http://127.0.0.1:9300', 'webkit http://127.0.0.1:9300', 'wda http://127.0.0.1:8101']);
+    expect(calls.slice(1)).toEqual([
+      'late answers http://127.0.0.1:9300',
+      'webkit http://127.0.0.1:9300',
+      'tabs http://127.0.0.1:9300',
+      'wda http://127.0.0.1:8101',
+    ]);
   });
 
   it('refuses Safari with more than one tab, naming the count, and lets go of Safari', async () => {
@@ -152,6 +165,15 @@ describe('connectPhone on the iPhone', () => {
 
     await expect(connectPhone('iphone', env, BASE, files, effects)).rejects.toThrow('Safari must have exactly one tab open; it has 2');
     expect(closeTwoTabs).toHaveBeenCalledOnce();
+  });
+
+  it('fails naming the debug proxy when it lists no Safari tab', async () => {
+    const { effects } = fakeEffects([], {
+      safariTabs: () => ({ list: () => Promise.resolve([]), connect: () => Promise.reject(new Error('not asked')) }),
+    });
+    await expect(connectPhone('iphone', env, BASE, files, effects)).rejects.toThrow(
+      'the debug proxy at http://127.0.0.1:9222 lists no Safari tab',
+    );
   });
 
   it("puts the document into a simulator's runner, not through devicectl, when IOS_SIMULATOR is 1", async () => {

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { webkit } from '@playwright/test';
 import { iosSession } from '../../../src/devices/device-session.ts';
+import { REAL_EFFECTS } from '../../../src/devices/phone-effects.ts';
 import { connectWda } from '../../../src/devices/wda-client.ts';
 import { screenMapOf } from '../../../src/devices/screen-marker.ts';
 import { startJourneyServer } from '../serve.ts';
@@ -62,7 +63,12 @@ const firstPage = browser.contexts().flatMap((c) => c.pages())[0];
 if (firstPage === undefined) throw new Error('Safari has no tab open');
 const page = firstPage;
 const wda = await connectWda({ url: process.env.WDA_URL ?? 'http://127.0.0.1:8100' });
+const safari = REAL_EFFECTS.safariTabs(process.env.IWDP_URL ?? 'http://127.0.0.1:9222');
+const [tab] = await safari.list();
+if (tab === undefined) throw new Error('Safari has no tab open');
 const session = iosSession({
+  tab,
+  safari,
   page,
   wda,
   baseURL: server.baseURL,

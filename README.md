@@ -1,5 +1,7 @@
 # Playwright Devices
 
+[![Shyden's coding progress](https://shyden-labs.github.io/hands-on/card.svg)](https://progress.shyden.co.uk)
+
 Research into running one unchanged Playwright test on real phones, their simulators and
 emulators, and desktop browsers, with real input.
 
@@ -81,6 +83,38 @@ test('a brief is attached', async ({ page, nativeChooseFile }) => {
 
 `click` and `tap` on a locator become a real tap at its place on the screen, first dragging the page by finger until the target shows when it is off the screen or under the keyboard. `page.mouse.click(x, y)` and `page.touchscreen.tap(x, y)` become one real tap at that point of what shows (Playwright's own viewport coordinates); a point outside what shows fails naming it, and so do a right, double or held click, which one finger tap cannot make. `page.keyboard.type` becomes real keys, and `pressSequentially(text)` taps the field and types the text. `check()`, `uncheck()` and `setChecked()` tap a box once, only when it is not already so, and fail by name if the tap did not change it. `keyboard.press(key)`, and `press(key)` on a locator that already has focus, press the phone's own key: Enter, Space and single letters on both phones, and Escape on Android too (the iPhone's keyboard has no Escape key); Tab, which neither on-screen keyboard has, and any other key fail by name. `nativeChoose(option)`, `nativeChooseFile()` and `nativeChoosePhoto()` work the phone's own pickers, and `fingerScroll()` swipes with one finger. Every read and assertion goes to the real page. Input that is not routed yet (`fill`, `hover`, `selectOption`, `setInputFiles` and the like) fails with `not routed to real input yet: <method>` and never falls back to synthetic events. The pickers offer the files in `phoneFiles` (`test.use({ phoneFiles: { document, photo } })`, absolute paths), by default a small text file and photo shipped with the package. On the iPhone, `nativeChoosePhoto` picks the Photo Library's first photo, so `photo` is used on Android only. The one-suite group for these projects is `phoneGroup()`.
 
+These calls are Playwright's own and work the same on the phones, measured on a real iPhone Air and a real OnePlus (shyden-labs/playwright-devices#156):
+
+| Call | `iphone` | `android-cdp` | `android-playwright` |
+| --- | --- | --- | --- |
+| `page.route`: `abort`, `fulfill`, `continue` | Works | Works | Works |
+| `page.addInitScript`, with an argument, before the page's own scripts | Works | Works | Works |
+| `page.on('pageerror')` | Works | Works | Works |
+| `page.clock.setFixedTime` | Works | Works | Works |
+
+On a phone project the test's `context` is not the phone's browser, so anything asked of it fails at once by name, such as `not routed to the phone yet: context.addCookies` (shyden-labs/playwright-devices#132). On a desktop project it is Playwright's own.
+
+On the iPhone, Safari asks for a named `http://` host over `https://` first, so a route that serves a page at a made-up host must match both schemes. Moving between two sites there can also hang `page.goto` (shyden-labs/playwright-devices#193).
+
+A test can open more tabs, act on each with real input and close them, in Playwright's own words (shyden-labs/playwright-devices#158):
+
+```ts
+const opening = page.waitForEvent('popup'); // or page.on('popup', ...)
+await page.getByRole('link', { name: 'Open a second tab' }).tap();
+const second = await opening; // a page on real input, like `page`
+await second.getByRole('button', { name: 'Sign out' }).tap();
+await page.bringToFront(); // before touching the first tab again
+await second.close();
+```
+
+| Target | How a tab opens, comes to the front and closes | What differs |
+| --- | --- | --- |
+| `iphone` | A tap on a link or a button opens it; `bringToFront()` taps Safari's own tab button, then the tab; `close()` closes it from its page | `document.visibilityState` is true to what shows |
+| `android-cdp`, `android-playwright` | The tap opens it; Playwright's own `bringToFront()` and `close()` do the rest | Chrome reports every tab as visible, also one behind another, so a test cannot read from `document.visibilityState` which tab shows |
+| Desktop browsers | Playwright's own popups and tabs | |
+
+A phone's finger reaches only the tab in front. So a tap or a key on a page whose tab is behind another fails before it touches the screen, saying to call `bringToFront()` first; `fingerScroll()` and the native pickers belong to no page and act on the tab that shows. Every tab a test opened is closed when it ends, also one it never waited for, and the test fails naming a tab the browser will not close.
+
 Run the tests through `playwright-devices start`, which starts the phone's side, runs the command, and stops everything it started, whether the tests pass, fail or are stopped with Ctrl-C:
 
 ```sh
@@ -125,7 +159,7 @@ Every run removes what it put on a phone when it ends, whether it passes, fails 
 | iPhone | Its own Safari tab | The next run closes every Safari tab before it opens its own (shyden-labs/playwright-devices#76) |
 | iOS Simulator (`IOS_SIMULATOR=1`) | The document copied into the runner's Documents for the file picker | The session removes it when the test ends, even when Safari will not close; a copy that Ctrl-C or a crash left behind is replaced by the next run's copy, which has the same name |
 | Android | The document in `/sdcard/Download` and the photo in `/sdcard/Pictures`, each indexed for the pickers | Listed before they are pushed; the session deletes both when the test ends, and `start` deletes whatever is still listed, updating the index |
-| Android | `/data/local/tmp/dalvik-cache`, made by `uiautomator`, which reads the screen | `start` removes it before and after every run |
+| Android | `/data/local/tmp/dalvik-cache`, made by `uiautomator`, which reads the pickers | `start` removes it before and after every run |
 | Android | `/data/local/tmp/chrome-command-line` and the DevTools port forward (CDP route) | Removed when Chrome is stopped; `start` removes the file before and after every run |
 | Android | Playwright's two driver apps (`android-playwright` route) | Uninstalled when the route disconnects, and by `start` if still installed |
 

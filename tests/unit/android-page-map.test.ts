@@ -78,6 +78,22 @@ describe('androidScreenMapOf', () => {
     expect(point.y).toBeCloseTo(160 + 1727 - 437.43 * 3.5 + (355 + 22.15) * 3.5, 1);
   });
 
+  it('does not take two quick reads of the same mix for a settled page (shyden-labs/playwright-devices#161)', async () => {
+    // OnePlus, 2026-12-19 (settle-run1.log): the screen showed the keyboard 60 to 130 ms before the page's viewport shrank.
+    const clock = fakeClock();
+    const shrunk = { ...AREA, height: 1727 };
+    const page = { evaluate: () => Promise.resolve(clock.now() < 200 ? VIEWPORT : { ...VIEWPORT, height: 437.43 }) };
+
+    const point = await pointOf(androidScreenMapOf(page, { pageArea: inTurn([shrunk]) }, clock), {
+      x: 16,
+      y: 355,
+      width: 265.6,
+      height: 44.3,
+    });
+
+    expect(point.y).toBeCloseTo(160 + 1727 - 437.43 * 3.5 + (355 + 22.15) * 3.5, 1);
+  });
+
   it('fails at 5 s when the page never settles, naming the last two reads', async () => {
     let height = 400;
     const page = {

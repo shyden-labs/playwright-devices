@@ -10,6 +10,7 @@ import { parse } from 'node:path';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { androidSession, iosSession, type DeviceSession, type IosDevice } from './device-session.ts';
 import type { Adb } from './finger-scroll.ts';
+import type { SafariTabs } from './ios-tabs.ts';
 import { routeOfProject, targetOfProject, type PhoneProject } from './phone-projects.ts';
 
 /** The files the native pickers offer: absolute paths on this Mac. */
@@ -30,6 +31,8 @@ export interface ConnectEffects {
   /** Waits until Safari has answered everything an earlier connection asked (shyden-labs/playwright-devices#188). */
   awaitLateAnswers(url: string): Promise<void>;
   webkitOverCDP(url: string): Promise<Browser>;
+  /** Safari's tabs as the debug proxy at `url` lists them, each driven by a connection of its own. */
+  safariTabs(url: string): SafariTabs;
   chromiumOverCDP(url: string): Promise<Browser>;
   androidDevices(): Promise<AndroidPhone[]>;
   connectWda(url: string): Promise<IosDevice>;
@@ -71,7 +74,7 @@ function required(env: NodeJS.ProcessEnv, name: string, target: string): string 
   return value;
 }
 
-/** Safari's one tab: Playwright cannot open another over ios_webkit_debug_proxy. */
+/** Safari's one tab at the start of a test: a tab an earlier test left open would be touched in its place. */
 async function onlyTab(browser: Browser): Promise<Page> {
   const pages = browser.contexts().flatMap((context) => context.pages());
   const [tab] = pages;
@@ -99,11 +102,17 @@ async function connectIphone(env: NodeJS.ProcessEnv, baseURL: string, files: Pho
   await effects.awaitLateAnswers(proxy);
   const browser = await effects.webkitOverCDP(proxy);
   const page = await onlyTab(browser);
+  const safari = effects.safariTabs(proxy);
+  const [tab] = await safari.list();
+  if (tab === undefined) throw new Error(`the debug proxy at ${proxy} lists no Safari tab`);
   const wda = await effects.connectWda(env.WDA_URL ?? DEFAULTS.WDA_URL);
   const file = { folder: env.IOS_FILE_FOLDER ?? DEFAULTS.IOS_FILE_FOLDER, label: parse(files.document).name };
   // On a real iPhone, `start` uninstalls the runner and its Documents with it; a simulator's copy is removed here (shyden-labs/playwright-devices#73).
   const removeDocument = simulator ? () => effects.removeFromSimulator(udid, runnerId, files.document) : () => Promise.resolve();
-  return { session: iosSession({ page, wda, baseURL, file }), disconnect: () => thenAlways(() => browser.close(), removeDocument) };
+  return {
+    session: iosSession({ page, tab, safari, wda, baseURL, file }),
+    disconnect: () => thenAlways(() => browser.close(), removeDocument),
+  };
 }
 
 /** Lists each staged file in the cleanup list `start` names, if it named one (shyden-labs/playwright-devices#73). */
