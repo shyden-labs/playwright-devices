@@ -149,14 +149,18 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
 /** Screen point = page box centre, shifted down by a 100-point toolbar. */
 const centreOnScreen = (box: Box): ScreenPoint => ({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
 
-function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState) {
+function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState, { underStatusBar = 0, pageTop = 100 } = {}) {
   const calls: string[] = [];
   /** Each read of where the page sits on the screen: one marker search on the iPhone, ~2 s on a large page. */
   const screenReads: string[] = [];
   const clock = fakeClock();
   const page = realInputPage(fakePage(calls, box, view, state), {
     input: fakeInput(calls, state),
-    readScreenMap: () => (screenReads.push('read'), Promise.resolve(centreOnScreen)),
+    readScreenMap: () => (
+      screenReads.push('read'),
+      Promise.resolve((at: Box) => ({ ...centreOnScreen(at), y: centreOnScreen(at).y - 100 + pageTop }))
+    ),
+    underStatusBar,
     baseURL: 'http://127.0.0.1:4173/',
     clock,
   });
@@ -600,6 +604,46 @@ describe('realInputPage', () => {
     });
   });
 
+  describe("a target under the phone's status bar, where Safari never clicks (shyden-labs/playwright-devices#215)", () => {
+    const view = { left: 0, top: 0, width: 400, height: 300 };
+    /** The iPhone Duo simulator's: the page starts at the top of the screen, and 64 px down pressed nothing while 65 did. */
+    const duo = { underStatusBar: 65, pageTop: 0 };
+    const target = (centreY: number): Box => ({ x: 0, y: centreY - 10, width: 40, height: 20 });
+
+    it('drags the page down by finger until the target is clear, then taps it', async () => {
+      const { calls, page } = build(inTurn([target(11), target(11), target(161)]), view, undefined, duo);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['finger drag 200,75 to 200,225', 'wda tap 20,161']);
+    });
+
+    it('refuses, naming the target and the status bar, when no drag moves it clear, and taps nothing', async () => {
+      const { calls, page } = build(target(64), view, undefined, duo);
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        'cannot tap role=button: its centre stayed at page y 64, under the status bar (the top 65 points of the screen), where the phone presses nothing: a finger drag no longer moves the page',
+      );
+      expect(calls).toEqual(['finger drag 200,75 to 200,225']);
+    });
+
+    it('taps at once just below the bar', async () => {
+      const { calls, page } = build(target(65), view, undefined, duo);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['wda tap 20,65']);
+    });
+
+    it('taps at once at the top of a page that starts below the bar', async () => {
+      const { calls, page } = build(target(1), view, undefined, { ...duo, pageTop: 62 });
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['wda tap 20,63']);
+    });
+  });
+
   it('taps a target whose centre sits on the edge of what shows without dragging', async () => {
     const { calls, page } = build({ x: 0, y: 292, width: 40, height: 40 }, TABLET_VIEW);
 
@@ -633,6 +677,77 @@ describe('realInputPage', () => {
 
     expect(calls.filter((c) => c.startsWith('finger drag'))).toHaveLength(17);
     expect(calls.at(-1)).toBe('wda tap 20,410');
+  });
+
+  it('goes on dragging when a drag only pans what shows, the target staying put on the page', async () => {
+    // pixel_tablet emulator, run 50496926315: with the keyboard up the first drag panned what shows 0 to 172 px while
+    // Colour stayed at page y 735.6, and the tap was refused as if the drag had moved nothing.
+    const calls: string[] = [];
+    const drags = () => calls.filter((c) => c.startsWith('finger drag')).length;
+    const page = realInputPage(
+      fakePage(calls, { x: 16, y: 714, width: 897, height: 43 }, () => ({ ...TABLET_VIEW, top: 172 * drags() })),
+      {
+        input: fakeInput(calls),
+        readScreenMap: () => Promise.resolve(centreOnScreen),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      },
+    );
+
+    await page.getByLabel('Colour').tap();
+
+    expect(drags()).toBe(3);
+    expect(calls.at(-1)).toBe('wda tap 464.5,319.5');
+  });
+
+  it('aims again, touching nothing first, when what shows shrinks while the phone clears what covers the point', async () => {
+    // pixel_tablet emulator, run 50496926315: Email was aimed at with 600 CSS px showing; reading what of Chrome's
+    // covers the point took 1 s, the keyboard came up to leave 312, and the finger landed on it.
+    const calls: string[] = [];
+    let height = 600;
+    const input: RealInput = {
+      ...fakeInput(calls),
+      clearAt: (point) => {
+        calls.push(`clear ${point.x},${point.y}`);
+        height = 312;
+        return Promise.resolve();
+      },
+    };
+    const page = realInputPage(
+      fakePage(
+        calls,
+        () => (calls.some((c) => c.startsWith('finger drag')) ? SHOWING : UNDER_KEYBOARD),
+        () => ({ ...TABLET_VIEW, height }),
+      ),
+      { input, readScreenMap: () => Promise.resolve(centreOnScreen), baseURL: 'http://127.0.0.1:4173/', clock: fakeClock() },
+    );
+
+    await page.getByLabel('Email').tap();
+
+    expect(calls.map((c) => c.split(' ').slice(0, 2).join(' '))).toEqual([
+      'clear 452.5,472.5',
+      'finger drag',
+      'clear 452.5,272.5',
+      'wda tap',
+    ]);
+  });
+
+  it('clears what covers a page point before a mouse click touches it', async () => {
+    const calls: string[] = [];
+    const input: RealInput = {
+      ...fakeInput(calls),
+      clearAt: (point) => Promise.resolve(void calls.push(`clear ${point.x},${point.y}`)),
+    };
+    const page = realInputPage(fakePage(calls), {
+      input,
+      readScreenMap: () => Promise.resolve(centreOnScreen),
+      baseURL: 'http://127.0.0.1:4173/',
+      clock: fakeClock(),
+    });
+
+    await page.mouse.click(5, 6);
+
+    expect(calls).toEqual(['clear 5,106', 'wda tap 5,106, the keyboard rising']);
   });
 
   it('refuses, naming the last two reads, when the target never stops moving within 5 s', async () => {

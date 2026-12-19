@@ -6,6 +6,7 @@
 #   run-journey.zsh ios-sim <udid>                 booted iOS Simulator
 #   run-journey.zsh android <serial> <route>       phone or emulator; route android-cdp or android-playwright
 #   PROBE=<script.ts> run-journey.zsh …            the same device side, a measurement script instead of the journey
+#   DEVICE_SPEC=<file.ts> run-journey.zsh …        a probe spec on the journey's own fixture, kept as <target>-<spec>-<date>-<time>
 #
 # Claim first: the USB phones through ~/.claude/locks/usb-devices (a simulator run too: its
 # inspector proxy attaches every iPhone on USB), a simulator or
@@ -32,14 +33,26 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Waits for `url` to answer with a body matching `pattern`, failing at `ceiling` seconds naming `what`.
+# Waits for `url` to answer with a body matching `pattern`, failing at `ceiling` seconds naming `what`. Given its process
+# and log, it fails at once when that process stops first: four dead launches were each waited for 300 s (round 50506447537).
 wait_for() {
-  local url=$1 pattern=$2 ceiling=$3 what=$4 start=$SECONDS
+  local url=$1 pattern=$2 ceiling=$3 what=$4 pid=${5:-} log=${6:-} start=$SECONDS
   until curl -sf --max-time 2 $url 2>/dev/null | grep -q -- $pattern; do
+    if [[ -n $pid ]] && ! kill -0 $pid 2>/dev/null; then
+      head -20 $log >&2
+      die "$what stopped before it answered at $url, after $(( SECONDS - start )) s; its log is above"
+    fi
     (( SECONDS - start >= ceiling )) && die "$what did not answer at $url within ${ceiling} s"
     sleep 1
   done
   print "run-journey: $what answered after $(( SECONDS - start )) s"
+}
+
+# Prints each Safari tab the simulator's proxy lists: round 50496926315 found two where a run opens one, and
+# nothing said which (shyden-labs/playwright-devices#38).
+print_tabs() {
+  print "run-journey: Safari's tabs $1:"
+  curl -sf --max-time 5 http://127.0.0.1:9222/json | grep -E '"(title|url)"' || print '  none'
 }
 
 # ios_webkit_debug_proxy listens on every address and has no option to stop that;
@@ -52,13 +65,18 @@ require_pf_rule() {
     die "the pf rule's launchd job (uk.co.shyden.pf) has not loaded it; install mac-setup/ first"
 }
 
-# Starts WebDriverAgent with the cached build in `derived`, logging to `logs`.
+# Starts WebDriverAgent on a simulator with the cached build in `derived`, logging to `logs`. From the built test run file,
+# so xcodebuild has no project or scheme to read. Never by simctl: launched so it got no UI-testing session and stopped
+# with "Failed to background test runner within 30.0s" (rounds 50513679630 and 50513728420).
 start_wda() {
   local udid=$1 derived=$2 logs=$3
   mkdir -p $logs
-  xcodebuild test-without-building -project $wda/src/WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner \
-    -destination id=$udid -derivedDataPath $derived >$logs/wda.log 2>&1 &
-  pids+=$!
+  local testrun=($derived/Build/Products/*.xctestrun(N))
+  (( $#testrun == 1 )) || die "expected one .xctestrun under $derived/Build/Products, found $#testrun"
+  xcodebuild test-without-building -xctestrun $testrun[1] -destination id=$udid \
+    >$logs/wda-$stamp-$$.log 2>&1 &
+  wda_pid=$! wda_log=$logs/wda-$stamp-$$.log
+  pids+=$wda_pid
 }
 
 target=${1:-}
@@ -75,7 +93,7 @@ case $target in
     xcrun simctl bootstatus $udid -b >/dev/null
     xcrun simctl addmedia $udid $fixtures/device-journey.png
     start_wda $udid $wda/derived-sim $wda/logs-sim
-    wait_for http://127.0.0.1:8100/status '"ready"' 300 WebDriverAgent
+    wait_for http://127.0.0.1:8100/status '"ready"' 300 WebDriverAgent $wda_pid $wda_log
     socket=$(xcrun simctl getenv $udid RWI_LISTEN_SOCKET)
     require_pf_rule
     # The proxy also attaches every iPhone on USB, and cannot name the simulator (it reads only hex
@@ -83,11 +101,18 @@ case $target in
     # from 9300, and leave 9222 to the simulator.
     config=null:9221 port=9300
     for phone in $(idevice_id -l); do config+=,$phone:$port; (( port += 1 )); done
-    ios_webkit_debug_proxy -c $config,:9222 -s unix:$socket >$wda/logs-sim/iwdp.log 2>&1 &
+    ios_webkit_debug_proxy -c $config,:9222 -s unix:$socket >$wda/logs-sim/iwdp-$stamp-$$.log 2>&1 &
     pids+=$!
-    xcrun simctl openurl $udid http://127.0.0.1:9/
+    sleep 2
+    print_tabs 'before its page is opened'
+    # Safari must show a web page for the proxy to list a tab; with one listed already, opening this would add a second,
+    # which every test refuses (round 50501941368).
+    if ! curl -sf --max-time 5 http://127.0.0.1:9222/json | grep -q webSocketDebuggerUrl; then
+      xcrun simctl openurl $udid http://127.0.0.1:9/
+    fi
     # A cold inspector and Safari took 51 s to register at 4-5 GB swap (evidence/ios-simulator-inspector-cold-start-2026-11-19.txt).
     wait_for http://127.0.0.1:9222/json webSocketDebuggerUrl 150 'ios_webkit_debug_proxy (a Safari tab)'
+    print_tabs 'once its page is open'
     # What `playwright-devices start iphone` would set; the fixture puts the document into the simulator's runner.
     export PLAYWRIGHT_DEVICES_TARGET=iphone IOS_UDID=$udid IOS_RUNNER_ID=$runner_id IOS_SIMULATOR=1
     ;;
@@ -109,6 +134,7 @@ if [[ -n ${PROBE:-} ]]; then
   exit $?
 fi
 
+[[ -n ${DEVICE_SPEC:-} ]] && label=$label-${DEVICE_SPEC:t:r:r}
 out=$evidence/$label-$stamp.txt
 print "run-journey: $label, route $route, output $out"
 set +e

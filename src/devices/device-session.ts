@@ -31,6 +31,10 @@ export interface DeviceSession {
   fingerScroll: () => Promise<void>;
   /** The device's screen as PNG bytes, kept as evidence when a test fails. */
   screenshot: () => Promise<Buffer>;
+  /** The device's own description of its screen (WebDriverAgent's source, or a uiautomator dump). */
+  screenSource: () => Promise<string>;
+  /** Further evidence for a failure, each a named text: Android's touches sent and its crash and event logs. */
+  moreEvidence: () => Promise<{ name: string; body: string }[]>;
   /** Shuts a picker a failed step left open, then releases the device; call it in the fixture's teardown. */
   close: () => Promise<void>;
 }
@@ -49,7 +53,7 @@ export type IosDevice = BannerClearer &
   MarkerReader &
   IosSwiper &
   NativeScreen &
-  TabSwitcher & { screenshot(): Promise<Buffer>; close(): Promise<void> };
+  TabSwitcher & { screenshot(): Promise<Buffer>; source(): Promise<string>; close(): Promise<void> };
 
 /** What clearing Safari's banners needs of WebDriverAgent (shyden-labs/playwright-devices#170). */
 export type BannerClearer = RealInput & { dismissSafariBanners(): Promise<string[]> };
@@ -67,6 +71,13 @@ export interface IosSessionOptions {
   file: FileInFiles;
 }
 
+/**
+ * How far down Safari presses nothing on a page that starts at the top of the screen: 64 points down did not click and 65
+ * did (iPhone Duo simulator, iOS 27.1, round 50521705919). Neither WebDriverAgent, whose status bar there is 223 by 317,
+ * nor the page, whose safe area is 0, says so (shyden-labs/playwright-devices#215).
+ */
+const STATUS_BAR_POINTS = 65;
+
 export function iosSession({ page, tab, safari, wda, baseURL, file }: IosSessionOptions): DeviceSession {
   const tabs = iosTabs({
     first: { page, tab },
@@ -79,7 +90,13 @@ export function iosSession({ page, tab, safari, wda, baseURL, file }: IosSession
         await requireFront();
         await wda.dismissSafariBanners();
       };
-      return realInputPage(raw, { input: wda, readScreenMap: screenMapOf(raw, wda), beforeInput, baseURL });
+      return realInputPage(raw, {
+        input: wda,
+        readScreenMap: screenMapOf(raw, wda),
+        beforeInput,
+        underStatusBar: STATUS_BAR_POINTS,
+        baseURL,
+      });
     },
   });
   return {
@@ -89,6 +106,8 @@ export function iosSession({ page, tab, safari, wda, baseURL, file }: IosSession
     nativeChoosePhoto: () => iosChoosePhoto(wda),
     fingerScroll: () => iosFingerScroll(wda),
     screenshot: () => wda.screenshot(),
+    screenSource: () => wda.source(),
+    moreEvidence: () => Promise.resolve([]),
     close: () =>
       thenAlways(
         () => iosClosePicker(wda),
@@ -135,6 +154,12 @@ export async function androidSession({ page, adb, baseURL, files, recordStaged }
     nativeChoosePhoto: () => androidChoosePhoto(screen),
     fingerScroll: () => androidFingerScroll(adb),
     screenshot: () => screen.screenshot(),
+    screenSource: () => screen.source(),
+    moreEvidence: async () => [
+      { name: 'touches sent', body: screen.touchesSent().join('\n') },
+      { name: 'device log', body: await screen.deviceLog() },
+      { name: 'memory killer log', body: await screen.memoryLog() },
+    ],
     close: () =>
       thenAlways(
         () => androidClosePicker(screen),
@@ -162,3 +187,8 @@ export function withNamedSteps(session: DeviceSession, step: NamedStep): DeviceS
 
 /** How a phone is driven: Safari through WebDriverAgent, or Chrome over CDP or Playwright's Android support. */
 export type Route = 'ios-webkit' | 'android-cdp' | 'android-playwright';
+
+/** The touches a page recorded as `window.touchesSeen`, none if it records none; run in the page by `page.evaluate`. */
+export function touchesSeen(view: { touchesSeen?: string[] } = window as unknown as { touchesSeen?: string[] }): string[] {
+  return view.touchesSeen ?? [];
+}

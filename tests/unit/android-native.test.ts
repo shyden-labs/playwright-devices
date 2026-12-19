@@ -15,13 +15,13 @@ import type { WdaClock } from '../../src/devices/wda-client.ts';
 const LONGEST_CEILING_MS = 60_000;
 
 /** A clock that only moves when the code sleeps. */
-function fakeClock(): WdaClock {
+function fakeClock(longest = LONGEST_CEILING_MS): WdaClock {
   let t = 0;
   return {
     now: () => t,
     sleep: (ms: number) => {
       t += ms;
-      if (t > LONGEST_CEILING_MS) return Promise.reject(new Error(`waited past ${LONGEST_CEILING_MS} ms: a wait has no ceiling`));
+      if (t > longest) return Promise.reject(new Error(`waited past ${longest} ms: a wait has no ceiling`));
       return Promise.resolve();
     },
   };
@@ -35,10 +35,13 @@ interface Node {
   bounds: [number, number, number, number];
 }
 
+/** Escapes as uiautomator does: Photos & videos is dumped as Photos &amp; videos. */
+const xml = (text: string) => text.replaceAll('&', '&amp;');
+
 function dumpOf(nodes: Node[]): string {
   const lines = nodes.map(
     ({ id = '', text = '', desc = '', bounds: [l, t, r, b] }) =>
-      `<node text="${text}" resource-id="${id}" content-desc="${desc}" bounds="[${l},${t}][${r},${b}]" />`,
+      `<node text="${xml(text)}" resource-id="${id}" content-desc="${xml(desc)}" bounds="[${l},${t}][${r},${b}]" />`,
   );
   return `<hierarchy rotation="0">${lines.join('')}</hierarchy>UI hierchary dumped to: /dev/tty`;
 }
@@ -61,14 +64,19 @@ function fakeAdb(screens: Node[][]) {
 
 const GREEN: Node = { text: 'Green', bounds: [100, 900, 980, 1040] };
 const FILES: Node = { text: 'Files', bounds: [0, 2000, 200, 2100] };
+const MEDIA_PICKER: Node = { text: 'Media picker', bounds: [0, 1600, 1080, 1700] };
+const PHOTOS_AND_VIDEOS: Node = { text: 'Photos & videos', bounds: [0, 1800, 1080, 1900] };
+const WHILE_USING: Node = { text: 'While using the app', bounds: [134, 1178, 945, 1322] };
 const FILE: Node = { text: 'device-journey.txt', bounds: [0, 400, 1080, 600] };
 const PHOTO: Node = { desc: 'Photo taken on 20 Nov 2026, 10:01', bounds: [100, 500, 400, 800] };
 const DONE: Node = { text: 'Done', bounds: [800, 2200, 1000, 2300] };
 const CANCEL: Node = { text: 'Cancel', bounds: [0, 2200, 200, 2300] };
 
 describe('connectAndroidScreen', () => {
-  it('reads the screen with a uiautomator dump to the terminal', () => {
-    expect(DUMP_COMMAND).toEqual(['exec-out', 'uiautomator', 'dump', '/dev/tty']);
+  it('reads every window on the screen with a uiautomator dump to the terminal', () => {
+    // Round 16 (run 45005023346): the pixel_tablet showed Chrome's open Colour list, yet a plain
+    // dump had no "Green"; the list is its own window, which only --windows reads.
+    expect(DUMP_COMMAND).toEqual(['exec-out', 'uiautomator', 'dump', '--windows', '/dev/tty']);
   });
 
   it('tapFirstShown touches the centre of the first listed text with adb input tap, and answers it', async () => {
@@ -124,7 +132,7 @@ describe('connectAndroidScreen', () => {
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
 
     await expect(screen.tapFirstDescribed('Photo taken on')).rejects.toThrow(
-      'nothing described "Photo taken on…" showed within 60000 ms; nothing was touched',
+      'nothing described "Photo taken on…" showed and held still within 60000 ms; nothing was touched',
     );
   });
 });
@@ -145,12 +153,15 @@ function chromeScreen({
   holder,
   bar,
   barShown = true,
+  barInset = 21,
   focused = true,
   message,
 }: {
   holder?: string;
   bar?: string;
   barShown?: boolean;
+  /** How far below its view's top the bar's contents start. */
+  barInset?: number;
   focused?: boolean;
   message?: string;
 }) {
@@ -172,7 +183,7 @@ function chromeScreen({
   if (bar !== undefined) {
     lines.push(
       `          org.chromium.KeyboardAccessoryView{90436de ${barShown ? 'V' : 'G'}FE...... ......ID ${bar} #7f01073e app:id/keyboard_accessory alpha=1.0 viewInfo = }`,
-      '            android.widget.LinearLayout{5051254 V.E...... ......ID 0,21-1080,189 #7f010052 app:id/accessory_bar_contents alpha=1.0 viewInfo = }',
+      `            android.widget.LinearLayout{5051254 V.E...... ......ID 0,${barInset}-1080,189 #7f010052 app:id/accessory_bar_contents alpha=1.0 viewInfo = }`,
     );
   }
   if (message !== undefined) {
@@ -207,8 +218,14 @@ describe('real input on Android', () => {
     // contents began at 1335, the same as uiautomator's dump of the same moment.
     const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383' })]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    // The accessory view above the bar's contents (1314) takes touches there, as on the pixel_tablet emulator.
+    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1215, coveredFrom: 1314 });
+  });
 
-    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1215 });
+  it("pageArea says nothing covers the page above the bar when the bar's view starts where its contents do", async () => {
+    const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', barInset: 0 })]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1194 });
   });
 
   it('pageArea does not count the bar Chrome keeps listed, inside a hidden box, once the keyboard has closed (shyden-labs/playwright-devices#161)', async () => {
@@ -250,19 +267,19 @@ describe('real input on Android', () => {
     const sent = (calls: string[]) => calls.filter((call) => call.startsWith('shell input'));
 
     it.each([
-      ['a tap', (screen: AndroidScreen) => screen.tapAt({ x: 421.8, y: 1300.9 }), 'shell input tap 422 1301'],
+      ['a point', (screen: AndroidScreen) => screen.clearAt({ x: 421.8, y: 1300.9 }), []],
       [
         'a drag',
         (screen: AndroidScreen) => screen.swipe({ x: 540, y: 1300 }, { x: 540, y: 600 }),
-        'shell input swipe 540 1300 540 600 400',
+        ['shell input swipe 540 1300 540 600 400'],
       ],
-    ])('%s under it waits until it has gone', async (_what, act, command) => {
+    ])('%s under it waits until it has gone', async (_what, act, commands) => {
       const device = fakeScreens([COVERED, COVERED, CLEAR]);
       const clock = fakeClock();
 
       await act(connectAndroidScreen({ adb: device.adb, clock }));
 
-      expect(device.calls).toEqual([...Array<string>(3).fill('shell dumpsys activity top'), command]);
+      expect(device.calls).toEqual([...Array<string>(3).fill('shell dumpsys activity top'), ...commands]);
       expect(clock.now()).toBe(500);
     });
 
@@ -271,26 +288,26 @@ describe('real input on Android', () => {
       const overKeyboard = chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', message: '42,1205-1038,1362' });
       const device = fakeScreens([overKeyboard, CLEAR]);
 
-      await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).tapAt({ x: 422, y: 1160 });
+      await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).clearAt({ x: 422, y: 1160 });
 
-      expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top', 'shell input tap 422 1160']);
+      expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top']);
     });
 
-    it('a tap beside it does not wait', async () => {
+    it('a point beside it does not wait', async () => {
       const device = fakeScreens([COVERED]);
       const clock = fakeClock();
 
-      await connectAndroidScreen({ adb: device.adb, clock }).tapAt({ x: 421, y: 1100 });
+      await connectAndroidScreen({ adb: device.adb, clock }).clearAt({ x: 421, y: 1100 });
 
-      expect(sent(device.calls)).toEqual(['shell input tap 421 1100']);
+      expect(device.calls).toEqual(['shell dumpsys activity top']);
       expect(clock.now()).toBe(0);
     });
 
-    it('a tap under one that stays fails at 15 s, naming it, and touches nothing', async () => {
+    it('a point under one that stays fails at 15 s, naming it, and touches nothing', async () => {
       const device = fakeScreens([COVERED]);
       const clock = fakeClock();
 
-      await expect(connectAndroidScreen({ adb: device.adb, clock }).tapAt({ x: 421, y: 1300 })).rejects.toThrow(
+      await expect(connectAndroidScreen({ adb: device.adb, clock }).clearAt({ x: 421, y: 1300 })).rejects.toThrow(
         "a message of Chrome's own still covered the point (421, 1300) after 15000 ms; nothing was touched",
       );
 
@@ -303,6 +320,54 @@ describe('real input on Android', () => {
     const device = fakeAdb([[]]);
     await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).tapAt({ x: 131.6, y: 367.4 });
     expect(device.taps()).toEqual(['shell input tap 132 367']);
+  });
+
+  it('touchesSent lists every tap and drag sent, in order, with when and where, so a failure shows where a touch landed', async () => {
+    const device = fakeAdb([[], [GREEN]]);
+    const clock = fakeClock();
+    const screen = connectAndroidScreen({ adb: device.adb, clock });
+    await screen.tapAt({ x: 131.6, y: 367.4 });
+    await clock.sleep(250);
+    await screen.swipe({ x: 640.4, y: 668.6 }, { x: 640, y: 356 });
+    await screen.tapFirstShown(['Green']);
+    expect(screen.touchesSent()).toEqual(['0 ms tap at 132,367', '250 ms drag from 640,669 to 640,356', '500 ms tap at 540,970']);
+  });
+
+  it('touchesSent answers a copy: what the caller does with it cannot change the record', async () => {
+    const screen = connectAndroidScreen({ adb: fakeAdb([[]]).adb, clock: fakeClock() });
+    await screen.tapAt({ x: 1, y: 2 });
+    screen.touchesSent().push('not sent');
+    expect(screen.touchesSent()).toEqual(['0 ms tap at 1,2']);
+  });
+
+  it('lists the text typed among the touches sent, with when', async () => {
+    // pixel_tablet emulator, run 45037655845: "Ana" arrived as "AAna"; when it was typed was not recorded.
+    const device = fakeAdb([[]]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    await screen.typeText('Ana');
+    expect(screen.touchesSent()).toEqual(['0 ms type "Ana"']);
+  });
+
+  it('lists a note among the touches sent, with when', async () => {
+    const device = fakeAdb([[]]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    screen.note('aim at box');
+    await screen.tapAt({ x: 1, y: 2 });
+    expect(screen.touchesSent()).toEqual(['0 ms aim at box', '0 ms tap at 1,2']);
+  });
+
+  it('memoryLog reads what the low-memory killer and the activity manager logged, once, without waiting', async () => {
+    // pixel_tablet emulator, run 45027508984: Chrome, the keyboard, Play Store and Wellbeing died within
+    // 0.5 s of a Play services update; the crash and event logs cannot say whether memory ran out.
+    const device = fakeAdb([[]]);
+    await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).memoryLog();
+    expect(device.calls).toEqual(['logcat -d -b main -b system -s lmkd lowmemorykiller ActivityManager -t 2000']);
+  });
+
+  it("deviceLog reads the phone's crash and event logs once, without waiting, to show why an app left the screen", async () => {
+    const device = fakeAdb([[]]);
+    await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).deviceLog();
+    expect(device.calls).toEqual(['logcat -d -b crash -b events -t 2000']);
   });
 
   it("typeText sends the text through the phone's shell quoted, with spaces as %s", async () => {
@@ -378,6 +443,15 @@ describe('screenshot', () => {
   });
 });
 
+describe('source', () => {
+  it('answers the whole uiautomator dump of the screen', async () => {
+    const device = fakeAdb([[FILES]]);
+    const dump = await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).source();
+    expect(dump).toContain('text="Files"');
+    expect(device.calls).toEqual([DUMP_COMMAND.join(' ')]);
+  });
+});
+
 describe('the steps a person takes on Android', () => {
   it('<select>: touches the option in Chrome’s native list', async () => {
     const device = fakeAdb([[GREEN]]);
@@ -391,10 +465,69 @@ describe('the steps a person takes on Android', () => {
     expect(device.taps()).toEqual(['shell input tap 100 2050', 'shell input tap 540 500']);
   });
 
+  it('file: Media picker, where the chooser names its file browser so, then the file', async () => {
+    // pixel_9 emulator, round 16 (run 45005023346): the chooser offered Camcorder, Camera and Media picker,
+    // no Files; round 17 (run 45007095925) measured Media picker opening the file browser (Recent files).
+    const device = fakeAdb([[MEDIA_PICKER], [FILE]]);
+    await androidChooseFile(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }), 'device-journey.txt');
+    expect(device.taps()).toEqual(['shell input tap 540 1650', 'shell input tap 540 500']);
+  });
+
+  it('file: Photos & videos when the chooser names the file browser that way, then the file', async () => {
+    // pixel_9 emulator, run 45027508984: once Android's photo picker took file choosing (cdp route), the
+    // chooser offered Camera, Camcorder and Photos & videos; Photos & videos opened the same Recent browser.
+    const device = fakeAdb([[PHOTOS_AND_VIDEOS], [FILE]]);
+    await androidChooseFile(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }), 'device-journey.txt');
+    expect(device.taps()).toEqual(['shell input tap 540 1850', 'shell input tap 540 500']);
+  });
+
+  it("file: answers a fresh phone's camera prompt While using the app, then Files, then the file", async () => {
+    // pixel_9 emulator, run 44993134413: Chrome asked to take pictures before its chooser showed. Run
+    // 44995686112 answered Only this time, and Chrome was gone behind the chooser: Android withdraws a
+    // one-time permission, ending the app, once it leaves the screen.
+    const device = fakeAdb([[WHILE_USING], [FILES], [FILE]]);
+    await androidChooseFile(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }), 'device-journey.txt');
+    expect(device.taps()).toEqual(['shell input tap 540 1250', 'shell input tap 100 2050', 'shell input tap 540 500']);
+  });
+
   it('photo: the newest photo, then Done', async () => {
-    const device = fakeAdb([[PHOTO], [DONE]]);
+    const device = fakeAdb([[PHOTO], [PHOTO], [DONE]]);
     await androidChoosePhoto(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }));
     expect(device.taps()).toEqual(['shell input tap 250 650', 'shell input tap 900 2250']);
+  });
+
+  it('photo: waits for the photo to stop moving before touching it', async () => {
+    // pixel_9 emulator, run 45035234085: the tap went to 179,1063 as the picker's sheet opened; a banner
+    // ("Chrome will only have access to the photos you select") then pushed the photo to 1232-1590.
+    const moving: Node = { ...PHOTO, bounds: [100, 900, 400, 1200] };
+    const device = fakeAdb([[PHOTO], [moving], [moving], [DONE]]);
+    await androidChoosePhoto(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }));
+    expect(device.taps()).toEqual(['shell input tap 250 1050', 'shell input tap 900 2250']);
+  });
+
+  it('photo: the newest photo alone when the picker closes on the tap, with no Done to wait for', async () => {
+    // pixel_9 emulator, run 45027508984: the page had 18.png, the picker was gone, and waiting for Done failed.
+    const device = fakeAdb([[PHOTO], [PHOTO], []]);
+    await androidChoosePhoto(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }));
+    expect(device.taps()).toEqual(['shell input tap 250 650']);
+    // Two looks agree where the photo is, and one finds the picker gone: no wait for Done.
+    expect(device.calls.filter((call) => call.startsWith('exec-out uiautomator'))).toHaveLength(3);
+  });
+
+  it('photo: waits while the picker is still open without Done, then Done', async () => {
+    const device = fakeAdb([[PHOTO], [PHOTO], [PHOTO, DONE]]);
+    await androidChoosePhoto(connectAndroidScreen({ adb: device.adb, clock: fakeClock() }));
+    expect(device.taps()).toEqual(['shell input tap 250 650', 'shell input tap 900 2250']);
+  });
+
+  it('photo: fails at the ceiling naming Done when the picker stays open and Done never shows', async () => {
+    const device = fakeAdb([[PHOTO]]);
+    // One poll goes on seeing the photo hold still before the 60 s wait for Done starts.
+    const clock = fakeClock(LONGEST_CEILING_MS + 1_000);
+    await expect(androidChoosePhoto(connectAndroidScreen({ adb: device.adb, clock }))).rejects.toThrow(
+      'the photo picker neither closed nor showed "Done" within 60000 ms',
+    );
+    expect(device.taps()).toEqual(['shell input tap 250 650']);
   });
 
   it('teardown: Cancel, then Done, whichever shows, without waiting', async () => {
@@ -421,16 +554,19 @@ describe('stageAndroidFile', () => {
     expect(listed).toEqual(['/sdcard/Pictures/device-journey.png', 'pushed after 1 listed']);
   });
 
-  it('pushes the file, has it indexed so pickers list it, and removes both on cleanup', async () => {
+  it('pushes the file, dates it now, has it indexed so pickers list it, and removes both on cleanup', async () => {
+    // OnePlus, 2026-11-24 23:53: adb push kept the checkout's 3-day-old time, the Files picker's Recent list
+    // showed newer files only, and "device-journey.txt" never showed; with the time set to now the journey passed.
     const device = fakeAdb([[]]);
     const remove = await stageAndroidFile(device.adb, '/repo/fixtures/device-journey.png', '/sdcard/Pictures');
 
     expect(device.calls).toEqual([
       'push /repo/fixtures/device-journey.png /sdcard/Pictures/device-journey.png',
+      'shell touch /sdcard/Pictures/device-journey.png',
       'shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/device-journey.png',
     ]);
     await remove();
-    expect(device.calls.slice(2)).toEqual([
+    expect(device.calls.slice(3)).toEqual([
       'shell rm -f /sdcard/Pictures/device-journey.png',
       'shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/device-journey.png',
     ]);
