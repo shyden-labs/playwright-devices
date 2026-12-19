@@ -34,9 +34,10 @@ const MENU_CEILING_S = 5;
 const SAFARI = 'com.apple.mobilesafari';
 /**
  * WebDriverAgent relaunches Safari for its session, then waits up to 10 s for it to settle: measured 2026-11-29,
- * 2.5 s and 1.4 s, and once past the 2 s request ceiling (shyden-labs/playwright-devices#76).
+ * 2.5 s and 1.4 s, and once past the 2 s request ceiling (shyden-labs/playwright-devices#76). Every other answer about
+ * Safari waits for snapshots of its page: about 1.7 s a lookup with 1,500 lines (2026-12-19, shyden-labs/playwright-devices#201).
  */
-const SAFARI_SESSION_CEILING_MS = 20_000;
+const SAFARI_CEILING_MS = 20_000;
 /** The long-pressed tab button's menu always offers "New Tab"; it shows the menu is up. */
 const TAB_MENU = "label == 'New Tab' AND type == 'XCUIElementTypeButton'";
 /** With two tabs "Close Both Tabs", with more "Close All N Tabs"; the confirmation repeats the label. */
@@ -136,7 +137,7 @@ function session(options: StartOptions, spawner: Spawner) {
 
   /** The element a WebDriverAgent lookup found, or undefined when it found none. */
   async function element(session: string, using: string, value: string): Promise<string | undefined> {
-    const answer = await spawner.request('POST', `${session}/element`, { using, value });
+    const answer = await spawner.request('POST', `${session}/element`, { using, value }, SAFARI_CEILING_MS);
     return answer === null ? undefined : (JSON.parse(answer) as { value?: { ELEMENT?: string } }).value?.ELEMENT;
   }
 
@@ -163,7 +164,7 @@ function session(options: StartOptions, spawner: Spawner) {
       'POST',
       `${WDA}/session`,
       { capabilities: { alwaysMatch: { bundleId: SAFARI } } },
-      SAFARI_SESSION_CEILING_MS,
+      SAFARI_CEILING_MS,
     );
     if (opened === null) {
       throw new NotStarted(`WebDriverAgent opened no Safari session at ${WDA}/session, so the tabs open before the run cannot be closed`);
@@ -174,7 +175,7 @@ function session(options: StartOptions, spawner: Spawner) {
       if (tabs === undefined) {
         throw new NotStarted('Safari shows no tab button (TabOverviewButton), so the tabs open before the run cannot be closed');
       }
-      await spawner.request('POST', `${session}/wda/element/${tabs}/touchAndHold`, { duration: 1.2 });
+      await spawner.request('POST', `${session}/wda/element/${tabs}/touchAndHold`, { duration: 1.2 }, SAFARI_CEILING_MS);
       await shown(
         session,
         TAB_MENU,
@@ -184,17 +185,17 @@ function session(options: StartOptions, spawner: Spawner) {
       // On Safari's start page the menu offers neither, and the home screen puts it away.
       const closeAll = await element(session, 'predicate string', CLOSE_ALL);
       if (closeAll !== undefined) {
-        await spawner.request('POST', `${session}/element/${closeAll}/click`);
+        await spawner.request('POST', `${session}/element/${closeAll}/click`, undefined, SAFARI_CEILING_MS);
         await spawner.sleep(POLL_MS);
         const confirm = await shown(session, CLOSE_ALL, `Safari's confirmation to close all tabs did not show within ${MENU_CEILING_S} s`);
-        await spawner.request('POST', `${session}/element/${confirm}/click`);
+        await spawner.request('POST', `${session}/element/${confirm}/click`, undefined, SAFARI_CEILING_MS);
       } else {
         const closeOne = await element(session, 'predicate string', CLOSE_ONE);
-        if (closeOne !== undefined) await spawner.request('POST', `${session}/element/${closeOne}/click`);
+        if (closeOne !== undefined) await spawner.request('POST', `${session}/element/${closeOne}/click`, undefined, SAFARI_CEILING_MS);
       }
-      await spawner.request('POST', `${WDA}/wda/homescreen`);
+      await spawner.request('POST', `${WDA}/wda/homescreen`, undefined, SAFARI_CEILING_MS);
     } finally {
-      await spawner.request('DELETE', session);
+      await spawner.request('DELETE', session, undefined, SAFARI_CEILING_MS);
     }
   }
 
