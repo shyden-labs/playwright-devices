@@ -200,6 +200,27 @@ describe('screenMapOf', () => {
     expect(log.filter((entry) => entry.startsWith('removed'))).toEqual([]);
   });
 
+  it.each([
+    [1, 'draws the marker'],
+    [2, 'reads what shows'],
+    [3, 'removes the marker'],
+  ])("says the page closed, with no 'Target closed', when it closes as call %i %s (shyden-labs/playwright-devices#161)", async (fatal) => {
+    // Real iPhone Air, 2026-12-19: one of eight tests timed out mid-tap added 'Target page, context or browser has
+    // been closed' from the read in flight, before the page itself said it was closed.
+    const open = fakePage([]);
+    let calls = 0;
+    const page: MarkerPage = {
+      evaluate: (fn, arg) =>
+        ++calls === fatal
+          ? Promise.reject(new Error('page.evaluate: Target page, context or browser has been closed'))
+          : open.evaluate(fn, arg),
+      isClosed: () => false,
+    };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+
+    await expect(pointOf(screenMapOf(page, reader), box)).rejects.toThrow(/^the page closed while a tap was being aimed$/);
+  });
+
   it('still passes on a failure to remove the marker while the page is open', async () => {
     const log: string[] = [];
     const open = fakePage(log);
