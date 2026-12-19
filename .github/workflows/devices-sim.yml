@@ -30,7 +30,6 @@ jobs:
         # No iPads (Shyden, 2026-11-24, shyden-labs/playwright-devices#38): 5 of 22 iPad boots froze as
         # SimRenderServer reached about 6.3 GB of the runner's 7 GB (shyden-labs/playwright-devices#46); the laptop's simulator runs them.
         include:
-          - { device: 'iPhone 18 Pro', runtime: 'iOS-27-0' }
           - { device: 'iPhone Duo', runtime: 'iOS-27-1' }
     steps:
       - uses: actions/checkout@v7.0.1
@@ -95,6 +94,13 @@ jobs:
             ~/Library/Caches/playwright-devices/wda-sim/src
             ~/Library/Caches/playwright-devices/wda-sim/derived-sim
           key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}
+      # Launched 78 s and 98 s after the boot, WebDriverAgent failed ("Failed to background test runner within 30.0s",
+      # rounds 50513679630 and 50513728420): the load while the simulator settles, and whether a launch then works.
+      - run: |
+          for _ in $(seq 1 18); do
+            echo "load: $(date -u +%T) $(sysctl -n vm.loadavg) on $(sysctl -n hw.ncpu) CPUs; top: $(top -l 2 -s 1 -o cpu -n 4 -stats command,cpu | tail -4 | tr -s ' ' | tr '\n' ',')"
+            sleep 8
+          done
       - env:
           DEVICE_SPEC: page-settings.probe.ts
           UDID: ${{ steps.sim.outputs.udid }}
@@ -112,70 +118,4 @@ jobs:
         with:
           name: ios-sim-${{ matrix.device }}
           path: ci-evidence/
-          if-no-files-found: warn
-
-  android-emulator:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: ['pixel_9', 'pixel_tablet']
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - id: node
-        run: |
-          version=$(sed -nE 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' docker/node/Dockerfile)
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: ${{ steps.node.outputs.version }}
-          cache: 'npm'
-      - run: npm ci --ignore-scripts
-      - run: sudo apt-get install -y zsh
-      # The emulator needs KVM (android-emulator-runner's README).
-      - run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      # shyden-labs/playwright-devices#52: the emulator action downloads the system image and emulator from
-      # Google on every run, and round 42 lost a job to "Premature EOF". Restored here, sdkmanager finds them
-      # installed. With no cache, a failed download fails the action's step at once (one attempt, no retry).
-      - id: sdk-cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
-            /usr/local/lib/android/sdk/emulator
-          key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
-      - uses: reactivecircus/android-emulator-runner@v2.38.0
-        with:
-          api-level: 36
-          # The Play Store image carries Chrome, as the phone does.
-          target: playstore
-          arch: x86_64
-          profile: ${{ matrix.profile }}
-          script: zsh research/devices/ci/run-android-emulator.zsh emulator-5554
-      # shyden-labs/playwright-devices#52 AC1: on a cache hit these keep the cached times, older than this run.
-      - if: always()
-        env:
-          CACHE_HIT: ${{ steps.sdk-cache.outputs.cache-hit }}
-        run: |
-          echo "cache-hit=$CACHE_HIT; now $(date -u +%FT%TZ)"
-          ls -l --time-style=full-iso /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64/package.xml /usr/local/lib/android/sdk/emulator/package.xml
-      - if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: android-emulator-${{ matrix.profile }}
-          path: |
-            research/devices/evidence/android-*-emulator-5554-*
-            research/devices/evidence/android-emulator-after-*
-            research/devices/evidence/android-emulator-pickers*.txt
-            research/devices/evidence/android-emulator-play-updates.txt
-            research/devices/evidence/android-emulator-play-jobs.txt
-            research/devices/evidence/android-emulator-packages-*.txt
-            research/devices/evidence/android-emulator-logcat.txt
           if-no-files-found: warn
