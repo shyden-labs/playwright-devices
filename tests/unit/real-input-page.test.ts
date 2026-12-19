@@ -149,14 +149,18 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
 /** Screen point = page box centre, shifted down by a 100-point toolbar. */
 const centreOnScreen = (box: Box): ScreenPoint => ({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
 
-function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState) {
+function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState, { underStatusBar = 0, pageTop = 100 } = {}) {
   const calls: string[] = [];
   /** Each read of where the page sits on the screen: one marker search on the iPhone, ~2 s on a large page. */
   const screenReads: string[] = [];
   const clock = fakeClock();
   const page = realInputPage(fakePage(calls, box, view, state), {
     input: fakeInput(calls, state),
-    readScreenMap: () => (screenReads.push('read'), Promise.resolve(centreOnScreen)),
+    readScreenMap: () => (
+      screenReads.push('read'),
+      Promise.resolve((at: Box) => ({ ...centreOnScreen(at), y: centreOnScreen(at).y - 100 + pageTop }))
+    ),
+    underStatusBar,
     baseURL: 'http://127.0.0.1:4173/',
     clock,
   });
@@ -597,6 +601,46 @@ describe('realInputPage', () => {
       const { page } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch: closed });
 
       await expect(page.getByRole('button').tap()).rejects.toThrow('has been closed');
+    });
+  });
+
+  describe("a target under the phone's status bar, where Safari never clicks (shyden-labs/playwright-devices#215)", () => {
+    const view = { left: 0, top: 0, width: 400, height: 300 };
+    /** The iPhone Duo simulator's: the page starts at the top of the screen, and 64 px down pressed nothing while 65 did. */
+    const duo = { underStatusBar: 65, pageTop: 0 };
+    const target = (centreY: number): Box => ({ x: 0, y: centreY - 10, width: 40, height: 20 });
+
+    it('drags the page down by finger until the target is clear, then taps it', async () => {
+      const { calls, page } = build(inTurn([target(11), target(11), target(161)]), view, undefined, duo);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['finger drag 200,75 to 200,225', 'wda tap 20,161']);
+    });
+
+    it('refuses, naming the target and the status bar, when no drag moves it clear, and taps nothing', async () => {
+      const { calls, page } = build(target(64), view, undefined, duo);
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        'cannot tap role=button: its centre stayed at page y 64, under the status bar (the top 65 points of the screen), where the phone presses nothing: a finger drag no longer moves the page',
+      );
+      expect(calls).toEqual(['finger drag 200,75 to 200,225']);
+    });
+
+    it('taps at once just below the bar', async () => {
+      const { calls, page } = build(target(65), view, undefined, duo);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['wda tap 20,65']);
+    });
+
+    it('taps at once at the top of a page that starts below the bar', async () => {
+      const { calls, page } = build(target(1), view, undefined, { ...duo, pageTop: 62 });
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['wda tap 20,63']);
     });
   });
 

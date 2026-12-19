@@ -162,6 +162,11 @@ export interface RealInputPageOptions {
    * drag: each check took 0.35 s on a large page (shyden-labs/playwright-devices#161).
    */
   beforeInput?: () => Promise<void>;
+  /**
+   * How many points at the top of the screen press nothing when the page starts there, under the status bar: Safari
+   * passes the page a touch there, as touchstart and touchend, but never clicks (shyden-labs/playwright-devices#215).
+   */
+  underStatusBar?: number;
   /** Resolves relative URLs: Playwright gives the iOS route no context of its own to hold it. */
   baseURL: string;
   clock?: WdaClock;
@@ -207,7 +212,7 @@ function refuse(method: string): () => never {
 
 export function realInputPage(
   page: Page,
-  { input, readScreenMap, beforeInput = () => Promise.resolve(), baseURL, clock = realClock }: RealInputPageOptions,
+  { input, readScreenMap, beforeInput = () => Promise.resolve(), underStatusBar = 0, baseURL, clock = realClock }: RealInputPageOptions,
 ): Page {
   /** One input action, after `beforeInput`. */
   const action =
@@ -277,6 +282,29 @@ export function realInputPage(
     return tapFrom(locator, await settledPlace(locator), 0, undefined);
   }
 
+  /** Taps a target that shows at `point`, once it has held still while aimed; else aims again. */
+  async function tapShown(
+    locator: Locator,
+    place: Place & { box: Box },
+    point: ScreenPoint,
+    aims: number,
+    draggedFrom: number | undefined,
+  ): Promise<void> {
+    await input.clearAt?.(point);
+    const keyboard = await locator.evaluate(raisesKeyboard);
+    // The aim reads the screen afresh: if what shows moved meanwhile, as a keyboard rising in two steps
+    // does (pixel_tablet emulator, run 45353878042), the check above no longer holds, so it is made again.
+    if (JSON.stringify(await placeOf(locator)) === JSON.stringify(place)) {
+      const watch = await locator.evaluateHandle(watchTouch);
+      await input.tapAt(point, { raisesKeyboard: keyboard });
+      return touchLanded(locator, watch, point);
+    }
+    if (aims + 1 === MAX_AIMS) {
+      throw new Error(`cannot tap ${locator.toString()}: what shows moved while each of ${MAX_AIMS} taps was aimed`);
+    }
+    return tapFrom(locator, await settledPlace(locator), aims + 1, draggedFrom);
+  }
+
   /**
    * One step of a tap: tap if the centre shows and held still while aimed, else aim again or drag once, and step
    * again. `draggedFrom` is where the centre was in what shows before the last drag, as a drag can pan what
@@ -285,27 +313,19 @@ export function realInputPage(
   async function tapFrom(locator: Locator, place: Place & { box: Box }, aims: number, draggedFrom: number | undefined): Promise<void> {
     const { box, centreY, view } = place;
     const bottom = view.top + view.height;
+    let hidden = `outside what shows (${view.top} to ${bottom})`;
     if (centreY >= view.top && centreY <= bottom) {
       // The screen map takes boxes relative to what shows, which a keyboard can pan below the page's own top.
-      const point = (await readScreenMap())({ ...box, x: box.x - view.left, y: box.y - view.top });
-      await input.clearAt?.(point);
-      const keyboard = await locator.evaluate(raisesKeyboard);
-      // The aim reads the screen afresh: if what shows moved meanwhile, as a keyboard rising in two steps
-      // does (pixel_tablet emulator, run 45353878042), the check above no longer holds, so it is made again.
-      if (JSON.stringify(await placeOf(locator)) === JSON.stringify(place)) {
-        const watch = await locator.evaluateHandle(watchTouch);
-        await input.tapAt(point, { raisesKeyboard: keyboard });
-        return touchLanded(locator, watch, point);
-      }
-      if (aims + 1 === MAX_AIMS) {
-        throw new Error(`cannot tap ${locator.toString()}: what shows moved while each of ${MAX_AIMS} taps was aimed`);
-      }
-      return tapFrom(locator, await settledPlace(locator), aims + 1, draggedFrom);
+      const toScreen = await readScreenMap();
+      const point = toScreen({ ...box, x: box.x - view.left, y: box.y - view.top });
+      const underBar = toScreen(pointBox(0, 0)).y < 1 && point.y < underStatusBar;
+      if (!underBar) return tapShown(locator, place, point, aims, draggedFrom);
+      hidden = `under the status bar (the top ${underStatusBar} points of the screen), where the phone presses nothing`;
     }
     const inView = centreY - view.top;
     if (draggedFrom === inView) {
       throw new Error(
-        `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}): a finger drag no longer moves the page`,
+        `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, ${hidden}: a finger drag no longer moves the page`,
       );
     }
     // Relative to what shows, as the screen map takes boxes: aimed from the page's own top, each drag after
