@@ -43,6 +43,13 @@ wait_for() {
   print "run-journey: $what answered after $(( SECONDS - start )) s"
 }
 
+# Prints each Safari tab the simulator's proxy lists: round 50496926315 found two where a run opens one, and
+# nothing said which (shyden-labs/playwright-devices#38).
+print_tabs() {
+  print "run-journey: Safari's tabs $1:"
+  curl -sf --max-time 5 http://127.0.0.1:9222/json | grep -E '"(title|url)"' || print '  none'
+}
+
 # ios_webkit_debug_proxy listens on every address and has no option to stop that;
 # the pf rule in mac-setup/ (shyden-labs/playwright-devices#19)
 # keeps its ports to this Mac. Refuse to start it unless that rule was loaded.
@@ -86,9 +93,12 @@ case $target in
     for phone in $(idevice_id -l); do config+=,$phone:$port; (( port += 1 )); done
     ios_webkit_debug_proxy -c $config,:9222 -s unix:$socket >$wda/logs-sim/iwdp-$stamp-$$.log 2>&1 &
     pids+=$!
+    sleep 2
+    print_tabs 'before its page is opened'
     xcrun simctl openurl $udid http://127.0.0.1:9/
     # A cold inspector and Safari took 51 s to register at 4-5 GB swap (evidence/ios-simulator-inspector-cold-start-2026-11-19.txt).
     wait_for http://127.0.0.1:9222/json webSocketDebuggerUrl 150 'ios_webkit_debug_proxy (a Safari tab)'
+    print_tabs 'once its page is open'
     # What `playwright-devices start iphone` would set; the fixture puts the document into the simulator's runner.
     export PLAYWRIGHT_DEVICES_TARGET=iphone IOS_UDID=$udid IOS_RUNNER_ID=$runner_id IOS_SIMULATOR=1
     ;;
