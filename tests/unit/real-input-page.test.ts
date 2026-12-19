@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   hasFocus,
+  raisesKeyboard,
   readPlace,
   readView,
   realInputPage,
@@ -41,6 +42,8 @@ interface FakeState {
   checked: boolean;
   flips: boolean;
   focused: boolean;
+  /** Whether a tap on it raises the keyboard. */
+  field?: boolean;
   /** What the page says of the tap's touch, read after read; unset, it landed on the target. */
   touch?: () => Promise<TouchWatch>;
 }
@@ -72,6 +75,7 @@ function fakeLocator(
     // Focus and the place are read in the page; here focus is the state's, the place the box in turn, seen against `view`.
     evaluate: (read: unknown) => {
       if (read === hasFocus) return Promise.resolve(state.focused);
+      if (read === raisesKeyboard) return Promise.resolve(state.field ?? false);
       const now = boxNow();
       return Promise.resolve({ box: now, centreY: (now?.y ?? 0) + (now?.height ?? 0) / 2, view: viewNow() } satisfies Place);
     },
@@ -125,8 +129,8 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
       calls.push(`wda key ${key}`);
       return Promise.resolve();
     },
-    tapAt: (point: ScreenPoint) => {
-      calls.push(`wda tap ${point.x},${point.y}`);
+    tapAt: (point: ScreenPoint, { raisesKeyboard: raises }: { raisesKeyboard: boolean }) => {
+      calls.push(`wda tap ${point.x},${point.y}${raises ? ', the keyboard rising' : ''}`);
       if (state?.flips) state.checked = !state.checked;
       return Promise.resolve();
     },
@@ -220,9 +224,9 @@ describe('realInputPage beforeInput (shyden-labs/playwright-devices#161)', () =>
       'clear banners',
       'wda key Enter',
       'clear banners',
-      'wda tap 5,106',
+      'wda tap 5,106, the keyboard rising',
       'clear banners',
-      'wda tap 7,108',
+      'wda tap 7,108, the keyboard rising',
     ]);
   });
 });
@@ -452,6 +456,32 @@ describe('realInputPage', () => {
     expect(calls).toEqual(['wda tap 120,330']);
   });
 
+  describe('raisesKeyboard, run in the page', () => {
+    const element = (tagName: string, more: object = {}) => ({ tagName, isContentEditable: false, ...more }) as unknown as Element;
+
+    it.each([
+      ['a text field', element('INPUT', { type: 'text' })],
+      ['an email field', element('INPUT', { type: 'email' })],
+      ['a text area', element('TEXTAREA')],
+      ['an editable part of the page', element('DIV', { isContentEditable: true })],
+      ["a field's label", element('LABEL', { control: element('INPUT', { type: 'search' }) })],
+    ])('is so for %s', (_name, target) => {
+      expect(raisesKeyboard(target)).toBe(true);
+    });
+
+    it.each([
+      ['a button', element('BUTTON', { type: 'submit' })],
+      ['a list', element('SELECT', { type: 'select-one' })],
+      ['a label of nothing', element('LABEL', { control: null })],
+      ...['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'range', 'color', 'file'].map((type): [string, Element] => [
+        `an input of type ${type}`,
+        element('INPUT', { type }),
+      ]),
+    ])('is not so for %s', (_name, target) => {
+      expect(raisesKeyboard(target)).toBe(false);
+    });
+  });
+
   describe('watchTouch, run in the page', () => {
     afterEach(() => {
       vi.unstubAllGlobals();
@@ -504,6 +534,14 @@ describe('realInputPage', () => {
       touch(node('DIV', { id: 'banner', 'aria-label': 'Cookies' }), node('BODY'));
       expect(watch).toEqual({ landed: { hit: false, on: '<div id="banner" aria-label="Cookies">' } });
     });
+  });
+
+  it('says when a tap raises the keyboard, which the phone must wait for (shyden-labs/playwright-devices#187)', async () => {
+    const { calls, page } = build({ x: 0, y: 0, width: 40, height: 20 }, WHOLE_VIEW, { ...UNTOUCHED(), field: true });
+
+    await page.getByLabel('Name').tap();
+
+    expect(calls).toEqual(['wda tap 20,110, the keyboard rising']);
   });
 
   describe('a tap whose touch does not reach its target (shyden-labs/playwright-devices#162)', () => {
@@ -695,7 +733,7 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
 
     await page.mouse.click(120, 300);
 
-    expect(calls).toEqual(['wda tap 120,400']);
+    expect(calls).toEqual(['wda tap 120,400, the keyboard rising']);
   });
 
   it('makes touchscreen.tap(x, y) the same real tap', async () => {
@@ -703,7 +741,7 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
 
     await page.touchscreen.tap(5, 6);
 
-    expect(calls).toEqual(['wda tap 5,106']);
+    expect(calls).toEqual(['wda tap 5,106, the keyboard rising']);
   });
 
   it('takes the point relative to what shows, as Playwright does, after the page has panned', async () => {
@@ -711,7 +749,7 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
 
     await page.mouse.click(10, 250);
 
-    expect(calls).toEqual(['wda tap 10,350']);
+    expect(calls).toEqual(['wda tap 10,350, the keyboard rising']);
   });
 
   it.each([

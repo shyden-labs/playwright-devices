@@ -176,7 +176,7 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     return undefined;
   }
 
-  async function tapAt(point: ScreenPoint): Promise<void> {
+  async function touchAt(point: ScreenPoint): Promise<void> {
     await call(
       'POST',
       `${base}/actions`,
@@ -187,6 +187,23 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
         { type: 'pointerUp', button: 0 },
       ]),
     );
+  }
+
+  /**
+   * One real tap. After one that raises the keyboard, WebDriverAgent waits for the app to go idle, at most its
+   * default 2 s: the first text after it started went out while the keyboard was still warming up, and its last
+   * letter was lost in 3 of 12 starts, 0 of 12 with the wait (real iPhone Air, 2026-12-19,
+   * shyden-labs/playwright-devices#187). It waits after a touch alone, never before keys, so the tap carries it.
+   */
+  async function tapAt(point: ScreenPoint, { raisesKeyboard } = { raisesKeyboard: false }): Promise<void> {
+    if (!raisesKeyboard) return touchAt(point);
+    const coolOff = (seconds: number) => call('POST', `${base}/appium/settings`, { settings: { animationCoolOffTimeout: seconds } });
+    await coolOff(2);
+    try {
+      await touchAt(point);
+    } finally {
+      await coolOff(0);
+    }
   }
 
   return {
