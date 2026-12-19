@@ -205,7 +205,9 @@ function touchTap(x: number, y: number) {
 describe('tapAt', () => {
   /** What was sent after the session began. */
   const sent = (calls: Call[]) => calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body]);
-  const coolOff = (seconds: number) => ['/appium/settings', { settings: { animationCoolOffTimeout: seconds } }];
+  const settings = (set: object) => ['/appium/settings', { settings: set }];
+  const SHALLOW = settings({ snapshotMaxDepth: 10 });
+  const DEEP = settings({ snapshotMaxDepth: 50 });
 
   it('waits for the app to settle after a tap that raises the keyboard, or a cold one loses the last letter typed (shyden-labs/playwright-devices#187)', async () => {
     // Real iPhone Air, 2026-12-19: 'Ana' arrived as 'An' in 3 of 12 WebDriverAgent starts with no wait, 0 of 12 with it.
@@ -214,7 +216,11 @@ describe('tapAt', () => {
 
     await client.tapAt({ x: 120, y: 301 }, { raisesKeyboard: true });
 
-    expect(sent(wda.calls)).toEqual([coolOff(2), ['/actions', touchTap(120, 301)], coolOff(0)]);
+    expect(sent(wda.calls)).toEqual([
+      settings({ snapshotMaxDepth: 10, animationCoolOffTimeout: 2 }),
+      ['/actions', touchTap(120, 301)],
+      settings({ snapshotMaxDepth: 50, animationCoolOffTimeout: 0 }),
+    ]);
   });
 
   it('turns the wait off again when that tap is refused, so the next one is not slowed', async () => {
@@ -223,16 +229,17 @@ describe('tapAt', () => {
 
     await expect(client.tapAt({ x: 1, y: 1 }, { raisesKeyboard: true })).rejects.toThrow('WebDriverAgent refused POST /session/s1/actions');
 
-    expect(sent(wda.calls).at(-1)).toEqual(coolOff(0));
+    expect(sent(wda.calls).at(-1)).toEqual(settings({ snapshotMaxDepth: 50, animationCoolOffTimeout: 0 }));
   });
 
-  it('waits after no other tap', async () => {
+  it('looks only ten levels deep while it touches, then as deep as before, and waits after no other tap (shyden-labs/playwright-devices#161)', async () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
     await client.tapAt({ x: 1, y: 1 }, { raisesKeyboard: false });
 
-    expect(sent(wda.calls)).toEqual([['/actions', touchTap(1, 1)]]);
+    // Real iPhone Air, 2026-12-19: 1.18 s a tap at WebDriverAgent's own 50 levels, 0.40 s at 10.
+    expect(sent(wda.calls)).toEqual([SHALLOW, ['/actions', touchTap(1, 1)], DEEP]);
   });
 
   it('sends one W3C touch tap at the screen point, rounded to whole points', async () => {
@@ -269,6 +276,17 @@ describe('swipe', () => {
         ],
       },
     ]);
+  });
+
+  it('looks only ten levels deep while it drags, then as deep as before, even when the drag is refused (shyden-labs/playwright-devices#161)', async () => {
+    // Real iPhone Air, 2026-12-19: 2.4 s a drag at WebDriverAgent's own 50 levels, 0.77 s at 10.
+    const wda = fakeWda(session);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.swipe({ x: 1, y: 2 }, { x: 1, y: 1 })).rejects.toThrow('WebDriverAgent refused POST /session/s1/actions');
+
+    const depths = wda.calls.filter((c) => c.path === '/session/s1/appium/settings').slice(1);
+    expect(depths.map((c) => c.body)).toEqual([{ settings: { snapshotMaxDepth: 10 } }, { settings: { snapshotMaxDepth: 50 } }]);
   });
 
   it('holds the finger still before lifting it when asked, so the page does not coast on (shyden-labs/playwright-devices#194)', async () => {

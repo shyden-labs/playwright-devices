@@ -3,11 +3,12 @@
  * (shyden-labs/playwright-devices#7, AC 4; steps measured on the OnePlus
  * CPH2653, Android 16, Chrome 157, 2026-11-18).
  *
- * The screen is read with a uiautomator dump and touched with
+ * Pickers are read with a uiautomator dump, Chrome's page area from its own views, and both are touched with
  * `adb shell input tap`, Android's own input service.
  */
 import { basename } from 'node:path';
-import { centreOfFirstDescribed, centreOfText, rectOfResourceId } from './android-screen.ts';
+import { centreOfFirstDescribed, centreOfText } from './android-screen.ts';
+import { chromeViews } from './android-views.ts';
 import { androidSwipeArgs, type Adb } from './finger-scroll.ts';
 import type { ScreenPoint, ScreenRect, WdaClock } from './wda-client.ts';
 import { realClock } from './clock.ts';
@@ -17,6 +18,9 @@ import { realClock } from './clock.ts';
  * Assumed, not yet measured on the phone: the first device run checks it.
  */
 export const DUMP_COMMAND = ['exec-out', 'uiautomator', 'dump', '/dev/tty'];
+
+/** Lists Chrome's own views, thirty times faster than a dump (see android-views.ts). */
+const VIEWS_COMMAND = ['shell', 'dumpsys', 'activity', 'top'];
 
 /** How often a wait reads the screen again. */
 const POLL_MS = 250;
@@ -41,19 +45,20 @@ export function dumpCacheRemover(adb: Adb): Promise<() => Promise<void>> {
 }
 
 /** Chrome's page area, under its toolbar (measured on the OnePlus CPH2653, Chrome 157, 2026-11-20). */
-export const PAGE_AREA_ID = 'com.android.chrome:id/compositor_view_holder';
+const PAGE_AREA_ID = 'compositor_view_holder';
 
 /**
  * The opaque part of the bar Chrome shows above the keyboard (saved passwords, cards, addresses), drawn inside its
  * page area. Measured on the OPPO CPH2653, Chrome 158, 2026-11-28 (shyden-labs/playwright-devices#77): the page
  * area reached 1503 while this began at 1335, and the page's visual viewport ended at 1338, so the page ends here.
  */
-export const KEYBOARD_BAR_ID = 'com.android.chrome:id/accessory_bar_contents';
+const KEYBOARD_BAR_ID = 'accessory_bar_contents';
 
 /** Chrome's page area, ending at the top of its bar above the keyboard when that bar is on the screen. */
-function pageAreaOf(dump: string): ScreenRect | undefined {
-  const area = rectOfResourceId(dump, PAGE_AREA_ID);
-  const bar = rectOfResourceId(dump, KEYBOARD_BAR_ID);
+function pageAreaOf(listing: string): ScreenRect | undefined {
+  const views = chromeViews(listing, [PAGE_AREA_ID, KEYBOARD_BAR_ID]);
+  const area = views.get(PAGE_AREA_ID);
+  const bar = views.get(KEYBOARD_BAR_ID);
   if (area === undefined || bar === undefined || bar.y <= area.y || bar.y >= area.y + area.height) return area;
   return { ...area, height: bar.y - area.y };
 }
@@ -162,7 +167,7 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
     /** Where Chrome draws the page on the screen, read afresh: its toolbar moves as the page scrolls. */
     async pageArea(): Promise<ScreenRect> {
       return waitFor(
-        async () => pageAreaOf(await dump()),
+        async () => pageAreaOf(await adb(VIEWS_COMMAND)),
         `Chrome's page area (${PAGE_AREA_ID}) was not on the screen within ${PAGE_AREA_CEILING_MS} ms`,
         PAGE_AREA_CEILING_MS,
       );

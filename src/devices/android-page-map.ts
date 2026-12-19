@@ -2,8 +2,8 @@
  * Page boxes to Android screen pixels (shyden-labs/playwright-devices#7).
  *
  * Chrome's page content is not in the uiautomator dump (measured on the
- * OnePlus CPH2653, 2026-11-20), so no marker can be found there. Instead the
- * dump gives Chrome's page area, whose bottom edge is the page's; the page
+ * OnePlus CPH2653, 2026-11-20), so no marker can be found there. Instead Chrome's
+ * own views give its page area, whose bottom edge is the page's; the page
  * reports its visual viewport; and the content's top is the area's bottom less
  * the viewport's height on screen. Both are read afresh for every action, and
  * again within one when what shows changes size, as Chrome's toolbar hides and
@@ -61,8 +61,11 @@ function readViewport(): PageViewport {
 /** How long the page may take to settle after a keyboard shows or hides, or the toolbar moves. */
 const SETTLE_CEILING_MS = 5_000;
 
-/** Pause between reads while the page settles. */
-const SETTLE_POLL_MS = 100;
+/**
+ * How far apart two reads must agree before the page counts as settled: the screen showed the keyboard up to 130 ms
+ * before the page's viewport shrank (OnePlus, 2026-12-19, shyden-labs/playwright-devices#161), so this is well past it.
+ */
+const SETTLE_POLL_MS = 500;
 
 /** What the map rests on, as the page reports it: where a drag pans what shows to does not count, its size does. */
 const sizeOf = ({ devicePixelRatio, scale, height }: PageViewport): string => JSON.stringify([devicePixelRatio, scale, height]);
@@ -75,7 +78,7 @@ const sizeOf = ({ devicePixelRatio, scale, height }: PageViewport): string => JS
  * viewport while the screen already showed the keyboard (measured 2026-11-20),
  * and a tap from that mix landed 1,127 pixels too high.
  *
- * Each read of the area is a screen dump, ~2 s on the OnePlus, so the map is
+ * Settling takes half a second, so the map is
  * kept while what shows keeps its size, but only within one action: its
  * `beforeInput` forgets it, as the page can report an old size right after
  * typing (shyden-labs/playwright-devices#161).
@@ -105,7 +108,9 @@ export function androidScreenMapOf(
       await clock.sleep(SETTLE_POLL_MS);
       return settle(current);
     };
-    return settle(await read());
+    const first = await read();
+    await clock.sleep(SETTLE_POLL_MS);
+    return settle(first);
   };
   return {
     readScreenMap,

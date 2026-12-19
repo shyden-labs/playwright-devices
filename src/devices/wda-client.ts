@@ -45,6 +45,12 @@ const NATIVE_CEILING_MS = 60_000;
  */
 const ELEMENT_CEILING_MS = 5_000;
 
+/** How many levels of the screen WebDriverAgent reads for a finger's gesture, which needs no element; 3 was hardly faster. */
+const GESTURE_DEPTH = 10;
+
+/** WebDriverAgent's own default, put back after each gesture. */
+const FULL_DEPTH = 50;
+
 /** A point on the screen, in WebDriverAgent's points. */
 export interface ScreenPoint {
   x: number;
@@ -221,17 +227,20 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     return undefined;
   }
 
-  async function touchAt(point: ScreenPoint): Promise<void> {
-    await call(
-      'POST',
-      `${base}/actions`,
-      finger([
-        { type: 'pointerMove', duration: 0, ...at(point) },
-        { type: 'pointerDown', button: 0 },
-        { type: 'pause', duration: 50 },
-        { type: 'pointerUp', button: 0 },
-      ]),
-    );
+  /**
+   * One finger's movements, with WebDriverAgent looking only a few levels into the screen while it makes them: it
+   * looks before every gesture, which took most of a tap's 1.18 s and a drag's 2.4 s, against 0.40 s and 0.77 s (real
+   * iPhone Air, 2026-12-19, shyden-labs/playwright-devices#161). Set for the gesture alone, as finding Safari's own
+   * buttons needs the full depth.
+   */
+  async function gesture(steps: object[], { coolOff } = { coolOff: false }): Promise<void> {
+    const set = (settings: object) => call('POST', `${base}/appium/settings`, { settings });
+    await set({ snapshotMaxDepth: GESTURE_DEPTH, ...(coolOff ? { animationCoolOffTimeout: 2 } : {}) });
+    try {
+      await call('POST', `${base}/actions`, finger(steps));
+    } finally {
+      await set({ snapshotMaxDepth: FULL_DEPTH, ...(coolOff ? { animationCoolOffTimeout: 0 } : {}) });
+    }
   }
 
   /**
@@ -241,14 +250,15 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
    * shyden-labs/playwright-devices#187). It waits after a touch alone, never before keys, so the tap carries it.
    */
   async function tapAt(point: ScreenPoint, { raisesKeyboard } = { raisesKeyboard: false }): Promise<void> {
-    if (!raisesKeyboard) return touchAt(point);
-    const coolOff = (seconds: number) => call('POST', `${base}/appium/settings`, { settings: { animationCoolOffTimeout: seconds } });
-    await coolOff(2);
-    try {
-      await touchAt(point);
-    } finally {
-      await coolOff(0);
-    }
+    await gesture(
+      [
+        { type: 'pointerMove', duration: 0, ...at(point) },
+        { type: 'pointerDown', button: 0 },
+        { type: 'pause', duration: 50 },
+        { type: 'pointerUp', button: 0 },
+      ],
+      { coolOff: raisesKeyboard },
+    );
   }
 
   return {
@@ -323,17 +333,13 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
 
     /** One real finger dragged from `from` to `to`; with `hold` it rests before it lifts, so the page does not coast on. */
     async swipe(from: ScreenPoint, to: ScreenPoint, { hold }: { hold: boolean } = { hold: false }): Promise<void> {
-      await call(
-        'POST',
-        `${base}/actions`,
-        finger([
-          { type: 'pointerMove', duration: 0, ...at(from) },
-          { type: 'pointerDown', button: 0 },
-          { type: 'pointerMove', duration: 300, ...at(to) },
-          ...(hold ? [{ type: 'pause', duration: 200 }] : []),
-          { type: 'pointerUp', button: 0 },
-        ]),
-      );
+      await gesture([
+        { type: 'pointerMove', duration: 0, ...at(from) },
+        { type: 'pointerDown', button: 0 },
+        { type: 'pointerMove', duration: 300, ...at(to) },
+        ...(hold ? [{ type: 'pause', duration: 200 }] : []),
+        { type: 'pointerUp', button: 0 },
+      ]);
     },
 
     /**
