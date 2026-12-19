@@ -266,6 +266,22 @@ describe('swipe', () => {
       },
     ]);
   });
+
+  it('holds the finger still before lifting it when asked, so the page does not coast on (shyden-labs/playwright-devices#194)', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.swipe({ x: 200, y: 600 }, { x: 200, y: 200 }, { hold: true });
+
+    const [sent] = wda.calls.filter((c) => c.path === '/session/s1/actions').map((c) => c.body as { actions: { actions: object[] }[] });
+    expect(sent?.actions[0]?.actions).toEqual([
+      { type: 'pointerMove', duration: 0, x: 200, y: 600 },
+      { type: 'pointerDown', button: 0 },
+      { type: 'pointerMove', duration: 300, x: 200, y: 200 },
+      { type: 'pause', duration: 200 },
+      { type: 'pointerUp', button: 0 },
+    ]);
+  });
 });
 
 describe('tapFirstShown', () => {

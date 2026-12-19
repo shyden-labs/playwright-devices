@@ -677,7 +677,7 @@ describe('realInputPage', () => {
         () => ({ ...TABLET_VIEW, height: keyboardUp ? 312 : 600 }),
       ),
       {
-        input: { ...input, swipe: (from, to) => ((dragged = true), input.swipe(from, to)) },
+        input: { ...input, swipe: (from, to, options) => ((dragged = true), input.swipe(from, to, options)) },
         readScreenMap: () => ((keyboardUp = true), Promise.resolve(centreOnScreen)),
         baseURL: 'http://127.0.0.1:4173/',
         clock: fakeClock(),
@@ -802,7 +802,7 @@ describe('realInputPage after typing put the keyboard away (shyden-labs/playwrig
         ...input,
         typeText: (text) => ((view = TYPED), input.typeText(text)),
         pressKey: (key) => ((view = TYPED), input.pressKey(key)),
-        swipe: (from, to) => ((view = KEYBOARD_UP), (box.y -= 200), input.swipe(from, to)),
+        swipe: (from, to, options) => ((view = KEYBOARD_UP), (box.y -= 200), input.swipe(from, to, options)),
       },
       readScreenMap: () => Promise.resolve(centreOnScreen),
       baseURL: 'http://127.0.0.1:4173/',
@@ -849,6 +849,34 @@ describe('realInputPage after typing put the keyboard away (shyden-labs/playwrig
     await page.getByLabel('Agree').tap();
 
     expect(calls).toEqual(['wda type a', 'wda tap 25,842']);
+  });
+});
+
+describe('realInputPage how a drag ends (shyden-labs/playwright-devices#194)', () => {
+  // Real iPhone Air, 2026-12-19: each flick coasted 400 px, past what shows with the keyboard up, and the next one
+  // back again: up to 11 touches and 33 s for one tick.
+  it.each([
+    ['holds still, as the target is within a screen of the middle', 1200, true],
+    ['holds still, above what shows too', -400, true],
+    ['lets the page coast, as the target is further', 1201, false],
+    ['lets the page coast, further above too', -401, false],
+  ])('%s: centre at %i', async (_what, centre, hold) => {
+    const calls: string[] = [];
+    const box = { x: 10, y: centre - 20, width: 30, height: 40 };
+    const ends: unknown[] = [];
+    const page = realInputPage(
+      fakePage(calls, () => ({ ...box })),
+      {
+        input: { ...fakeInput(calls), swipe: (_from, _to, options) => (ends.push(options), (box.y = 300), Promise.resolve()) },
+        readScreenMap: () => Promise.resolve(centreOnScreen),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      },
+    );
+
+    await page.getByLabel('Agree').tap();
+
+    expect(ends).toEqual([{ hold }]);
   });
 });
 
