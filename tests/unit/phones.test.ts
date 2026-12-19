@@ -72,6 +72,46 @@ describe('the phones entry point', () => {
   });
 });
 
+describe("a test's context (shyden-labs/playwright-devices#132)", () => {
+  const own = { addCookies: vi.fn<() => void>(), newPage: vi.fn<() => void>(), clock: { install: 'clock' }, _options: { locale: 'en' } };
+  const contextOn = async (project: string): Promise<typeof own> => {
+    let handed: unknown;
+    await fixture('context')({ context: own }, (value) => Promise.resolve(void (handed = value)), testInfo('passed', 'passed', project));
+    return handed as typeof own;
+  };
+
+  it("is Playwright's own on a desktop project", async () => {
+    expect(await contextOn('chromium')).toBe(own);
+  });
+
+  it.each(['iphone', 'android-cdp', 'android-playwright'])(
+    'refuses each method by name on %s, reaching no desktop browser',
+    async (project) => {
+      const context = await contextOn(project);
+      expect(() => {
+        context.addCookies();
+      }).toThrow('not routed to the phone yet: context.addCookies');
+      expect(() => {
+        context.newPage();
+      }).toThrow('not routed to the phone yet: context.newPage');
+      expect(own.addCookies).not.toHaveBeenCalled();
+      expect(own.newPage).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses the objects a context carries by name too, such as its clock', async () => {
+    const context = await contextOn('iphone');
+    expect(() => context.clock).toThrow('not routed to the phone yet: context.clock');
+  });
+
+  it("can still be handed over with await, and leaves what is not a context's own to read as missing", async () => {
+    const context = (await Promise.resolve(await contextOn('iphone'))) as unknown as Record<string, unknown>;
+    expect(context.then).toBeUndefined();
+    expect(context.nothing).toBeUndefined();
+    expect(context._options).toEqual({ locale: 'en' });
+  });
+});
+
 describe('the phone connection fixture', () => {
   it('connects the project’s phone with the base URL and files, names each native step, then closes and disconnects', async () => {
     const calls: string[] = [];

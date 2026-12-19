@@ -92,6 +92,8 @@ These calls are Playwright's own and work the same on the phones, measured on a 
 | `page.on('pageerror')` | Works | Works | Works |
 | `page.clock.setFixedTime` | Works | Works | Works |
 
+On a phone project the test's `context` is not the phone's browser, so anything asked of it fails at once by name, such as `not routed to the phone yet: context.addCookies` (shyden-labs/playwright-devices#132). On a desktop project it is Playwright's own.
+
 On the iPhone, Safari asks for a named `http://` host over `https://` first, so a route that serves a page at a made-up host must match both schemes. Moving between two sites there can also hang `page.goto` (shyden-labs/playwright-devices#193).
 
 A test can open more tabs, act on each with real input and close them, in Playwright's own words (shyden-labs/playwright-devices#158):
