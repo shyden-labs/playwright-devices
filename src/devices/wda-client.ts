@@ -45,6 +45,16 @@ const NATIVE_CEILING_MS = 60_000;
  */
 const ELEMENT_CEILING_MS = 5_000;
 
+/** How much of a drag's end the finger crawls, to stop the page where it lifts. */
+const CRAWL_POINTS = 10;
+
+/** The point `points` before `to` on the way there from `from`; `from` itself on a shorter way. */
+function shortOf(from: ScreenPoint, to: ScreenPoint, points: number): ScreenPoint {
+  const length = Math.hypot(to.x - from.x, to.y - from.y);
+  const part = length <= points ? 0 : (length - points) / length;
+  return { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part };
+}
+
 /** How many levels of the screen WebDriverAgent reads for a finger's gesture, which needs no element; 3 was hardly faster. */
 const GESTURE_DEPTH = 10;
 
@@ -74,6 +84,13 @@ const VIEW_CHANGING = 'is not present in the current view anymore';
 
 /** W3C's key for an element reference; WebDriverAgent also sends the older `ELEMENT`. */
 const W3C_ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
+
+/** One element as WebDriverAgent lists it: its id, under either key, and its rectangle when asked for. */
+interface Listed {
+  [W3C_ELEMENT]?: string;
+  ELEMENT?: string;
+  rect?: ScreenRect;
+}
 
 /** One finger's W3C pointer actions. */
 function finger(actions: object[]) {
@@ -157,24 +174,28 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
   // and 16 s on Hands-On's calendar, 1.06 s with both waits off (real iPhone Air, 2026-12-18,
   // shyden-labs/playwright-devices#161). Appium XCUITest's documented settings; a moving page is waited for by
   // the tap's own settling step instead.
-  await call('POST', `${base}/appium/settings`, { settings: { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 } });
+  const set = (settings: object) => call('POST', `${base}/appium/settings`, { settings });
+  await set({ waitForIdleTimeout: 0, animationCoolOffTimeout: 0 });
 
   /**
-   * The ids of the elements WebDriverAgent finds, none when nothing matches.
+   * The elements WebDriverAgent finds, as it lists them, none when nothing matches.
    * Right after a tap changes the view, WebDriverAgent can refuse a look
    * because its view still holds the element just tapped (measured on the iPad
    * simulator, 2026-11-20, after Browse): that is nothing listed yet, so the
    * caller's wait goes on. Every other refusal fails.
    */
-  async function find(using: string, value: string): Promise<string[]> {
-    let found: Record<string, string>[];
+  async function look(using: string, value: string): Promise<Listed[]> {
     try {
-      found = (await call('POST', `${base}/elements`, { using, value })) as Record<string, string>[];
+      return (await call('POST', `${base}/elements`, { using, value })) as Listed[];
     } catch (error) {
       if (error instanceof Error && error.message.includes(VIEW_CHANGING)) return [];
       throw error;
     }
-    return found.map((element) => {
+  }
+
+  /** The ids of the elements WebDriverAgent finds, none when nothing matches. */
+  async function find(using: string, value: string): Promise<string[]> {
+    return (await look(using, value)).map((element) => {
       const id = element[W3C_ELEMENT] ?? element.ELEMENT;
       if (id === undefined) throw new Error(`WebDriverAgent listed an element with no id: ${JSON.stringify(element)}`);
       return id;
@@ -234,7 +255,6 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
    * buttons needs the full depth.
    */
   async function gesture(steps: object[], { coolOff } = { coolOff: false }): Promise<void> {
-    const set = (settings: object) => call('POST', `${base}/appium/settings`, { settings });
     await set({ snapshotMaxDepth: GESTURE_DEPTH, ...(coolOff ? { animationCoolOffTimeout: 2 } : {}) });
     try {
       await call('POST', `${base}/actions`, finger(steps));
@@ -310,17 +330,26 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
 
     /** The screen rectangle, in points, of the element with this accessibility id, once it is listed. */
     async rectOf(accessibilityId: string): Promise<ScreenRect> {
-      let id: string | undefined;
+      let element: Listed | undefined;
       const listed = async (): Promise<boolean> => {
-        [id] = await find('accessibility id', accessibilityId);
-        return id !== undefined;
+        [element] = await look('accessibility id', accessibilityId);
+        return element !== undefined;
       };
-      await waitFor(
-        listed,
-        ELEMENT_CEILING_MS,
-        `no element with accessibility id "${accessibilityId}" showed within ${ELEMENT_CEILING_MS} ms`,
-      );
-      return (await call('GET', `${base}/element/${encodeURIComponent(id as string)}/rect`)) as ScreenRect;
+      // The rectangle comes with the look: asked for afterwards, it took 0.2 s more each time (real iPhone Air,
+      // 2026-12-19, shyden-labs/playwright-devices#161). Not for every look: one can list a whole grid of photos.
+      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'rect' });
+      try {
+        await waitFor(
+          listed,
+          ELEMENT_CEILING_MS,
+          `no element with accessibility id "${accessibilityId}" showed within ${ELEMENT_CEILING_MS} ms`,
+        );
+      } finally {
+        await set({ shouldUseCompactResponses: true });
+      }
+      const { rect } = element as Listed;
+      if (rect === undefined) throw new Error(`WebDriverAgent listed "${accessibilityId}" with no rectangle: ${JSON.stringify(element)}`);
+      return rect;
     },
 
     /** The screen's size, in points. */
@@ -331,13 +360,21 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     /** One real finger tap at a screen point. */
     tapAt,
 
-    /** One real finger dragged from `from` to `to`; with `hold` it rests before it lifts, so the page does not coast on. */
+    /**
+     * One real finger dragged from `from` to `to`; with `hold` it crawls the last ten points, so the page stops where
+     * it lifts. Keeping the finger still there did not: the page coasted on for 1.9 s, and Safari answers nothing
+     * while it does (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#161).
+     */
     async swipe(from: ScreenPoint, to: ScreenPoint, { hold }: { hold: boolean } = { hold: false }): Promise<void> {
       await gesture([
         { type: 'pointerMove', duration: 0, ...at(from) },
         { type: 'pointerDown', button: 0 },
-        { type: 'pointerMove', duration: 300, ...at(to) },
-        ...(hold ? [{ type: 'pause', duration: 200 }] : []),
+        ...(hold
+          ? [
+              { type: 'pointerMove', duration: 200, ...at(shortOf(from, to, CRAWL_POINTS)) },
+              { type: 'pointerMove', duration: 100, ...at(to) },
+            ]
+          : [{ type: 'pointerMove', duration: 300, ...at(to) }]),
         { type: 'pointerUp', button: 0 },
       ]);
     },
