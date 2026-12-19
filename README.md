@@ -155,7 +155,7 @@ Every run removes what it put on a phone when it ends, whether it passes, fails 
 | iPhone | Its own Safari tab | The next run closes every Safari tab before it opens its own (shyden-labs/playwright-devices#76) |
 | iOS Simulator (`IOS_SIMULATOR=1`) | The document copied into the runner's Documents for the file picker | The session removes it when the test ends, even when Safari will not close; a copy that Ctrl-C or a crash left behind is replaced by the next run's copy, which has the same name |
 | Android | The document in `/sdcard/Download` and the photo in `/sdcard/Pictures`, each indexed for the pickers | Listed before they are pushed; the session deletes both when the test ends, and `start` deletes whatever is still listed, updating the index |
-| Android | `/data/local/tmp/dalvik-cache`, made by `uiautomator`, which reads the screen | `start` removes it before and after every run |
+| Android | `/data/local/tmp/dalvik-cache`, made by `uiautomator`, which reads the pickers | `start` removes it before and after every run |
 | Android | `/data/local/tmp/chrome-command-line` and the DevTools port forward (CDP route) | Removed when Chrome is stopped; `start` removes the file before and after every run |
 | Android | Playwright's two driver apps (`android-playwright` route) | Uninstalled when the route disconnects, and by `start` if still installed |
 

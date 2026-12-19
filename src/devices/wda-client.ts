@@ -50,8 +50,7 @@ const CRAWL_POINTS = 10;
 
 /** The point `points` before `to` on the way there from `from`; `from` itself on a shorter way. */
 function shortOf(from: ScreenPoint, to: ScreenPoint, points: number): ScreenPoint {
-  const length = Math.hypot(to.x - from.x, to.y - from.y);
-  const part = length <= points ? 0 : (length - points) / length;
+  const part = Math.max(0, 1 - points / Math.hypot(to.x - from.x, to.y - from.y));
   return { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part };
 }
 

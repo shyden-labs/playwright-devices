@@ -305,6 +305,19 @@ describe('swipe', () => {
     ]);
   });
 
+  it('crawls the whole of a drag no longer than that, never starting back behind the finger', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.swipe({ x: 200, y: 200 }, { x: 200, y: 206 }, { hold: true });
+
+    const [sent] = wda.calls.filter((c) => c.path === '/session/s1/actions').map((c) => c.body as { actions: { actions: object[] }[] });
+    expect(sent?.actions[0]?.actions.slice(2, 4)).toEqual([
+      { type: 'pointerMove', duration: 200, x: 200, y: 200 },
+      { type: 'pointerMove', duration: 100, x: 200, y: 206 },
+    ]);
+  });
+
   it('crawls the last ten points of a drag down the screen too', async () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
