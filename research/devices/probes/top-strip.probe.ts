@@ -52,3 +52,31 @@ test('taps near the top edge, the keyboard up', async ({ page }, testInfo) => {
   console.log(lines.join('\n'));
   expect(lines.at(-1)).toContain('click');
 });
+
+/** One WebDriverAgent read, on its current session. */
+async function wdaRead(path: string): Promise<string> {
+  const base = process.env.WDA_URL ?? 'http://127.0.0.1:8100';
+  const { sessionId } = (await (await fetch(`${base}/status`)).json()) as { sessionId: string };
+  return `${path}: ${await (await fetch(`${base}/session/${sessionId}${path}`)).text()}`.replaceAll(/\s+/g, ' ');
+}
+
+/** The strip's edge to the pixel, beside what WebDriverAgent and the page say of the status bar. */
+test('where the strip ends', async ({ page }, testInfo) => {
+  await page.goto('/journey.html');
+  const lines = [await wdaRead('/wda/screen'), await wdaRead('/window/size')];
+  lines.push(
+    await page.evaluate(() => {
+      const ruler = document.createElement('div');
+      ruler.style.cssText = 'position:fixed;top:0;height:env(safe-area-inset-top)';
+      document.body.append(ruler);
+      const inset = ruler.getBoundingClientRect().height;
+      ruler.remove();
+      return `safe-area-inset-top ${inset}; innerHeight ${innerHeight}; screen ${screen.width} by ${screen.height}`;
+    }),
+  );
+  const ys = [1, 20, 40, 50, 52, 54, 56, 58, 59, 60, 61, 62, 63, 64, 65, 66, 68, 70, 100];
+  for (const y of ys) lines.push(await tapAt(page, y));
+  await testInfo.attach('where the strip ends', { body: lines.join('\n'), contentType: 'text/plain' });
+  console.log(lines.join('\n'));
+  expect(lines.at(-1)).toContain('click');
+});

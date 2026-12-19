@@ -72,8 +72,27 @@ jobs:
           # 45064693169's iPad mini boot hung as free memory fell from 60% to 13% (shyden-labs/playwright-devices#46), with nothing else running.
           ( while :; do echo "resources: $(memory_pressure -Q | tail -1); $(df -h / | awk 'NR==2 {print $4 " free on /"}'); top: $(top -l 1 -o mem -n 5 -stats command,mem | tail -5 | tr -s ' ' | tr '\n' ',')"; sleep 30; done ) &
           monitor=$!
-          xcrun simctl boot "$udid"
+          # A fresh simulator's own services kept the load at 200 to 550 on 3 CPUs for over 15 minutes, with the Mac's
+          # Spotlight indexing its disk meanwhile (round 50522908361). None of these is Safari's, Photos' or Files'.
+          sudo mdutil -a -i off || true
+          root=$(xcrun simctl list runtimes -j | node -e '
+            let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () =>
+              console.log(JSON.parse(s).runtimes.find((r) => r.identifier === process.env.RUNTIME).runtimeRoot));')
+          echo "jobs: $(cd "$root/System/Library/LaunchDaemons" && ls | sed 's/\.plist$//' | tr '\n' ' ')"
+          flags=()
+          for job in apsd geod amsengagementd amsaccountsd mobileassetd triald triald_system duetexpertd siriactionsd assistantd \
+            passwordbreachd cloudd healthd chronod suggestd searchd newsd photoanalysisd mediaanalysisd mediaanalysisd-service \
+            ReportCrash spindump storagekitd coreduetd biomed BiomeAgent proactiveeventtrackerd parsecd parsec-fbf homed \
+            gamed financed weatherd tipsd remindd calaccessd dataaccess.dataaccessd itunesstored appstored akd \
+            intelligenceplatformd knowledgeconstructiond modelcatalogd generativeexperiencesd naturallanguaged feedbackd; do
+            if [ -e "$root/System/Library/LaunchDaemons/com.apple.$job.plist" ]; then
+              flags+=("--disabledJob=com.apple.$job")
+            fi
+          done
+          echo "disabled: ${flags[*]}"
+          xcrun simctl boot "$udid" "${flags[@]}"
           xcrun simctl bootstatus "$udid" -b
+          uptime
           kill $monitor
       # The same WebDriverAgent took 4 to 13 minutes of every job to build (shyden-labs/playwright-devices#38).
       - id: wda-cache
@@ -96,20 +115,17 @@ jobs:
             ~/Library/Caches/playwright-devices/wda-sim/derived-sim
           key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}
       - env:
+          DEVICE_SPEC: top-strip.probe.ts
           UDID: ${{ steps.sim.outputs.udid }}
-        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
-      # Times each WebDriverAgent call of the photo step and the finger scroll after it (shyden-labs/playwright-devices#38).
-      - if: always() && steps.setup.outcome == 'success'
-        env:
-          PROBE: research/devices/probes/probe-photo-timing.ts
-          UDID: ${{ steps.sim.outputs.udid }}
-        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
-      # Where the Colour tap lands after typing (shyden-labs/playwright-devices#38).
-      - if: always() && steps.setup.outcome == 'success'
-        env:
-          DEVICE_SPEC: colour-tap.probe.ts
-          UDID: ${{ steps.sim.outputs.udid }}
-        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
+        # Traced, with the runner's load every 30 s: what the silent minutes before WebDriverAgent's launch, and the
+        # iPhone 18 Pro's missing answer, are spent on (shyden-labs/playwright-devices#38).
+        timeout-minutes: 25
+        run: |
+          (while :; do uptime; memory_pressure -Q | tail -1; sysctl -n vm.swapusage; top -l 2 -s 2 -n 8 -o cpu -stats pid,command,cpu,mem | tail -9; sleep 28; done) &
+          sampler=$!
+          zsh -x research/devices/run-journey.zsh ios-sim "$UDID" && result=0 || result=$?
+          kill "$sampler"
+          exit "$result"
       # This run's evidence only (the folder also holds the committed evidence), and the WebDriverAgent
       # log, which exists only once setup got as far as starting it.
       - if: always()
@@ -123,70 +139,4 @@ jobs:
         with:
           name: ios-sim-${{ matrix.device }}
           path: ci-evidence/
-          if-no-files-found: warn
-
-  android-emulator:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: ['pixel_9', 'pixel_tablet']
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - id: node
-        run: |
-          version=$(sed -nE 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' docker/node/Dockerfile)
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: ${{ steps.node.outputs.version }}
-          cache: 'npm'
-      - run: npm ci --ignore-scripts
-      - run: sudo apt-get install -y zsh
-      # The emulator needs KVM (android-emulator-runner's README).
-      - run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      # shyden-labs/playwright-devices#52: the emulator action downloads the system image and emulator from
-      # Google on every run, and round 42 lost a job to "Premature EOF". Restored here, sdkmanager finds them
-      # installed. With no cache, a failed download fails the action's step at once (one attempt, no retry).
-      - id: sdk-cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
-            /usr/local/lib/android/sdk/emulator
-          key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
-      - uses: reactivecircus/android-emulator-runner@v2.38.0
-        with:
-          api-level: 36
-          # The Play Store image carries Chrome, as the phone does.
-          target: playstore
-          arch: x86_64
-          profile: ${{ matrix.profile }}
-          script: zsh research/devices/ci/run-android-emulator.zsh emulator-5554
-      # shyden-labs/playwright-devices#52 AC1: on a cache hit these keep the cached times, older than this run.
-      - if: always()
-        env:
-          CACHE_HIT: ${{ steps.sdk-cache.outputs.cache-hit }}
-        run: |
-          echo "cache-hit=$CACHE_HIT; now $(date -u +%FT%TZ)"
-          ls -l --time-style=full-iso /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64/package.xml /usr/local/lib/android/sdk/emulator/package.xml
-      - if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: android-emulator-${{ matrix.profile }}
-          path: |
-            research/devices/evidence/android-*-emulator-5554-*
-            research/devices/evidence/android-emulator-after-*
-            research/devices/evidence/android-emulator-pickers*.txt
-            research/devices/evidence/android-emulator-play-updates.txt
-            research/devices/evidence/android-emulator-play-jobs.txt
-            research/devices/evidence/android-emulator-packages-*.txt
-            research/devices/evidence/android-emulator-logcat.txt
           if-no-files-found: warn
