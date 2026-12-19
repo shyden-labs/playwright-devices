@@ -536,6 +536,77 @@ describe('dismissSafariBanners (shyden-labs/playwright-devices#170)', () => {
   });
 });
 
+describe('showTab (shyden-labs/playwright-devices#158)', () => {
+  const ITEMS = 'name BEGINSWITH "TabOverviewItemView"';
+
+  /** Safari with `tabs` open, `front` showing: its tab button opens the overview, and a tab tapped there comes to the front. */
+  function safariWith(tabs: string[], front: number) {
+    let overview = false;
+    let showing = front;
+    const taps: string[] = [];
+    const idsOf = (wanted: (title: string) => boolean) => tabs.flatMap((title, i) => (wanted(title) ? [{ ELEMENT: `tab-${i}` }] : []));
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': ({ body }) => {
+        const { using, value } = body as { using: string; value: string };
+        if (using === 'accessibility id' && value === 'TabOverviewButton') return overview ? [] : [{ ELEMENT: 'button' }];
+        if (!overview || !value.startsWith(ITEMS)) return [];
+        const title = / AND label == (".*")$/.exec(value)?.[1];
+        return idsOf((each) => title === undefined || each === JSON.parse(title));
+      },
+      'POST /session/s1/element/button/click': () => {
+        taps.push('button');
+        overview = true;
+        return null;
+      },
+      ...Object.fromEntries(
+        tabs.map((_title, i) => [
+          `POST /session/s1/element/tab-${i}/click`,
+          () => {
+            taps.push(`tab ${i}`);
+            overview = false;
+            showing = i;
+            return null;
+          },
+        ]),
+      ),
+    });
+    const isFront = (tab: number) => () => Promise.resolve(showing === tab);
+    return { taps, isFront, client: () => connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() }) };
+  }
+
+  it("opens Safari's tab overview by its button and taps the tab with the page's title", async () => {
+    const safari = safariWith(['Home', 'Say "hi"'], 0);
+    await (await safari.client()).showTab('Say "hi"', safari.isFront(1));
+    expect(safari.taps).toEqual(['button', 'tab 1']);
+  });
+
+  it('taps nothing when the tab is already in front', async () => {
+    const safari = safariWith(['Home', 'Account'], 1);
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual([]);
+  });
+
+  it("tries the next tab of the same title when the first was not the page's", async () => {
+    const safari = safariWith(['Home', 'Home', 'Account'], 2);
+    await (await safari.client()).showTab('Home', safari.isFront(1));
+    expect(safari.taps).toEqual(['button', 'tab 0', 'button', 'tab 1']);
+  });
+
+  it('looks through the other tabs when Safari names the tab something other than its title', async () => {
+    const safari = safariWith(['Home', 'Untitled'], 0);
+    await (await safari.client()).showTab('', safari.isFront(1));
+    expect(safari.taps.at(-1)).toBe('tab 1');
+  });
+
+  it('fails naming the title when no tab tapped is the page', async () => {
+    const safari = safariWith(['Home', 'Account'], 0);
+    await expect((await safari.client()).showTab('Home', () => Promise.resolve(false))).rejects.toThrow(
+      'none of Safari\'s 2 tabs was the page titled "Home"',
+    );
+  });
+});
+
 describe('tapCellIcon', () => {
   /** WebDriverAgent listing the Files grid as measured on the iPhone Air (2026-11-20), from the n-th look onwards. */
   function filesGrid(fromLook = 1) {

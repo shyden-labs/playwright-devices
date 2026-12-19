@@ -99,6 +99,7 @@ function session(options: StartOptions, spawner: Spawner) {
   const started: Spawned[] = [];
   // The runner xcodebuild installs on the iPhone, once it may have: removed when the run ends, and the copied file with it (shyden-labs/playwright-devices#73).
   let installedRunner: string | undefined;
+  let iphoneReady = false;
   const log = (name: string) => `${options.logDir}/${name}-${options.stamp}.log`;
 
   /** Uninstalls the runner, saying so when the phone refuses: a run leaves no app on the phone. */
@@ -191,6 +192,20 @@ function session(options: StartOptions, spawner: Spawner) {
     }
   }
 
+  /**
+   * Closes the tabs a killed test left open: its own teardown closes them otherwise (shyden-labs/playwright-devices#158).
+   * Asked while the proxy and WebDriverAgent still run.
+   */
+  async function closeLeftTabs(): Promise<void> {
+    const left = (JSON.parse((await spawner.request('GET', `${IWDP}/json`)) ?? '[]') as unknown[]).length;
+    if (left < 2) return;
+    try {
+      await closeSafariTabs();
+    } catch (error) {
+      spawner.print(`playwright-devices: ${left} Safari tabs were left open: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   async function startIphone(): Promise<NodeJS.ProcessEnv> {
     const udid = options.id;
     await checkPorts(spawner);
@@ -234,6 +249,7 @@ function session(options: StartOptions, spawner: Spawner) {
         `Safari lists ${listed} tabs through the proxy; Playwright's connect waits for every tab and a background one never answers, so the run needs exactly one`,
       );
     }
+    iphoneReady = true;
     return { PLAYWRIGHT_DEVICES_TARGET: 'iphone', IOS_UDID: udid, IOS_RUNNER_ID: runner };
   }
 
@@ -332,6 +348,7 @@ function session(options: StartOptions, spawner: Spawner) {
         spawner.print(`playwright-devices: ${error.message}`);
         return NOT_STARTED;
       } finally {
+        if (iphoneReady) await closeLeftTabs();
         for (const process of started.reverse()) process.kill('SIGTERM');
         if (installedRunner !== undefined) await removeRunner(installedRunner);
         if (androidReady) await cleanAndroid();

@@ -10,6 +10,7 @@
 import type { FileChooser, Locator, Page } from '@playwright/test';
 import type { DeviceSession } from './device-session.ts';
 import type { PhoneFiles } from './phone-connect.ts';
+import { createPopups, withPopups } from './popups.ts';
 
 /** The phones' native picker ceiling: the slowest measured opened in 26 s. */
 const CHOOSER_CEILING_MS = 60_000;
@@ -45,13 +46,18 @@ function passThrough(target: object, prop: string | symbol, wrap: (locator: Loca
   return (value as (...a: unknown[]) => unknown).bind(target);
 }
 
-/** Playwright's own desktop page, with a locator's tap made a click. */
+/** Playwright's own desktop page, with a locator's tap made a click, on each popup too (shyden-labs/playwright-devices#158). */
 export function desktopPage(page: Page): Page {
   const wrapLocator = (locator: Locator): Locator =>
     new Proxy(locator, {
       get: (target, prop) => (prop === 'tap' ? () => target.click() : passThrough(target, prop, wrapLocator)),
     });
-  return new Proxy(page, { get: (target, prop) => passThrough(target, prop, wrapLocator) });
+  const popups = createPopups(() => {
+    page.on('popup', (popup) => {
+      popups.emit(desktopPage(popup));
+    });
+  });
+  return withPopups(new Proxy(page, { get: (target, prop) => passThrough(target, prop, wrapLocator) }), popups);
 }
 
 /** The focused select's option labels and selected index, null when what has focus is not a select; run in the page. */
