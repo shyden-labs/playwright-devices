@@ -13,6 +13,8 @@ export interface FingerMouse {
   move(x: number, y: number): Promise<void>;
   down(options?: ButtonOptions): Promise<void>;
   up(options?: ButtonOptions): Promise<void>;
+  /** One tap, which leaves the mouse at that point. */
+  click(x: number, y: number): Promise<void>;
 }
 
 /** A point of what shows, in page pixels. */
@@ -64,7 +66,7 @@ export function fingerMouse(
 ): FingerMouse {
   /** Where the mouse is, once a move has said. */
   let at: PagePoint | undefined;
-  /** Whether a move since the last `up` has already said where the finger goes down. */
+  /** Whether a move since the last `up` or click has already said where the finger goes down. */
   let aimed = false;
   /** Every point since `down`, while the finger is down. */
   let path: PagePoint[] | undefined;
@@ -100,6 +102,13 @@ export function fingerMouse(
     await (distance(start, end) === 0 ? tap(start) : drag(start, end));
   }
 
+  async function click(x: number, y: number): Promise<void> {
+    if (path !== undefined) throw new Error('mouse.click while the finger is already down');
+    at = { x, y };
+    aimed = false;
+    await tap(at);
+  }
+
   return {
     move: (x, y) =>
       settled(() => {
@@ -110,5 +119,6 @@ export function fingerMouse(
         down(options);
       }),
     up,
+    click,
   };
 }

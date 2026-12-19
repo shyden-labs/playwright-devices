@@ -422,7 +422,7 @@ export function realInputPage(
     if (button !== 'left' || clickCount !== 1 || delay !== 0) {
       throw new Error(`not routed to real input yet: mouse.click with ${JSON.stringify(options)}`);
     }
-    await tapPoint(x, y);
+    await finger.click(x, y);
   }
 
   /** One real finger drag between two points of what shows; one outside it cannot be touched, so it fails naming it. */
@@ -438,13 +438,11 @@ export function realInputPage(
     await input.swipe(toScreen(pointBox(from.x, from.y)), toScreen(pointBox(to.x, to.y)), { hold: true });
   }
 
-  const routedMouse: Record<string, unknown> = {
-    click: action(click),
-    ...fingerMouse(
-      action(({ x, y }: PagePoint) => tapPoint(x, y)),
-      action(dragPoints),
-    ),
-  };
+  const finger = fingerMouse(
+    action(({ x, y }: PagePoint) => tapPoint(x, y)),
+    action(dragPoints),
+  );
+  const routedMouse: Record<string, unknown> = { ...finger, click };
   const mouse = new Proxy(routedMouse, {
     get: (target, prop): unknown => (Reflect.get(target, prop) as unknown) ?? refuse(`mouse.${String(prop)}`),
   });

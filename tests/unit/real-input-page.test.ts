@@ -913,6 +913,31 @@ describe('a finger drag made with the mouse (shyden-labs/playwright-devices#116)
     );
   });
 
+  it('lets the mouse move again after a click, which leaves it where it clicked', async () => {
+    const { calls, page } = build();
+
+    await page.mouse.move(120, 300);
+    await page.mouse.click(120, 300);
+    await page.mouse.down();
+    await page.mouse.move(20, 300);
+    await page.mouse.up();
+    await page.mouse.move(1, 2);
+    await page.mouse.click(5, 6);
+    await page.mouse.move(7, 8);
+
+    expect(calls).toEqual(['wda tap 120,400, the keyboard rising', 'finger drag 120,400 to 20,400', 'wda tap 5,106, the keyboard rising']);
+  });
+
+  it('refuses a click while the finger is down', async () => {
+    const { calls, page } = build();
+
+    await page.mouse.move(1, 2);
+    await page.mouse.down();
+
+    await expect(page.mouse.click(1, 2)).rejects.toThrow('mouse.click while the finger is already down');
+    expect(calls).toEqual([]);
+  });
+
   it('refuses a down with no move before it to say where', async () => {
     const { page } = build();
 
