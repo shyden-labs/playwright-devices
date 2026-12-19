@@ -635,6 +635,77 @@ describe('realInputPage', () => {
     expect(calls.at(-1)).toBe('wda tap 20,410');
   });
 
+  it('goes on dragging when a drag only pans what shows, the target staying put on the page', async () => {
+    // pixel_tablet emulator, run 50496926315: with the keyboard up the first drag panned what shows 0 to 172 px while
+    // Colour stayed at page y 735.6, and the tap was refused as if the drag had moved nothing.
+    const calls: string[] = [];
+    const drags = () => calls.filter((c) => c.startsWith('finger drag')).length;
+    const page = realInputPage(
+      fakePage(calls, { x: 16, y: 714, width: 897, height: 43 }, () => ({ ...TABLET_VIEW, top: 172 * drags() })),
+      {
+        input: fakeInput(calls),
+        readScreenMap: () => Promise.resolve(centreOnScreen),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      },
+    );
+
+    await page.getByLabel('Colour').tap();
+
+    expect(drags()).toBe(3);
+    expect(calls.at(-1)).toBe('wda tap 464.5,319.5');
+  });
+
+  it('aims again, touching nothing first, when what shows shrinks while the phone clears what covers the point', async () => {
+    // pixel_tablet emulator, run 50496926315: Email was aimed at with 600 CSS px showing; reading what of Chrome's
+    // covers the point took 1 s, the keyboard came up to leave 312, and the finger landed on it.
+    const calls: string[] = [];
+    let height = 600;
+    const input: RealInput = {
+      ...fakeInput(calls),
+      clearAt: (point) => {
+        calls.push(`clear ${point.x},${point.y}`);
+        height = 312;
+        return Promise.resolve();
+      },
+    };
+    const page = realInputPage(
+      fakePage(
+        calls,
+        () => (calls.some((c) => c.startsWith('finger drag')) ? SHOWING : UNDER_KEYBOARD),
+        () => ({ ...TABLET_VIEW, height }),
+      ),
+      { input, readScreenMap: () => Promise.resolve(centreOnScreen), baseURL: 'http://127.0.0.1:4173/', clock: fakeClock() },
+    );
+
+    await page.getByLabel('Email').tap();
+
+    expect(calls.map((c) => c.split(' ').slice(0, 2).join(' '))).toEqual([
+      'clear 452.5,472.5',
+      'finger drag',
+      'clear 452.5,272.5',
+      'wda tap',
+    ]);
+  });
+
+  it('clears what covers a page point before a mouse click touches it', async () => {
+    const calls: string[] = [];
+    const input: RealInput = {
+      ...fakeInput(calls),
+      clearAt: (point) => Promise.resolve(void calls.push(`clear ${point.x},${point.y}`)),
+    };
+    const page = realInputPage(fakePage(calls), {
+      input,
+      readScreenMap: () => Promise.resolve(centreOnScreen),
+      baseURL: 'http://127.0.0.1:4173/',
+      clock: fakeClock(),
+    });
+
+    await page.mouse.click(5, 6);
+
+    expect(calls).toEqual(['clear 5,106', 'wda tap 5,106, the keyboard rising']);
+  });
+
   it('refuses, naming the last two reads, when the target never stops moving within 5 s', async () => {
     let y = 0;
     const { calls, page } = build(() => ({ x: 0, y: (y += 10), width: 40, height: 20 }));

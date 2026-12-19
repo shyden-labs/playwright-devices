@@ -267,19 +267,19 @@ describe('real input on Android', () => {
     const sent = (calls: string[]) => calls.filter((call) => call.startsWith('shell input'));
 
     it.each([
-      ['a tap', (screen: AndroidScreen) => screen.tapAt({ x: 421.8, y: 1300.9 }), 'shell input tap 422 1301'],
+      ['a point', (screen: AndroidScreen) => screen.clearAt({ x: 421.8, y: 1300.9 }), []],
       [
         'a drag',
         (screen: AndroidScreen) => screen.swipe({ x: 540, y: 1300 }, { x: 540, y: 600 }),
-        'shell input swipe 540 1300 540 600 400',
+        ['shell input swipe 540 1300 540 600 400'],
       ],
-    ])('%s under it waits until it has gone', async (_what, act, command) => {
+    ])('%s under it waits until it has gone', async (_what, act, commands) => {
       const device = fakeScreens([COVERED, COVERED, CLEAR]);
       const clock = fakeClock();
 
       await act(connectAndroidScreen({ adb: device.adb, clock }));
 
-      expect(device.calls).toEqual([...Array<string>(3).fill('shell dumpsys activity top'), command]);
+      expect(device.calls).toEqual([...Array<string>(3).fill('shell dumpsys activity top'), ...commands]);
       expect(clock.now()).toBe(500);
     });
 
@@ -288,26 +288,26 @@ describe('real input on Android', () => {
       const overKeyboard = chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', message: '42,1205-1038,1362' });
       const device = fakeScreens([overKeyboard, CLEAR]);
 
-      await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).tapAt({ x: 422, y: 1160 });
+      await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).clearAt({ x: 422, y: 1160 });
 
-      expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top', 'shell input tap 422 1160']);
+      expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top']);
     });
 
-    it('a tap beside it does not wait', async () => {
+    it('a point beside it does not wait', async () => {
       const device = fakeScreens([COVERED]);
       const clock = fakeClock();
 
-      await connectAndroidScreen({ adb: device.adb, clock }).tapAt({ x: 421, y: 1100 });
+      await connectAndroidScreen({ adb: device.adb, clock }).clearAt({ x: 421, y: 1100 });
 
-      expect(sent(device.calls)).toEqual(['shell input tap 421 1100']);
+      expect(device.calls).toEqual(['shell dumpsys activity top']);
       expect(clock.now()).toBe(0);
     });
 
-    it('a tap under one that stays fails at 15 s, naming it, and touches nothing', async () => {
+    it('a point under one that stays fails at 15 s, naming it, and touches nothing', async () => {
       const device = fakeScreens([COVERED]);
       const clock = fakeClock();
 
-      await expect(connectAndroidScreen({ adb: device.adb, clock }).tapAt({ x: 421, y: 1300 })).rejects.toThrow(
+      await expect(connectAndroidScreen({ adb: device.adb, clock }).clearAt({ x: 421, y: 1300 })).rejects.toThrow(
         "a message of Chrome's own still covered the point (421, 1300) after 15000 ms; nothing was touched",
       );
 

@@ -187,11 +187,11 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
       return Buffer.from((await adb(['exec-out', 'screencap -p | base64'])).trim(), 'base64');
     },
 
-    /** A real touch on the page at a screen point, in the phone's pixels. */
-    async tapAt(point: ScreenPoint): Promise<void> {
-      await uncovered(point);
-      await touch(point);
-    },
+    /** Waits until no message of Chrome's own covers a screen point, in the phone's pixels. */
+    clearAt: uncovered,
+
+    /** A real touch on the page at a screen point, in the phone's pixels, made at once: `clearAt` comes first. */
+    tapAt: touch,
 
     /** One real finger dragged from `from` to `to`, in the phone's pixels. */
     async swipe(from: ScreenPoint, to: ScreenPoint): Promise<void> {
