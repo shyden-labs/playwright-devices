@@ -30,6 +30,7 @@ jobs:
         # No iPads (Shyden, 2026-11-24, shyden-labs/playwright-devices#38): 5 of 22 iPad boots froze as
         # SimRenderServer reached about 6.3 GB of the runner's 7 GB (shyden-labs/playwright-devices#46); the laptop's simulator runs them.
         include:
+          - { device: 'iPhone 18 Pro', runtime: 'iOS-27-0' }
           - { device: 'iPhone Duo', runtime: 'iOS-27-1' }
     steps:
       - uses: actions/checkout@v7.0.1
@@ -94,13 +95,6 @@ jobs:
             ~/Library/Caches/playwright-devices/wda-sim/src
             ~/Library/Caches/playwright-devices/wda-sim/derived-sim
           key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}
-      # Launched 78 s and 98 s after the boot, WebDriverAgent failed ("Failed to background test runner within 30.0s",
-      # rounds 50513679630 and 50513728420): the load while the simulator settles, and whether a launch then works.
-      - run: |
-          for _ in $(seq 1 18); do
-            echo "load: $(date -u +%T) $(sysctl -n vm.loadavg) on $(sysctl -n hw.ncpu) CPUs; top: $(top -l 2 -s 1 -o cpu -n 4 -stats command,cpu | tail -4 | tr -s ' ' | tr '\n' ',')"
-            sleep 8
-          done
       - env:
           DEVICE_SPEC: page-settings.probe.ts
           UDID: ${{ steps.sim.outputs.udid }}
