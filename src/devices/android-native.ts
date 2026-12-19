@@ -73,6 +73,16 @@ const MESSAGE_ID = 'snackbar';
 /** Well past the 8 s measured. */
 const MESSAGE_CEILING_MS = 15_000;
 
+/**
+ * Where the message shows. With the keyboard up Chrome slides it above its bar, which the listing does not say: it
+ * put the message at 1325 when uiautomator's dump had it at 1157, the bar's 168 px higher.
+ */
+function messageOf(listing: string): ScreenRect | undefined {
+  const views = chromeViews(listing, [MESSAGE_ID, KEYBOARD_BAR_ID]);
+  const message = views.get(MESSAGE_ID);
+  return message === undefined ? undefined : { ...message, y: message.y - (views.get(KEYBOARD_BAR_ID)?.height ?? 0) };
+}
+
 const contains = ({ x, y, width, height }: ScreenRect, point: ScreenPoint): boolean =>
   point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
 
@@ -142,7 +152,7 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
   async function uncovered(point: ScreenPoint): Promise<void> {
     await waitFor(
       async () => {
-        const message = chromeViews(await adb(VIEWS_COMMAND), [MESSAGE_ID]).get(MESSAGE_ID);
+        const message = messageOf(await adb(VIEWS_COMMAND));
         return message === undefined || !contains(message, point) ? true : undefined;
       },
       `a message of Chrome's own still covered the point (${point.x}, ${point.y}) after ${MESSAGE_CEILING_MS} ms; nothing was touched`,

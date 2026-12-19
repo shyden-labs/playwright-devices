@@ -266,6 +266,16 @@ describe('real input on Android', () => {
       expect(clock.now()).toBe(500);
     });
 
+    it('with the keyboard up, it counts where Chrome slides it: above its bar, not where the listing puts it', async () => {
+      // OnePlus CPH2653, 2026-12-19 (snack-kb1.log): listed at 1325, drawn at 1157 to 1314, the bar's 168 px higher.
+      const overKeyboard = chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', message: '42,1205-1038,1362' });
+      const device = fakeScreens([overKeyboard, CLEAR]);
+
+      await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).tapAt({ x: 422, y: 1160 });
+
+      expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top', 'shell input tap 422 1160']);
+    });
+
     it('a tap beside it does not wait', async () => {
       const device = fakeScreens([COVERED]);
       const clock = fakeClock();
