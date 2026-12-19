@@ -25,13 +25,10 @@ fixtures=$repo/src/devices/phone-files
 evidence=$repo/research/devices/evidence
 stamp=$(date +%F-%H%M)
 pids=()
-# The simulator WebDriverAgent was launched on, if one was.
-sim=
 
 die() { print -u2 "run-journey: $*"; exit 2; }
 
 cleanup() {
-  [[ -z $sim ]] || xcrun simctl terminate $sim $runner_id 2>/dev/null || true
   for pid in $pids; do kill $pid 2>/dev/null || true; done
 }
 trap cleanup EXIT
@@ -68,19 +65,16 @@ require_pf_rule() {
     die "the pf rule's launchd job (uk.co.shyden.pf) has not loaded it; install mac-setup/ first"
 }
 
-# Starts WebDriverAgent on a simulator with the cached build in `derived`, logging to `logs`. By simctl, as Appium starts
-# an installed one: xcodebuild took up to 14 minutes to find the simulator, or found none (round 50501941368).
-# It is handed Xcode's own XCTest, as xcodebuild does: without it dyld found no XCTest.framework (round 50506447537).
+# Starts WebDriverAgent on a simulator with the cached build in `derived`, logging to `logs`. From the built test run file,
+# so xcodebuild has no project or scheme to read. Never by simctl: launched so it got no UI-testing session and stopped
+# with "Failed to background test runner within 30.0s" (rounds 50513679630 and 50513728420).
 start_wda() {
   local udid=$1 derived=$2 logs=$3
   mkdir -p $logs
-  local app=$derived/Build/Products/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app
-  [[ -d $app ]] || die "no WebDriverAgent build at $app"
-  xcrun simctl install $udid $app
-  sim=$udid
-  local platform=$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer
-  SIMCTL_CHILD_DYLD_FRAMEWORK_PATH=$platform/Library/Frameworks SIMCTL_CHILD_DYLD_LIBRARY_PATH=$platform/usr/lib \
-    xcrun simctl launch --console --terminate-running-process $udid $runner_id >$logs/wda-$stamp-$$.log 2>&1 &
+  local testrun=($derived/Build/Products/*.xctestrun(N))
+  (( $#testrun == 1 )) || die "expected one .xctestrun under $derived/Build/Products, found $#testrun"
+  xcodebuild test-without-building -xctestrun $testrun[1] -destination id=$udid \
+    >$logs/wda-$stamp-$$.log 2>&1 &
   wda_pid=$! wda_log=$logs/wda-$stamp-$$.log
   pids+=$wda_pid
 }
