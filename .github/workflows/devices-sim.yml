@@ -86,9 +86,7 @@ jobs:
       # shyden-labs/playwright-devices#46: cancelled twice with no output; the probes below then ran on a device
       # that was never set up. They run only after this step succeeded.
       - id: setup
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-        run: zsh research/devices/ci/setup-ios-sim.zsh "$UDID"
+        run: zsh research/devices/ci/setup-ios-sim.zsh
       # Saved here, not at the job's end: the cache action saves only a job that passed.
       - if: steps.wda-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0

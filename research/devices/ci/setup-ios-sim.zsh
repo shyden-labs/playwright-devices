@@ -1,12 +1,11 @@
 #!/bin/zsh
 # Prepares a GitHub-hosted macOS runner for `run-journey.zsh ios-sim` (shyden-labs/playwright-devices#38):
-# builds WebDriverAgent for the booted simulator the way the laptop's cached build was made, and loads
+# builds WebDriverAgent for any simulator the way the laptop's cached build was made, and loads
 # the pf rule the run script requires. The runner is a fresh machine, so nothing here is undone.
 #
-#   setup-ios-sim.zsh <udid>
+#   setup-ios-sim.zsh
 set -euo pipefail
 
-udid=${1:?usage: setup-ios-sim.zsh <udid>}
 repo=${0:A:h:h:h:h}
 wda=$HOME/Library/Caches/playwright-devices/wda-sim
 derived=$wda/derived-sim
@@ -31,10 +30,11 @@ build_wda() {
   monitor=$!
   trap 'kill $monitor 2>/dev/null' EXIT
 
+  # For any simulator: asked for one by id, xcodebuild listed none for 14 minutes and failed (round 50501941368).
   # Ad-hoc signed: unsigned, the runner is refused at launch with "Application failed preflight checks"
   # (measured 2026-11-18, Xcode 27.2).
   xcodebuild build-for-testing -quiet -project $wda/src/WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner \
-    -destination id=$udid -derivedDataPath $derived \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath $derived ARCHS=$(uname -m) \
     CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
 
   # Safari's Files picker lists an app's Documents only when the app declares file sharing; Xcode

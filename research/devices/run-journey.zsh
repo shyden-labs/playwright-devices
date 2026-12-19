@@ -25,10 +25,13 @@ fixtures=$repo/src/devices/phone-files
 evidence=$repo/research/devices/evidence
 stamp=$(date +%F-%H%M)
 pids=()
+# The simulator WebDriverAgent was launched on, if one was.
+sim=
 
 die() { print -u2 "run-journey: $*"; exit 2; }
 
 cleanup() {
+  [[ -z $sim ]] || xcrun simctl terminate $sim $runner_id 2>/dev/null || true
   for pid in $pids; do kill $pid 2>/dev/null || true; done
 }
 trap cleanup EXIT
@@ -60,12 +63,16 @@ require_pf_rule() {
     die "the pf rule's launchd job (uk.co.shyden.pf) has not loaded it; install mac-setup/ first"
 }
 
-# Starts WebDriverAgent with the cached build in `derived`, logging to `logs`.
+# Starts WebDriverAgent on a simulator with the cached build in `derived`, logging to `logs`. By simctl, as Appium starts
+# an installed one: xcodebuild took up to 14 minutes to find the simulator, or found none (round 50501941368).
 start_wda() {
   local udid=$1 derived=$2 logs=$3
   mkdir -p $logs
-  xcodebuild test-without-building -project $wda/src/WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner \
-    -destination id=$udid -derivedDataPath $derived >$logs/wda-$stamp-$$.log 2>&1 &
+  local app=$derived/Build/Products/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app
+  [[ -d $app ]] || die "no WebDriverAgent build at $app"
+  xcrun simctl install $udid $app
+  sim=$udid
+  xcrun simctl launch --console --terminate-running-process $udid $runner_id >$logs/wda-$stamp-$$.log 2>&1 &
   pids+=$!
 }
 
