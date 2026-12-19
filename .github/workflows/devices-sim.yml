@@ -34,6 +34,8 @@ jobs:
           - { device: 'iPhone Duo', runtime: 'iOS-27-1' }
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - id: node
         run: |
           version=$(sed -nE 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' docker/node/Dockerfile)
@@ -76,18 +78,24 @@ jobs:
       # shyden-labs/playwright-devices#46: cancelled twice with no output; the probes below then ran on a device
       # that was never set up. They run only after this step succeeded.
       - id: setup
-        run: zsh research/devices/ci/setup-ios-sim.zsh ${{ steps.sim.outputs.udid }}
-      - run: zsh research/devices/run-journey.zsh ios-sim ${{ steps.sim.outputs.udid }}
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: zsh research/devices/ci/setup-ios-sim.zsh "$UDID"
+      - env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
       # Times each WebDriverAgent call of the photo step and the finger scroll after it (shyden-labs/playwright-devices#38).
       - if: always() && steps.setup.outcome == 'success'
         env:
           PROBE: research/devices/probes/probe-photo-timing.ts
-        run: zsh research/devices/run-journey.zsh ios-sim ${{ steps.sim.outputs.udid }}
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
       # Where the Colour tap lands after typing (shyden-labs/playwright-devices#38).
       - if: always() && steps.setup.outcome == 'success'
         env:
           DEVICE_SPEC: colour-tap.probe.ts
-        run: zsh research/devices/run-journey.zsh ios-sim ${{ steps.sim.outputs.udid }}
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
       # This run's evidence only (the folder also holds the committed evidence), and the WebDriverAgent
       # log, which exists only once setup got as far as starting it.
       - if: always()
@@ -112,6 +120,8 @@ jobs:
         profile: ['pixel_9', 'pixel_tablet']
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - id: node
         run: |
           version=$(sed -nE 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' docker/node/Dockerfile)
