@@ -95,7 +95,11 @@ case $target in
     pids+=$!
     sleep 2
     print_tabs 'before its page is opened'
-    xcrun simctl openurl $udid http://127.0.0.1:9/
+    # Safari must show a web page for the proxy to list a tab; with one listed already, opening this would add a second,
+    # which every test refuses (round 50501941368).
+    if ! curl -sf --max-time 5 http://127.0.0.1:9222/json | grep -q webSocketDebuggerUrl; then
+      xcrun simctl openurl $udid http://127.0.0.1:9/
+    fi
     # A cold inspector and Safari took 51 s to register at 4-5 GB swap (evidence/ios-simulator-inspector-cold-start-2026-11-19.txt).
     wait_for http://127.0.0.1:9222/json webSocketDebuggerUrl 150 'ios_webkit_debug_proxy (a Safari tab)'
     print_tabs 'once its page is open'

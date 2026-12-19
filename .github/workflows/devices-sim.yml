@@ -100,6 +100,12 @@ jobs:
       - env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
+      # Which taps near the top edge Safari turns into a click (shyden-labs/playwright-devices#38).
+      - if: always() && steps.setup.outcome == 'success'
+        env:
+          DEVICE_SPEC: top-strip.probe.ts
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
       # Times each WebDriverAgent call of the photo step and the finger scroll after it (shyden-labs/playwright-devices#38).
       - if: always() && steps.setup.outcome == 'success'
         env:
