@@ -21,10 +21,14 @@ function fakeWda(answers: Record<string, (call: Call) => unknown>) {
     calls.push(call);
     const answer = answers[`${call.method} ${call.path}`];
     if (!answer) return Promise.resolve(new Response(JSON.stringify({ value: { error: 'unknown command' } }), { status: 404 }));
-    return Promise.resolve(new Response(JSON.stringify({ value: answer(call) }), { status: 200 }));
+    const value = answer(call);
+    return Promise.resolve(value instanceof Response ? value : new Response(JSON.stringify({ value }), { status: 200 }));
   };
   return { calls, fetchFn };
 }
+
+/** WebDriverAgent's refusal, giving `message`, as an answer. */
+const refusal = (message: string) => Response.json({ value: { error: 'no such element', message } }, { status: 404 });
 
 /** No wait in the client is longer than this, so a fake clock past it means a wait without a ceiling. */
 const LONGEST_CEILING_MS = 60_000;
@@ -541,9 +545,21 @@ describe('showTab (shyden-labs/playwright-devices#158)', () => {
   const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
   const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
 
-  /** Safari with `tabs` open, `front` showing: its tab button opens the overview, and a tab tapped there comes to the front. `hidden` says what took its tab button away. */
-  function safariWith(tabs: string[], front: number, hidden?: 'scroll' | 'keyboard') {
+  /**
+   * Safari with `tabs` open, `front` showing: its tab button opens the overview, and a tab tapped there comes to the
+   * front. `hidden` says what took its tab button away; under the keyboard it can still be listed, and a tap there
+   * only puts the keyboard away (real iPhone Air, 2026-12-19).
+   */
+  function safariWith(tabs: string[], front: number, hidden?: 'scroll' | 'keyboard', doneRefused?: string) {
     let hiddenBy = hidden;
+    // What was tapped away is still listed for two looks while it slides off (same phone and day).
+    let leaving: string | undefined;
+    let looksLeft = 2;
+    let refused = doneRefused;
+    const listed = (name: string, shown: boolean) => {
+      const still = leaving === name && looksLeft-- > 0;
+      return shown || still ? [{ ELEMENT: name }] : [];
+    };
     let overview = false;
     let showing = front;
     const taps: string[] = [];
@@ -553,9 +569,9 @@ describe('showTab (shyden-labs/playwright-devices#158)', () => {
       'POST /session/s1/elements': ({ body }) => {
         const { using, value } = body as { using: string; value: string };
         if (using === 'accessibility id' && value === 'TabOverviewButton')
-          return overview || hiddenBy !== undefined ? [] : [{ ELEMENT: 'button' }];
-        if (value === SMALL_ADDRESS) return hiddenBy === 'scroll' ? [{ ELEMENT: 'address' }] : [];
-        if (using === 'class chain' && value === KEYBOARD_DONE) return hiddenBy === 'keyboard' ? [{ ELEMENT: 'done' }] : [];
+          return overview || hiddenBy === 'scroll' ? [] : [{ ELEMENT: 'button' }];
+        if (value === SMALL_ADDRESS) return listed('address', hiddenBy === 'scroll');
+        if (using === 'class chain' && value === KEYBOARD_DONE) return listed('done', hiddenBy === 'keyboard');
         if (!overview || !value.startsWith(ITEMS)) return [];
         const title = / AND label == (".*")$/.exec(value)?.[1];
         return idsOf((each) => title === undefined || each === JSON.parse(title));
@@ -563,16 +579,24 @@ describe('showTab (shyden-labs/playwright-devices#158)', () => {
       'POST /session/s1/element/address/click': () => {
         taps.push('small address');
         hiddenBy = undefined;
+        leaving = 'address';
         return null;
       },
       'POST /session/s1/element/done/click': () => {
-        taps.push('Done');
         hiddenBy = undefined;
+        if (refused !== undefined) {
+          const message = refused;
+          refused = undefined;
+          return refusal(message);
+        }
+        taps.push('Done');
+        leaving = 'done';
         return null;
       },
       'POST /session/s1/element/button/click': () => {
         taps.push('button');
-        overview = true;
+        overview = hiddenBy === undefined;
+        hiddenBy = undefined;
         return null;
       },
       ...Object.fromEntries(
@@ -607,6 +631,18 @@ describe('showTab (shyden-labs/playwright-devices#158)', () => {
     const safari = safariWith(['Home', 'Account'], 0, 'keyboard');
     await (await safari.client()).showTab('Account', safari.isFront(1));
     expect(safari.taps).toEqual(['Done', 'button', 'tab 1']);
+  });
+
+  it('goes on when the keyboard went by itself before its Done button was tapped', async () => {
+    const gone = 'The previously found element ""Done" Button" is not present in the current view anymore.';
+    const safari = safariWith(['Home', 'Account'], 0, 'keyboard', gone);
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual(['button', 'tab 1']);
+  });
+
+  it('fails with the reason when WebDriverAgent refuses that tap for another', async () => {
+    const safari = safariWith(['Home', 'Account'], 0, 'keyboard', 'the session is gone');
+    await expect((await safari.client()).showTab('Account', safari.isFront(1))).rejects.toThrow('the session is gone');
   });
 
   it('taps nothing when the tab is already in front', async () => {

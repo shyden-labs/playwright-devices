@@ -175,16 +175,34 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     });
   }
 
+  /** Taps the first element found; false when there is none, or it left the screen before the tap. */
+  async function tapFirst(using: string, value: string): Promise<boolean> {
+    const [id] = await find(using, value);
+    if (id === undefined) return false;
+    try {
+      await call('POST', `${base}/element/${encodeURIComponent(id)}/click`, {});
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes(VIEW_CHANGING)) return false;
+      throw error;
+    }
+  }
+
+  /** Taps what hides Safari's tab button, if it is there, and waits until it has gone: a second tap would hit what it uncovers. */
+  async function tapAway(using: string, value: string, what: string): Promise<boolean> {
+    if (!(await tapFirst(using, value))) return false;
+    const gone = async (): Promise<boolean> => (await find(using, value)).length === 0;
+    await waitFor(gone, NATIVE_CEILING_MS, `${what} was still there ${NATIVE_CEILING_MS} ms after its tap`);
+    return true;
+  }
+
   /** Opens Safari's tab overview by its tab button, first bringing the button back from a keyboard over it or a scroll. */
   async function openTabOverview(): Promise<void> {
-    const tapFirst = async (using: string, value: string): Promise<boolean> => {
-      const [id] = await find(using, value);
-      if (id !== undefined) await call('POST', `${base}/element/${encodeURIComponent(id)}/click`, {});
-      return id !== undefined;
-    };
     const opened = async (): Promise<boolean> => {
+      // The keyboard first: right after typing, the tab button is listed under its toolbar, which took the tap.
+      if (await tapAway('class chain', KEYBOARD_DONE, "the keyboard's Done button")) return false;
       if (await tapFirst('accessibility id', 'TabOverviewButton')) return true;
-      if (!(await tapFirst('class chain', KEYBOARD_DONE))) await tapFirst('predicate string', SMALL_ADDRESS);
+      await tapAway('predicate string', SMALL_ADDRESS, "Safari's small address");
       return false;
     };
     await waitFor(opened, NATIVE_CEILING_MS, `Safari's tab button (TabOverviewButton) did not show within ${NATIVE_CEILING_MS} ms`);
