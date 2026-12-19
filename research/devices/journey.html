@@ -36,6 +36,32 @@
       #below {
         height: 300vh;
       }
+      /* Longer than any few drags reach: the button after it sits beyond page y 20,000 (shyden-labs/playwright-devices#163). */
+      #distance {
+        height: 21000px;
+      }
+      /* A year of 15 by 15 px days, as Hands-On's calendar draws them (shyden-labs/playwright-devices#161). */
+      #days {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, 15px);
+        gap: 3px;
+      }
+      #covered {
+        position: relative;
+        width: 200px;
+      }
+      #cover {
+        position: absolute;
+        inset: 0;
+      }
+      #days button {
+        width: 15px;
+        height: 15px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: rgb(46, 125, 50);
+      }
     </style>
   </head>
   <body>
@@ -43,6 +69,7 @@
 
     <button type="button" id="tap">Tap me</button>
     <output data-testid="tap-result"></output>
+    <a href="/journey.html?second" target="_blank">Open a second tab</a>
 
     <label for="name">Name</label>
     <input id="name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
@@ -81,6 +108,24 @@
     <output data-testid="photo-result"></output>
 
     <output data-testid="scroll-result"></output>
+    <section id="far" hidden>
+      <div id="distance"></div>
+      <button type="button" id="far-button">Far down</button>
+      <output data-testid="far-result"></output>
+      <output data-testid="far-touches"></output>
+    </section>
+    <section id="long" hidden>
+      <h2>A year of days</h2>
+      <div id="days"></div>
+      <output data-testid="day-result"></output>
+      <!-- A button under a see-through cover, and a link that leaves the page (shyden-labs/playwright-devices#162). -->
+      <div id="covered">
+        <button type="button" id="covered-button">Covered</button>
+        <div id="cover"></div>
+      </div>
+      <output data-testid="covered-result"></output>
+      <a href="/journey.html">Leave the page</a>
+    </section>
     <div id="below"></div>
 
     <script>
@@ -99,6 +144,35 @@
       document.getElementById('colour').addEventListener('change', (event) => show('colour-result', event.target.value));
       document.getElementById('file').addEventListener('change', (event) => show('file-result', event.target.files[0]?.name ?? ''));
       document.getElementById('photo').addEventListener('change', (event) => show('photo-result', event.target.files[0]?.type ?? ''));
+      // Opened with ?far, the page also shows a button beyond page y 20,000, and keeps where the page was scrolled to
+      // as each finger landed, so each drag's movement can be read (shyden-labs/playwright-devices#163).
+      if (new URLSearchParams(location.search).has('far')) {
+        const touches = [];
+        addEventListener(
+          'touchstart',
+          () => {
+            touches.push(Math.round(scrollY));
+            show('far-touches', touches.join(' '));
+          },
+          { passive: true },
+        );
+        document.getElementById('far-button').addEventListener('click', () => show('far-result', 'Tapped far down'));
+        document.getElementById('far').hidden = false;
+      }
+      // Opened with ?long, the page also shows a year of small day buttons below the fields: a long page with a large
+      // accessibility tree, where Hands-On measured one tap at ~20 s (shyden-labs/playwright-devices#161).
+      if (new URLSearchParams(location.search).has('long')) {
+        const days = document.getElementById('days');
+        for (let day = 1; day <= 365; day += 1) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.setAttribute('aria-label', `Day ${day}`);
+          button.addEventListener('click', () => show('day-result', `Day ${day}`));
+          days.append(button);
+        }
+        document.getElementById('covered-button').addEventListener('click', () => show('covered-result', 'Tapped'));
+        document.getElementById('long').hidden = false;
+      }
       addEventListener('scroll', () => {
         if (scrollY > 0) show('scroll-result', 'Scrolled');
       });

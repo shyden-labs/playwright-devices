@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { webkit } from '@playwright/test';
 import { iosSession } from '../../../src/devices/device-session.ts';
+import { REAL_EFFECTS } from '../../../src/devices/phone-effects.ts';
 import { connectWda } from '../../../src/devices/wda-client.ts';
-import { screenPointsOf } from '../../../src/devices/screen-marker.ts';
+import { screenMapOf } from '../../../src/devices/screen-marker.ts';
 import { startJourneyServer } from '../serve.ts';
 
 const evidence = fileURLToPath(new URL('../evidence/', import.meta.url));
@@ -62,13 +63,18 @@ const firstPage = browser.contexts().flatMap((c) => c.pages())[0];
 if (firstPage === undefined) throw new Error('Safari has no tab open');
 const page = firstPage;
 const wda = await connectWda({ url: process.env.WDA_URL ?? 'http://127.0.0.1:8100' });
+const safari = REAL_EFFECTS.safariTabs(process.env.IWDP_URL ?? 'http://127.0.0.1:9222');
+const [tab] = await safari.list();
+if (tab === undefined) throw new Error('Safari has no tab open');
 const session = iosSession({
+  tab,
+  safari,
   page,
   wda,
   baseURL: server.baseURL,
   file: { folder: 'WebDriverAgentRunner-Runner', label: 'device-journey' },
 });
-const toScreen = screenPointsOf(page, wda);
+const readScreenMap = screenMapOf(page, wda);
 
 async function logState(what: string): Promise<void> {
   const s = await page.evaluate(readState);
@@ -80,7 +86,7 @@ async function logState(what: string): Promise<void> {
 async function tapFile(round: number): Promise<void> {
   const box = await page.locator('#file').boundingBox();
   if (box === null) throw new Error('the file input has no box');
-  const point = await toScreen(box);
+  const point = (await readScreenMap())(box);
   log(`tap ${round}: file input page box ${JSON.stringify(box)}, screen point ${JSON.stringify(point)}`);
   await wda.tapAt(point);
   await new Promise((resolve) => setTimeout(resolve, 3000));

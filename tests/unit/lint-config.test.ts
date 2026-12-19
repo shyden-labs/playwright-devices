@@ -68,12 +68,13 @@ describe('eslint.config.js', () => {
     expect(config.findIndex((c) => c.rules !== undefined && c !== js.configs.recommended)).toBeGreaterThan(strictAt);
   });
 
-  it('leaves out only generated folders', () => {
+  it('leaves out only generated folders and the git-ignored session notes', () => {
     expect(config.flatMap((c) => (Object.keys(c).length === 1 ? (c.ignores ?? []) : []))).toEqual([
       'coverage/',
       'dist/',
       'node_modules/',
       'test-results/',
+      '.superpowers/',
     ]);
   });
 });

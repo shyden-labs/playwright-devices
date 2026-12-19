@@ -5,7 +5,7 @@
  * of the page, so the fixture reads the screen's node tree and touches a node
  * with `adb shell input tap` at its centre.
  */
-import type { ScreenPoint, ScreenRect } from './wda-client.ts';
+import type { ScreenPoint } from './wda-client.ts';
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as const;
 
@@ -51,17 +51,4 @@ export function centreOfFirstDescribed(dump: string, prefix: string): ScreenPoin
   if (first === undefined) return undefined;
   const [left, top, right, bottom] = first;
   return { x: (left + right) / 2, y: (top + bottom) / 2 };
-}
-
-/** One `<node …>` element's resource id and bounds. */
-const IDENTIFIED = /<node\b[^>]*?\bresource-id="([^"]*)"[^>]*?\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g;
-
-/** The rectangle of the node whose resource id is exactly `id`; undefined when none is. */
-export function rectOfResourceId(dump: string, id: string): ScreenRect | undefined {
-  for (const node of dump.matchAll(IDENTIFIED)) {
-    if (node[1] !== id) continue;
-    const [left, top, right, bottom] = node.slice(2, 6).map(Number) as [number, number, number, number];
-    return { x: left, y: top, width: right - left, height: bottom - top };
-  }
-  return undefined;
 }

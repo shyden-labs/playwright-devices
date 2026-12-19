@@ -7,6 +7,7 @@ import {
   androidClosePicker,
   connectAndroidScreen,
   stageAndroidFile,
+  type AndroidScreen,
 } from '../../src/devices/android-native.ts';
 import type { WdaClock } from '../../src/devices/wda-client.ts';
 
@@ -136,100 +137,189 @@ describe('connectAndroidScreen', () => {
   });
 });
 
+/** The launcher behind Chrome, as `dumpsys activity top` lists it first; its own views must not count. */
+const LAUNCHER = `TASK 1: com.android.launcher
+  ACTIVITY com.android.launcher/.Launcher e697427 pid=4965 userId=0
+    Local Activity e697427 State:
+        mHasWindowFocus=false
+    View Hierarchy:
+      com.android.internal.policy.DecorView{1 V.ED..... R....... 0,0-1080,2376 alpha=1.0 viewInfo = }[Launcher]
+`;
+
+const launcherOnTop = () => LAUNCHER.replace('mHasWindowFocus=false', 'mHasWindowFocus=true');
+
+/** Chrome's part of `dumpsys activity top`, cut down from the OnePlus CPH2653's (2026-12-19, shyden-labs/playwright-devices#161). */
+function chromeScreen({
+  holder,
+  bar,
+  barShown = true,
+  barInset = 21,
+  focused = true,
+  message,
+}: {
+  holder?: string;
+  bar?: string;
+  barShown?: boolean;
+  /** How far below its view's top the bar's contents start. */
+  barInset?: number;
+  focused?: boolean;
+  message?: string;
+}) {
+  const lines = [
+    'TASK 2: com.android.chrome',
+    '  ACTIVITY com.android.chrome/com.google.android.apps.chrome.Main 3d4000d pid=26035 userId=0',
+    '    Local Activity 3d4000d State:',
+    `        mHasWindowFocus=${String(focused)}`,
+    '    View Hierarchy:',
+    '      com.android.internal.policy.DecorView{86d39ef V.ED..... R....... 0,0-1080,2376 alpha=1.0 viewInfo = }[Main]',
+    '        android.view.ViewStub{568ec6f G.E...... ......I. 0,0-0,0 #10201ff android:id/action_mode_bar_stub alpha=1.0 viewInfo = }',
+    '        android.widget.FrameLayout{f92568 V.E...... ........ 0,120-1080,2260 alpha=1.0 viewInfo = }',
+  ];
+  if (holder !== undefined) {
+    lines.push(
+      `          org.chromium.CompositorViewHolder{ff52056 V.E...... ........ ${holder} #7f010336 app:id/compositor_view_holder aid=1073741825 alpha=1.0 viewInfo = }`,
+    );
+  }
+  if (bar !== undefined) {
+    lines.push(
+      `          org.chromium.KeyboardAccessoryView{90436de ${barShown ? 'V' : 'G'}FE...... ......ID ${bar} #7f01073e app:id/keyboard_accessory alpha=1.0 viewInfo = }`,
+      `            android.widget.LinearLayout{5051254 V.E...... ......ID 0,${barInset}-1080,189 #7f010052 app:id/accessory_bar_contents alpha=1.0 viewInfo = }`,
+    );
+  }
+  if (message !== undefined) {
+    lines.push(
+      `          android.widget.LinearLayout{d263c1e VFE...C.. ........ ${message} #7f010d2e app:id/snackbar alpha=1.0 viewInfo = }`,
+    );
+  }
+  return `${LAUNCHER}${lines.join('\n')}\n`;
+}
+
 describe('real input on Android', () => {
-  const PAGE_AREA: Node = { id: 'com.android.chrome:id/compositor_view_holder', bounds: [0, 160, 1440, 3014] };
+  /** The screen's activities as `dumpsys activity top` lists them, and an adb answering each look in turn. */
+  function fakeScreens(screens: string[]) {
+    const calls: string[] = [];
+    const adb = (args: string[]) => {
+      calls.push(args.join(' '));
+      return Promise.resolve(screens[Math.min(calls.length, screens.length) - 1] as string);
+    };
+    return { calls, adb };
+  }
 
-  it('pageArea answers where Chrome draws the page, read afresh from the screen', async () => {
-    const device = fakeAdb([[], [PAGE_AREA]]);
+  it('pageArea answers where Chrome draws the page, each box counted from the one around it, read afresh from the screen', async () => {
+    const device = fakeScreens([launcherOnTop(), chromeScreen({ holder: '0,0-1080,2140' })]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-    expect(await screen.pageArea()).toEqual({ x: 0, y: 160, width: 1440, height: 2854 });
-  });
 
-  it("pageArea ends at the top of Chrome's keyboard accessory bar while it covers the page's bottom", async () => {
-    // pixel_9 emulator with the keyboard up (run 44991089861): the touch put the page's bottom at ~1418,
-    // where the bar's contents start (1415), not at the area's bottom (1541).
-    const device = fakeAdb([
-      [],
-      [
-        { id: 'com.android.chrome:id/compositor_view_holder', bounds: [0, 142, 1080, 1541] },
-        { id: 'com.android.chrome:id/accessory_bar_contents', bounds: [0, 1415, 1080, 1541] },
-      ],
-    ]);
-    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-    expect(await screen.pageArea()).toEqual({ x: 0, y: 142, width: 1080, height: 1273 });
-  });
-
-  it("pageArea gives where Chrome's keyboard accessory view starts covering the page, above its bar's contents", async () => {
-    // pixel_tablet emulator, run 45040015654: the view starts 16 px above its contents (848 vs 864); the
-    // Colour tap at y 753, 1 px inside the view (752), reached Chrome and never the page.
-    const device = fakeAdb([
-      [],
-      [
-        { id: 'com.android.chrome:id/compositor_view_holder', bounds: [0, 48, 2560, 960] },
-        { id: 'com.android.chrome:id/keyboard_accessory', bounds: [0, 848, 2560, 960] },
-        { id: 'com.android.chrome:id/accessory_bar_contents', bounds: [0, 864, 2560, 960] },
-      ],
-    ]);
-    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-    expect(await screen.pageArea()).toEqual({ x: 0, y: 48, width: 2560, height: 816, coveredFrom: 848 });
-  });
-
-  it('pageArea keeps the whole area when the accessory bar sits at or below its bottom', async () => {
-    const device = fakeAdb([
-      [],
-      [
-        { id: 'com.android.chrome:id/compositor_view_holder', bounds: [0, 142, 1080, 1541] },
-        { id: 'com.android.chrome:id/accessory_bar_contents', bounds: [0, 1541, 1080, 1667] },
-      ],
-    ]);
-    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-    expect(await screen.pageArea()).toEqual({ x: 0, y: 142, width: 1080, height: 1399 });
+    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 2140 });
+    expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top']);
   });
 
   it("pageArea ends the page at the top of Chrome's bar above the keyboard (shyden-labs/playwright-devices#77)", async () => {
-    // Measured on the OPPO CPH2653, Chrome 158, 2026-11-28 15:21 WIB, keyboard up after a tap on a field: the page
-    // area reached 1503 while the bar's contents began at 1335, and the page's visual viewport ended at 1338.
-    const keyboardUp: Node[] = [
-      { id: 'com.android.chrome:id/compositor_view_holder', bounds: [0, 120, 1080, 1503] },
-      { id: 'com.android.chrome:id/keyboard_accessory', bounds: [0, 1314, 1080, 1503] },
-      { id: 'com.android.chrome:id/accessory_shadow', bounds: [0, 1314, 1080, 1335] },
-      { id: 'com.android.chrome:id/accessory_bar_contents', bounds: [0, 1335, 1080, 1503] },
-    ];
-    const device = fakeAdb([keyboardUp]);
+    // Measured on the OnePlus CPH2653, 2026-12-19 (top-keyboard.txt): the page area reached 1503 while the bar's
+    // contents began at 1335, the same as uiautomator's dump of the same moment.
+    const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383' })]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
     // The accessory view above the bar's contents (1314) takes touches there, as on the pixel_tablet emulator.
     expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1215, coveredFrom: 1314 });
   });
 
-  it('pageArea keeps the whole page area when the bar is listed outside it, at its bottom edge or above its top', async () => {
-    for (const barTop of [3014, 3100, 160, 100]) {
-      const bar: Node = { id: 'com.android.chrome:id/accessory_bar_contents', bounds: [0, barTop, 1440, barTop + 200] };
-      const device = fakeAdb([[PAGE_AREA, bar]]);
-      const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-      expect(await screen.pageArea(), `bar at ${barTop}`).toEqual({ x: 0, y: 160, width: 1440, height: 2854 });
-    }
+  it("pageArea says nothing covers the page above the bar when the bar's view starts where its contents do", async () => {
+    const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', barInset: 0 })]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1194 });
   });
 
-  it("pageArea fails at 5 s when Chrome's page area is not on the screen", async () => {
-    const device = fakeAdb([[]]);
+  it('pageArea does not count the bar Chrome keeps listed, inside a hidden box, once the keyboard has closed (shyden-labs/playwright-devices#161)', async () => {
+    const device = fakeScreens([chromeScreen({ holder: '0,0-1080,2140', bar: '0,1194-1080,1383', barShown: false })]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+
+    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 2140 });
+  });
+
+  it.each([
+    ['at its bottom edge', 2119],
+    ['below it', 2300],
+    ['at its top', -21],
+    ['above it', -100],
+  ])('pageArea keeps the whole page area when the bar is listed %s', async (_where, barTop) => {
+    const device = fakeScreens([chromeScreen({ holder: '0,0-1080,2140', bar: `0,${barTop}-1080,${barTop + 189}` })]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+
+    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 2140 });
+  });
+
+  it.each([
+    ['Chrome is not on the screen', launcherOnTop()],
+    ['something covers Chrome, such as the notification shade', chromeScreen({ holder: '0,0-1080,2140', focused: false })],
+    ['Chrome lists no page area', chromeScreen({})],
+  ])('pageArea fails at 5 s when %s', async (_why, listing) => {
     const clock = fakeClock();
-    const screen = connectAndroidScreen({ adb: device.adb, clock });
-    await expect(screen.pageArea()).rejects.toThrow(
-      "Chrome's page area (com.android.chrome:id/compositor_view_holder) was not on the screen within 5000 ms",
-    );
+    const screen = connectAndroidScreen({ adb: fakeScreens([listing]).adb, clock });
+
+    await expect(screen.pageArea()).rejects.toThrow("Chrome's page area (compositor_view_holder) was not on the screen within 5000 ms");
     expect(clock.now()).toBe(5_000);
+  });
+
+  describe("while a message of Chrome's own covers the page (shyden-labs/playwright-devices#161)", () => {
+    // OnePlus CPH2653, 2026-12-19: "Chrome is loading flags from a command-line file" covered the bottom of the page
+    // for 8 s of every cold start, and a tap on the field under it never reached the page.
+    const COVERED = chromeScreen({ holder: '0,0-1080,1383', message: '42,1057-1038,1214' });
+    const CLEAR = chromeScreen({ holder: '0,0-1080,1383' });
+    const sent = (calls: string[]) => calls.filter((call) => call.startsWith('shell input'));
+
+    it.each([
+      ['a tap', (screen: AndroidScreen) => screen.tapAt({ x: 421.8, y: 1300.9 }), 'shell input tap 422 1301'],
+      [
+        'a drag',
+        (screen: AndroidScreen) => screen.swipe({ x: 540, y: 1300 }, { x: 540, y: 600 }),
+        'shell input swipe 540 1300 540 600 400',
+      ],
+    ])('%s under it waits until it has gone', async (_what, act, command) => {
+      const device = fakeScreens([COVERED, COVERED, CLEAR]);
+      const clock = fakeClock();
+
+      await act(connectAndroidScreen({ adb: device.adb, clock }));
+
+      expect(device.calls).toEqual([...Array<string>(3).fill('shell dumpsys activity top'), command]);
+      expect(clock.now()).toBe(500);
+    });
+
+    it('with the keyboard up, it counts where Chrome slides it: above its bar, not where the listing puts it', async () => {
+      // OnePlus CPH2653, 2026-12-19 (snack-kb1.log): listed at 1325, drawn at 1157 to 1314, the bar's 168 px higher.
+      const overKeyboard = chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', message: '42,1205-1038,1362' });
+      const device = fakeScreens([overKeyboard, CLEAR]);
+
+      await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).tapAt({ x: 422, y: 1160 });
+
+      expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top', 'shell input tap 422 1160']);
+    });
+
+    it('a tap beside it does not wait', async () => {
+      const device = fakeScreens([COVERED]);
+      const clock = fakeClock();
+
+      await connectAndroidScreen({ adb: device.adb, clock }).tapAt({ x: 421, y: 1100 });
+
+      expect(sent(device.calls)).toEqual(['shell input tap 421 1100']);
+      expect(clock.now()).toBe(0);
+    });
+
+    it('a tap under one that stays fails at 15 s, naming it, and touches nothing', async () => {
+      const device = fakeScreens([COVERED]);
+      const clock = fakeClock();
+
+      await expect(connectAndroidScreen({ adb: device.adb, clock }).tapAt({ x: 421, y: 1300 })).rejects.toThrow(
+        "a message of Chrome's own still covered the point (421, 1300) after 15000 ms; nothing was touched",
+      );
+
+      expect(sent(device.calls)).toEqual([]);
+      expect(clock.now()).toBe(15_000);
+    });
   });
 
   it('tapAt touches the point, rounded to whole pixels', async () => {
     const device = fakeAdb([[]]);
     await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).tapAt({ x: 131.6, y: 367.4 });
     expect(device.taps()).toEqual(['shell input tap 132 367']);
-  });
-
-  it('swipe drags one finger between the points over 400 ms, rounded to whole pixels, as the measured scroll did', async () => {
-    const device = fakeAdb([[]]);
-    await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).swipe({ x: 640.4, y: 668.6 }, { x: 640, y: 356 });
-    expect(device.calls).toEqual(['shell input swipe 640 669 640 356 400']);
   });
 
   it('touchesSent lists every tap and drag sent, in order, with when and where, so a failure shows where a touch landed', async () => {
@@ -297,7 +387,7 @@ describe('real input on Android', () => {
   it('swipe drags one finger between the points over 400 ms, rounded to whole pixels, as the measured scroll did', async () => {
     const device = fakeAdb([[]]);
     await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).swipe({ x: 640.4, y: 668.6 }, { x: 640, y: 356 });
-    expect(device.calls).toEqual(['shell input swipe 640 669 640 356 400']);
+    expect(device.calls).toEqual(['shell dumpsys activity top', 'shell input swipe 640 669 640 356 400']);
   });
 
   it("pressKey sends Space as the phone's own key event and a letter through its input service (shyden-labs/playwright-devices#104)", async () => {

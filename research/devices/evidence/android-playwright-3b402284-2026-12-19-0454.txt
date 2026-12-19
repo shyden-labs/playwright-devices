@@ -1,0 +1,34 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [android-playwright] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (1.2m)
+
+
+  1) [android-playwright] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input › tap a button beyond page y 20,000 
+
+    Error: cannot tap getByRole('button', { name: 'Far down', exact: true }): its centre stayed at page y 19205.761533737183, outside what shows (0 to 815.2380981445312), after 5 finger drags
+
+       at ../../src/devices/real-input-page.ts:258
+
+      256 |     }
+      257 |     if (drags === MAX_DRAGS) {
+    > 258 |       throw new Error(
+          |             ^
+      259 |         `cannot tap ${locator.toString()}: its centre stayed at page y ${centreY}, outside what shows (${view.top} to ${bottom}), after ${MAX_DRAGS} finger drags`,
+      260 |       );
+      261 |     }
+        at tapFrom (/Users/shyden/Developer/Repos/playwright-devices/src/devices/real-input-page.ts:258:13)
+        at tapFrom (/Users/shyden/Developer/Repos/playwright-devices/src/devices/real-input-page.ts:271:12)
+        at Proxy.<anonymous> (/Users/shyden/Developer/Repos/playwright-devices/src/devices/real-input-page.ts:196:7)
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:84:7
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:77:3
+
+    attachment #1: page y as each finger landed (text/plain) ───────────────────────────────────────
+    button at 22079: 0 495 1096 1701 2297
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-playwright/error-context.md
+
+  1 failed
+    [android-playwright] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: android-playwright-3b402284 exit=1

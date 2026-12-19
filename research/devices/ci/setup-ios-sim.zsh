@@ -8,7 +8,7 @@ set -euo pipefail
 
 udid=${1:?usage: setup-ios-sim.zsh <udid>}
 repo=${0:A:h:h:h:h}
-wda=$HOME/Library/Caches/playwright-devices/wda
+wda=$HOME/Library/Caches/playwright-devices/wda-sim
 derived=$wda/derived-sim
 # The version measured on the laptop (docs/research/2026-11-playwright-on-devices.md).
 wda_version=14.1.1

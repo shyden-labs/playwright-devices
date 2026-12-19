@@ -64,25 +64,25 @@ afterEach(() => {
 });
 
 describe('startJourneyServer', () => {
-  it('reads the page once and serves it on a free port of the LAN address', async () => {
+  it('reads the page once and serves it on a free port of every address, at the LAN address', async () => {
     vi.stubEnv('JOURNEY_HOST_ALIAS', '');
     const server = await startJourneyServer('/pages/journey.html');
     expect(fake.readPaths).toEqual(['/pages/journey.html']);
-    expect(fake.listenedOn).toEqual([0, '192.168.1.20']);
+    expect(fake.listenedOn).toEqual([0, '0.0.0.0']);
     expect(server.baseURL).toBe('http://192.168.1.20:50123');
   });
 
-  it('listens on loopback and names the alias when an emulator reaches the laptop through one', async () => {
+  it('names the alias when an emulator reaches this machine through one', async () => {
     vi.stubEnv('JOURNEY_HOST_ALIAS', '10.0.2.2');
     const server = await startJourneyServer('/pages/journey.html');
-    expect(fake.listenedOn).toEqual([0, '127.0.0.1']);
+    expect(fake.listenedOn).toEqual([0, '0.0.0.0']);
     expect(server.baseURL).toBe('http://10.0.2.2:50123');
   });
 
-  it('listens on and opens the host a desktop browser on this machine passes, whatever the LAN and alias say', async () => {
+  it('opens the host a desktop browser on this machine passes, whatever the LAN and alias say', async () => {
     vi.stubEnv('JOURNEY_HOST_ALIAS', '10.0.2.2');
     const server = await startJourneyServer('/pages/journey.html', '127.0.0.1');
-    expect(fake.listenedOn).toEqual([0, '127.0.0.1']);
+    expect(fake.listenedOn).toEqual([0, '0.0.0.0']);
     expect(server.baseURL).toBe('http://127.0.0.1:50123');
   });
 

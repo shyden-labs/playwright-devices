@@ -5,12 +5,13 @@
  *   playwright-devices setup iphone <udid> --team <id> --profile <name> --bundle <id> --wda-source <dir>
  *   playwright-devices start iphone <udid> -- <command...>
  *   playwright-devices start android <serial> -- <command...>
+ *   playwright-devices --help
  *
  * WebDriverAgent's build and every launch's log live in
  * ~/Library/Caches/playwright-devices/wda, or PLAYWRIGHT_DEVICES_WDA_DIR.
  */
 import { homedir } from 'node:os';
-import { runIfEntry } from '../../../scripts/cli.ts';
+import { runIfEntry } from '../../entry.ts';
 import { NODE_SPAWNER } from './node-spawner.ts';
 import { setupIphone, type SetupOptions } from './setup.ts';
 import type { Spawner } from './spawner.ts';
@@ -26,6 +27,8 @@ export interface MainDeps {
   env: NodeJS.ProcessEnv;
   now: () => Date;
   pid: number;
+  /** One line on standard output; `spawner.print` is for standard error. */
+  log: (line: string) => void;
   start: (options: StartOptions, spawner: Spawner) => Promise<number>;
   setupIphone: (options: SetupOptions, spawner: Spawner) => Promise<number>;
 }
@@ -64,6 +67,13 @@ function setupFlags(args: string[]): Pick<SetupOptions, 'team' | 'profile' | 'bu
 }
 
 export async function main(argv: string[], deps: MainDeps): Promise<number> {
+  // The GNU Coding Standards' `--help`: on standard output, successfully, whatever else is given. One after `--` is
+  // for the command being run.
+  const ownEnd = argv.indexOf('--');
+  if (argv.slice(0, ownEnd === -1 ? undefined : ownEnd).includes('--help')) {
+    deps.log(USAGE);
+    return 0;
+  }
   const [verb, target, id, ...rest] = argv;
   const wdaDir = deps.env.PLAYWRIGHT_DEVICES_WDA_DIR ?? `${homedir()}/Library/Caches/playwright-devices/wda`;
   if (verb === 'start' && (target === 'iphone' || target === 'android') && id !== undefined && rest[0] === '--' && rest.length > 1) {
@@ -87,6 +97,7 @@ export function run(argv: string[]): Promise<number> {
     env: process.env,
     now: () => new Date(),
     pid: process.pid,
+    log: console.log,
     start,
     setupIphone,
   });

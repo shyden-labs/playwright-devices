@@ -5,6 +5,7 @@
 import { writeFileSync } from 'node:fs';
 import { webkit } from '@playwright/test';
 import { iosSession } from '../../../src/devices/device-session.ts';
+import { REAL_EFFECTS } from '../../../src/devices/phone-effects.ts';
 import { connectWda } from '../../../src/devices/wda-client.ts';
 import { startJourneyServer } from '../serve.ts';
 import { PHOTO_GRID_IMAGE } from '../../../src/devices/ios-native.ts';
@@ -53,7 +54,10 @@ if (page === undefined) throw new Error('Safari has no tab open');
 const wda = await connectWda({ url: wdaUrl, fetchFn: timedFetch });
 // Taps go to the simulator through WebDriverAgent, as in the journey; a bare
 // connectOverCDP page has no touch, so its locator.tap() refuses (round 8).
-const session = iosSession({ page, wda, baseURL: server.baseURL, file: { folder: 'x', label: 'x' } });
+const safari = REAL_EFFECTS.safariTabs(process.env.IWDP_URL ?? 'http://127.0.0.1:9222');
+const [tab] = await safari.list();
+if (tab === undefined) throw new Error('the debug proxy lists no Safari tab');
+const session = iosSession({ page, tab, safari, wda, baseURL: server.baseURL, file: { folder: 'x', label: 'x' } });
 
 async function keepScreen(stage: string): Promise<void> {
   await step(`screenshot ${stage}`, async () => {

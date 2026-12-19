@@ -101,6 +101,22 @@ describe('desktopPage', () => {
     expect(calls).toEqual(['click role=button', 'click label=Colour.first', 'click #list >> text=Green']);
   });
 
+  it('answers a popup whose taps are clicks too (shyden-labs/playwright-devices#158)', async () => {
+    const calls: string[] = [];
+    let opened: (popup: Page) => void = () => undefined;
+    const raw = {
+      on: (event: string, listener: (popup: Page) => void) => {
+        if (event === 'popup') opened = listener;
+      },
+    } as unknown as Page;
+    const opening = desktopPage(raw).waitForEvent('popup');
+    opened(fakePage(calls).page);
+
+    await (await opening).getByRole('button').tap();
+
+    expect(calls).toEqual(['click role=button']);
+  });
+
   it('passes everything else through to the page and locator unchanged', async () => {
     const calls: string[] = [];
     const page = desktopPage(fakePage(calls).page);

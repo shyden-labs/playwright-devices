@@ -1,6 +1,17 @@
 import type { Locator, Page } from '@playwright/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hasFocus, readPlace, readView, realInputPage, type Place, type RealInput } from '../../src/devices/real-input-page.ts';
+import {
+  hasFocus,
+  isEditing,
+  raisesKeyboard,
+  readPlace,
+  readView,
+  realInputPage,
+  watchTouch,
+  type Place,
+  type RealInput,
+  type TouchWatch,
+} from '../../src/devices/real-input-page.ts';
 import type { Box } from '../../src/devices/screen-map.ts';
 import type { ScreenPoint, WdaClock } from '../../src/devices/wda-client.ts';
 
@@ -32,11 +43,18 @@ interface FakeState {
   checked: boolean;
   flips: boolean;
   focused: boolean;
+  /** Whether a tap on it raises the keyboard. */
+  field?: boolean;
+  /** What the page says of the tap's touch, read after read; unset, it landed on the target. */
+  touch?: () => Promise<TouchWatch>;
 }
 
 const UNTOUCHED = (): FakeState => ({ checked: false, flips: true, focused: false });
 
 /** A Playwright locator stand-in with a fixed box; records the calls it answers itself. */
+/** Each `boundingBox` call: over Safari's inspector one took 0.55 s (shyden-labs/playwright-devices#161). */
+const boundingBoxReads: string[] = [];
+
 function fakeLocator(
   name: string,
   box: Box | null | (() => Box | null),
@@ -46,18 +64,25 @@ function fakeLocator(
 ): Locator {
   const boxNow = typeof box === 'function' ? box : () => box;
   const viewNow = typeof view === 'function' ? view : () => view;
-  let last: Box | null = null;
   const locator: Record<string, unknown> = {
     toString: () => name,
     selector: name,
-    boundingBox: () => Promise.resolve((last = boxNow())),
+    boundingBox: () => {
+      boundingBoxReads.push(name);
+      return Promise.resolve(boxNow());
+    },
     // The place is read in the page; here it is the box last read, seen against `view`.
     isChecked: () => Promise.resolve(state.checked),
-    // Focus and the place are read in the page; here focus is the state's, the place the box last read, seen against `view`.
-    evaluate: (read: unknown) =>
-      Promise.resolve(
-        read === hasFocus ? state.focused : ({ centreY: (last?.y ?? 0) + (last?.height ?? 0) / 2, view: viewNow() } satisfies Place),
-      ),
+    // Focus and the place are read in the page; here focus is the state's, the place the box in turn, seen against `view`.
+    evaluate: (read: unknown) => {
+      if (read === hasFocus) return Promise.resolve(state.focused);
+      if (read === raisesKeyboard) return Promise.resolve(state.field ?? false);
+      const now = boxNow();
+      return Promise.resolve({ box: now, centreY: (now?.y ?? 0) + (now?.height ?? 0) / 2, view: viewNow() } satisfies Place);
+    },
+    // The page's record of where the next touch lands.
+    evaluateHandle: () =>
+      Promise.resolve({ jsonValue: state.touch ?? (() => Promise.resolve<TouchWatch>({ landed: { hit: true, on: name } })) }),
     textContent: () => Promise.resolve(`text of ${name}`),
     click: () => {
       calls.push(`playwright click ${name}`);
@@ -105,8 +130,8 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
       calls.push(`wda key ${key}`);
       return Promise.resolve();
     },
-    tapAt: (point: ScreenPoint) => {
-      calls.push(`wda tap ${point.x},${point.y}`);
+    tapAt: (point: ScreenPoint, { raisesKeyboard: raises }: { raisesKeyboard: boolean }) => {
+      calls.push(`wda tap ${point.x},${point.y}${raises ? ', the keyboard rising' : ''}`);
       if (state?.flips) state.checked = !state.checked;
       return Promise.resolve();
     },
@@ -122,24 +147,90 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
 }
 
 /** Screen point = page box centre, shifted down by a 100-point toolbar. */
-const toScreen = (box: Box) => Promise.resolve({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
+const centreOnScreen = (box: Box): ScreenPoint => ({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
 
 function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState) {
   const calls: string[] = [];
+  /** Each read of where the page sits on the screen: one marker search on the iPhone, ~2 s on a large page. */
+  const screenReads: string[] = [];
   const clock = fakeClock();
   const page = realInputPage(fakePage(calls, box, view, state), {
     input: fakeInput(calls, state),
-    toScreen,
+    readScreenMap: () => (screenReads.push('read'), Promise.resolve(centreOnScreen)),
     baseURL: 'http://127.0.0.1:4173/',
     clock,
   });
-  return { calls, page, clock };
+  return { calls, page, clock, screenReads };
 }
 
 /** Colour on the pixel_tablet emulator with the keyboard up (run 44974365844): 351 to 394, below what shows. */
 const UNDER_KEYBOARD = { x: 16, y: 351, width: 873, height: 43 };
 const TABLET_VIEW = { left: 0, top: 0, width: 1280, height: 312 };
 const SHOWING = { x: 16, y: 151, width: 873, height: 43 };
+
+/** A page whose input first clears what could cover it, as the iPhone clears Safari's banners, recording each clear. */
+function buildClearing(box?: Box | null | (() => Box | null), view = WHOLE_VIEW) {
+  const calls: string[] = [];
+  const page = realInputPage(fakePage(calls, box, view), {
+    input: fakeInput(calls),
+    readScreenMap: () => Promise.resolve(centreOnScreen),
+    beforeInput: () => Promise.resolve(void calls.push('clear banners')),
+    baseURL: 'http://127.0.0.1:4173/',
+    clock: fakeClock(),
+  });
+  return { calls, page };
+}
+
+describe('realInputPage reads in the page (shyden-labs/playwright-devices#161)', () => {
+  it("reads the target's box in the page itself, never through boundingBox, which took 0.55 s a call on the iPhone", async () => {
+    boundingBoxReads.length = 0;
+    const { calls, page } = build(inTurn([UNDER_KEYBOARD, UNDER_KEYBOARD, { ...SHOWING, y: 171 }, SHOWING, SHOWING]), TABLET_VIEW);
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+    expect(boundingBoxReads).toEqual([]);
+  });
+});
+
+describe('realInputPage beforeInput (shyden-labs/playwright-devices#161)', () => {
+  // Real iPhone Air on Hands-On's calendar: Safari's banners were checked 4 times a tap, 0.35 s each.
+  it('runs once before a tap, however many drags and screen reads the tap takes', async () => {
+    const { calls, page } = buildClearing(inTurn([UNDER_KEYBOARD, UNDER_KEYBOARD, { ...SHOWING, y: 171 }, SHOWING, SHOWING]), TABLET_VIEW);
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['clear banners', 'finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+  });
+
+  it('runs once before typing into a locator, which taps the field and then types', async () => {
+    const { calls, page } = buildClearing();
+
+    await page.getByLabel('Email').pressSequentially('ana@example.test');
+
+    expect(calls).toEqual(['clear banners', 'wda tap 25,140', 'wda type ana@example.test']);
+  });
+
+  it('runs once before each keyboard key, typing, mouse click and touchscreen tap', async () => {
+    const { calls, page } = buildClearing();
+
+    await page.keyboard.type('hi');
+    await page.keyboard.press('Enter');
+    await page.mouse.click(5, 6);
+    await page.touchscreen.tap(7, 8);
+
+    expect(calls).toEqual([
+      'clear banners',
+      'wda type hi',
+      'clear banners',
+      'wda key Enter',
+      'clear banners',
+      'wda tap 5,106, the keyboard rising',
+      'clear banners',
+      'wda tap 7,108, the keyboard rising',
+    ]);
+  });
+});
 
 describe('realInputPage', () => {
   it('opens a relative URL against the base URL, which this route ignores otherwise', async () => {
@@ -275,7 +366,10 @@ describe('realInputPage', () => {
   });
 
   it('names a real Playwright locator, which has no name of its own, by its description when it cannot tap it', async () => {
-    const bare = { boundingBox: () => Promise.resolve(null), toString: () => "locator('#gone')" };
+    const bare = {
+      evaluate: () => Promise.resolve({ box: null, centreY: 0, view: WHOLE_VIEW } satisfies Place),
+      toString: () => "locator('#gone')",
+    };
     const input: RealInput = {
       tapAt: () => Promise.resolve(),
       typeText: () => Promise.resolve(),
@@ -284,7 +378,7 @@ describe('realInputPage', () => {
     };
     const page = realInputPage({ locator: () => bare } as unknown as Page, {
       input,
-      toScreen: () => Promise.resolve({ x: 0, y: 0 }),
+      readScreenMap: () => Promise.resolve(() => ({ x: 0, y: 0 })),
       baseURL: 'http://127.0.0.1:4321',
     });
 
@@ -309,6 +403,19 @@ describe('realInputPage', () => {
     expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
   });
 
+  it('reads the screen once for a finger drag, mapping both its ends from that one read (shyden-labs/playwright-devices#161)', async () => {
+    // Real iPhone Air on Hands-On's calendar: each read searched a large accessibility tree, 1.95 s, 3 per tap.
+    const { calls, page, screenReads } = build(
+      inTurn([UNDER_KEYBOARD, UNDER_KEYBOARD, { ...SHOWING, y: 171 }, SHOWING, SHOWING]),
+      TABLET_VIEW,
+    );
+
+    await page.getByLabel('Colour').tap();
+
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
+    expect(screenReads).toHaveLength(2);
+  });
+
   it('drags the page down by finger when the target is above what shows', async () => {
     const view = { left: 0, top: 400, width: 400, height: 300 };
     const { calls, page } = build(
@@ -322,8 +429,8 @@ describe('realInputPage', () => {
 
     await page.getByRole('button').tap();
 
-    // Aimed relative to what shows, as every toScreen takes boxes (shyden-labs/playwright-devices#101).
-    expect(calls).toEqual(['finger drag 200,175 to 200,325', 'wda tap 20,610']);
+    // Aimed relative to what shows, as the screen map takes boxes (shyden-labs/playwright-devices#101).
+    expect(calls).toEqual(['finger drag 200,175 to 200,325', 'wda tap 20,210']);
   });
 
   it('aims each drag relative to what shows once a drag has panned it, never below the keyboard', async () => {
@@ -336,7 +443,161 @@ describe('realInputPage', () => {
 
     await page.getByLabel('Colour').tap();
 
-    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.796875,421.5']);
+    expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 402.796875,243.5']);
+  });
+
+  it('aims a tap relative to what shows once the keyboard has panned it (shyden-labs/playwright-devices#161)', async () => {
+    // OnePlus, android-cdp-3b402284-2026-12-19-0337: with the page panned under the keyboard, a tap aimed from the
+    // page's own top landed that far below the Agree box, which stayed unchecked.
+    const panned = { left: 0, top: 280, width: 400, height: 440 };
+    const { calls, page } = build({ x: 100, y: 500, width: 40, height: 20 }, panned);
+
+    await page.getByRole('button').tap();
+
+    expect(calls).toEqual(['wda tap 120,330']);
+  });
+
+  describe('raisesKeyboard, run in the page', () => {
+    const element = (tagName: string, more: object = {}) => ({ tagName, isContentEditable: false, ...more }) as unknown as Element;
+
+    it.each([
+      ['a text field', element('INPUT', { type: 'text' })],
+      ['an email field', element('INPUT', { type: 'email' })],
+      ['a text area', element('TEXTAREA')],
+      ['an editable part of the page', element('DIV', { isContentEditable: true })],
+      ["a field's label", element('LABEL', { control: element('INPUT', { type: 'search' }) })],
+    ])('is so for %s', (_name, target) => {
+      expect(raisesKeyboard(target)).toBe(true);
+    });
+
+    it.each([
+      ['a button', element('BUTTON', { type: 'submit' })],
+      ['a list', element('SELECT', { type: 'select-one' })],
+      ['a label of nothing', element('LABEL', { control: null })],
+      ...['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'range', 'color', 'file'].map((type): [string, Element] => [
+        `an input of type ${type}`,
+        element('INPUT', { type }),
+      ]),
+    ])('is not so for %s', (_name, target) => {
+      expect(raisesKeyboard(target)).toBe(false);
+    });
+  });
+
+  describe('watchTouch, run in the page', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    /** An element in a document that keeps its listeners, so a touch can be sent to it. */
+    function inDocument() {
+      let listener: ((event: unknown) => void) | undefined;
+      const options: unknown[] = [];
+      const page = {
+        addEventListener: (type: string, listen: (event: unknown) => void, how: unknown) => {
+          options.push(type, how);
+          listener = listen;
+        },
+      };
+      vi.stubGlobal('document', page);
+      const element = {};
+      const touch = (...path: unknown[]) => listener?.({ composedPath: () => path });
+      return { element: element as unknown as Element, touch, options };
+    }
+    const node = (tagName: string, attributes: Record<string, string> = {}, more: object = {}) => ({
+      tagName,
+      getAttribute: (name: string) => attributes[name] ?? null,
+      ...more,
+    });
+
+    // Safari on the iPhone never tells a listener on the window of a touch: 0 of 13 taps, against 9 of 9 on the document
+    // or the link tapped (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158).
+    it('listens on the document for the next touch alone, before its elements can stop it, and never holds up scrolling', () => {
+      const { element, options } = inDocument();
+      expect(watchTouch(element)).toEqual({});
+      expect(options).toEqual(['touchstart', { capture: true, once: true, passive: true }]);
+    });
+
+    it('records a hit when the touch lands on the element or inside it', () => {
+      const { element, touch } = inDocument();
+      const watch = watchTouch(element);
+      touch(node('SPAN'), element);
+      expect(watch).toEqual({ landed: { hit: true, on: '<span>' } });
+    });
+
+    it("records a hit when the touch lands on the element's own label, which passes the tap on", () => {
+      const { element, touch } = inDocument();
+      const watch = watchTouch(element);
+      touch(node('SPAN'), node('LABEL', {}, { control: element }));
+      expect(watch.landed?.hit).toBe(true);
+    });
+
+    it('records a miss naming what the touch landed on', () => {
+      const { element, touch } = inDocument();
+      const watch = watchTouch(element);
+      touch(node('DIV', { id: 'banner', 'aria-label': 'Cookies' }), node('BODY'));
+      expect(watch).toEqual({ landed: { hit: false, on: '<div id="banner" aria-label="Cookies">' } });
+    });
+  });
+
+  it('says when a tap raises the keyboard, which the phone must wait for (shyden-labs/playwright-devices#187)', async () => {
+    const { calls, page } = build({ x: 0, y: 0, width: 40, height: 20 }, WHOLE_VIEW, { ...UNTOUCHED(), field: true });
+
+    await page.getByLabel('Name').tap();
+
+    expect(calls).toEqual(['wda tap 20,110, the keyboard rising']);
+  });
+
+  describe('a tap whose touch does not reach its target (shyden-labs/playwright-devices#162)', () => {
+    const BUTTON = { x: 0, y: 0, width: 40, height: 20 };
+
+    it('fails at once naming what the touch landed on instead', async () => {
+      const touch = () => Promise.resolve<TouchWatch>({ landed: { hit: false, on: '<div id="banner">' } });
+      const { page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch });
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        'the tap on role=button at screen point (20, 110) landed on <div id="banner"> instead',
+      );
+      // Only the 100 ms the target was watched for before the tap.
+      expect(clock.now()).toBe(100);
+    });
+
+    it('fails, saying so, when the page sees no touch within 2 s', async () => {
+      const { calls, page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch: () => Promise.resolve<TouchWatch>({}) });
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        'the tap on role=button at screen point (20, 110) never reached the page: it saw no touch within 2000 ms, so something of the phone or its browser covers that point',
+      );
+      expect(clock.now()).toBe(2_100);
+      // Never tapped a second time.
+      expect(calls).toEqual(['wda tap 20,110']);
+    });
+
+    it('waits for a touch the page reports late', async () => {
+      const touch = inTurn([Promise.resolve<TouchWatch>({}), Promise.resolve<TouchWatch>({ landed: { hit: true, on: 'button' } })]);
+      const { calls, page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch });
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['wda tap 20,110']);
+      expect(clock.now()).toBeGreaterThan(0);
+    });
+
+    it('passes when the tap left the page: its record went with it', async () => {
+      const gone = () =>
+        Promise.reject(new Error('jsHandle.jsonValue: Execution context was destroyed, most likely because of a navigation'));
+      const { calls, page } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch: gone });
+
+      await page.getByRole('link').tap();
+
+      expect(calls).toEqual(['wda tap 20,110']);
+    });
+
+    it('fails with any other error of reading the record', async () => {
+      const closed = () => Promise.reject(new Error('jsHandle.jsonValue: Target page, context or browser has been closed'));
+      const { page } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch: closed });
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow('has been closed');
+    });
   });
 
   it('taps a target whose centre sits on the edge of what shows without dragging', async () => {
@@ -347,14 +608,31 @@ describe('realInputPage', () => {
     expect(calls).toEqual(['wda tap 20,412']);
   });
 
-  it('refuses, naming the target and where it stayed, when five finger drags never bring it into view, and taps nothing', async () => {
+  it('refuses at once, naming the target and where it stayed, when a finger drag no longer moves the page, and taps nothing (shyden-labs/playwright-devices#163)', async () => {
     const { calls, page } = build(UNDER_KEYBOARD, TABLET_VIEW);
 
     await expect(page.getByLabel('Colour').tap()).rejects.toThrow(
-      'cannot tap label=Colour: its centre stayed at page y 372.5, outside what shows (0 to 312), after 5 finger drags',
+      'cannot tap label=Colour: its centre stayed at page y 372.5, outside what shows (0 to 312): a finger drag no longer moves the page',
     );
-    expect(calls.filter((c) => c.startsWith('finger drag'))).toHaveLength(5);
+    expect(calls.filter((c) => c.startsWith('finger drag'))).toHaveLength(1);
     expect(calls.filter((c) => c.startsWith('wda tap'))).toEqual([]);
+  });
+
+  it('keeps dragging while each finger drag moves the page, however many it takes, then taps (shyden-labs/playwright-devices#163)', async () => {
+    const calls: string[] = [];
+    // Each drag brings the target 100 px up: from page y 2000 its centre shows after 17 drags (y 300, centre 310 of 312).
+    const box = () => ({ x: 0, y: 2000 - 100 * calls.filter((c) => c.startsWith('finger drag')).length, width: 40, height: 20 });
+    const page = realInputPage(fakePage(calls, box, TABLET_VIEW), {
+      input: fakeInput(calls),
+      readScreenMap: () => Promise.resolve(centreOnScreen),
+      baseURL: 'http://127.0.0.1:4173/',
+      clock: fakeClock(),
+    });
+
+    await page.getByRole('button').tap();
+
+    expect(calls.filter((c) => c.startsWith('finger drag'))).toHaveLength(17);
+    expect(calls.at(-1)).toBe('wda tap 20,410');
   });
 
   it('refuses, naming the last two reads, when the target never stops moving within 5 s', async () => {
@@ -362,7 +640,7 @@ describe('realInputPage', () => {
     const { calls, page } = build(() => ({ x: 0, y: (y += 10), width: 40, height: 20 }));
 
     await expect(page.getByRole('button').tap()).rejects.toThrow(
-      /^cannot tap role=button: it did not stop moving within 5000 ms; last two boxes: \{"x":0,"y":\d+0,"width":40,"height":20,"viewTop":0,"viewLeft":0\} then \{"x":0,"y":\d+0,"width":40,"height":20,"viewTop":0,"viewLeft":0\}$/,
+      /^cannot tap role=button: it did not stop moving within 5000 ms; last two places: \{"box":\{"x":0,"y":\d+0,"width":40,"height":20\},"centreY":\d+,"view":\{[^}]+\}\} then \{"box":\{"x":0,"y":\d+0,"width":40,"height":20\},"centreY":\d+,"view":\{[^}]+\}\}$/,
     );
     expect(calls).toEqual([]);
   });
@@ -376,8 +654,7 @@ describe('realInputPage', () => {
     const view = () => ({ ...TABLET_VIEW, top: Math.min(117, Math.floor(clock.now() / 100) * 20) });
     const page = realInputPage(fakePage(calls, SHOWING, view), {
       input: fakeInput(calls),
-      // As on Android: the screen point is read against what shows now.
-      toScreen: (box: Box) => Promise.resolve({ x: box.x + box.width / 2, y: 100 + box.y - view().top + box.height / 2 }),
+      readScreenMap: () => Promise.resolve(centreOnScreen),
       baseURL: 'http://127.0.0.1:4173/',
       clock,
     });
@@ -402,8 +679,8 @@ describe('realInputPage', () => {
         () => ({ ...TABLET_VIEW, height: keyboardUp ? 312 : 600 }),
       ),
       {
-        input: { ...input, swipe: (from, to) => ((dragged = true), input.swipe(from, to)) },
-        toScreen: (box: Box) => ((keyboardUp = true), toScreen(box)),
+        input: { ...input, swipe: (from, to, options) => ((dragged = true), input.swipe(from, to, options)) },
+        readScreenMap: () => ((keyboardUp = true), Promise.resolve(centreOnScreen)),
         baseURL: 'http://127.0.0.1:4173/',
         clock: fakeClock(),
       },
@@ -421,7 +698,7 @@ describe('realInputPage', () => {
       fakePage(calls, SHOWING, () => ({ ...TABLET_VIEW, height })),
       {
         input: fakeInput(calls),
-        toScreen: (box: Box) => ((height += 1), toScreen(box)),
+        readScreenMap: () => ((height += 1), Promise.resolve(centreOnScreen)),
         baseURL: 'http://127.0.0.1:4173/',
         clock: fakeClock(),
       },
@@ -459,7 +736,7 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
 
     await page.mouse.click(120, 300);
 
-    expect(calls).toEqual(['wda tap 120,400']);
+    expect(calls).toEqual(['wda tap 120,400, the keyboard rising']);
   });
 
   it('makes touchscreen.tap(x, y) the same real tap', async () => {
@@ -467,7 +744,7 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
 
     await page.touchscreen.tap(5, 6);
 
-    expect(calls).toEqual(['wda tap 5,106']);
+    expect(calls).toEqual(['wda tap 5,106, the keyboard rising']);
   });
 
   it('takes the point relative to what shows, as Playwright does, after the page has panned', async () => {
@@ -475,7 +752,7 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
 
     await page.mouse.click(10, 250);
 
-    expect(calls).toEqual(['wda tap 10,350']);
+    expect(calls).toEqual(['wda tap 10,350, the keyboard rising']);
   });
 
   it.each([
@@ -501,6 +778,122 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
       `not routed to real input yet: mouse.click with ${JSON.stringify(options)}`,
     );
     expect(calls).toEqual([]);
+  });
+});
+
+describe('realInputPage after typing put the keyboard away (shyden-labs/playwright-devices#194)', () => {
+  // Real iPhone Air, 2026-12-19: typing grew what shows from 424 to 744, and the next touch brought the keyboard back
+  // over the journey's tick box 195 to 310 ms after the tap was sent, which then never reached the page (9 of 12).
+  const TYPED = { left: 0, top: 0, width: 400, height: 744 };
+  const KEYBOARD_UP = { ...TYPED, height: 424 };
+
+  /** A form whose keyboard goes away as `type` types and comes back at the next touch, which scrolls it by 200. */
+  function buildForm({ y, before = KEYBOARD_UP, editing = true }: { y: number; before?: View; editing?: boolean }) {
+    const calls: string[] = [];
+    let view = before;
+    const box = { x: 10, y, width: 30, height: 40 };
+    const input = fakeInput(calls);
+    const raw = fakePage(
+      calls,
+      () => ({ ...box }),
+      () => view,
+    );
+    Object.assign(raw, { evaluate: (read: unknown) => Promise.resolve(read === isEditing ? editing : view) });
+    const page = realInputPage(raw, {
+      input: {
+        ...input,
+        typeText: (text) => ((view = TYPED), input.typeText(text)),
+        pressKey: (key) => ((view = TYPED), input.pressKey(key)),
+        swipe: (from, to, options) => ((view = KEYBOARD_UP), (box.y -= 200), input.swipe(from, to, options)),
+      },
+      readScreenMap: () => Promise.resolve(centreOnScreen),
+      baseURL: 'http://127.0.0.1:4173/',
+      clock: fakeClock(),
+    });
+    return { calls, page };
+  }
+
+  it.each([
+    ['typing', (page: Page) => page.keyboard.type('a'), 'wda type a'],
+    ['a key', (page: Page) => page.keyboard.press('a'), 'wda key a'],
+  ])('drags a target clear of where the keyboard comes back after %s, then taps it', async (_what, keys, sent) => {
+    const { calls, page } = buildForm({ y: 440 });
+    await keys(page);
+
+    await page.getByLabel('Agree').tap();
+
+    // From 75% to 25% of the 424 that show with the keyboard up; the toolbar stand-in adds 100 to y.
+    expect(calls).toEqual([sent, 'finger drag 200,418 to 200,206', 'wda tap 25,360']);
+  });
+
+  it('taps a target above the keyboard at once', async () => {
+    const { calls, page } = buildForm({ y: 300 });
+    await page.keyboard.type('a');
+
+    await page.getByLabel('Name').tap();
+
+    expect(calls).toEqual(['wda type a', 'wda tap 25,420']);
+  });
+
+  it('taps at once when no field has focus any more, so no keyboard comes back', async () => {
+    const { calls, page } = buildForm({ y: 440, editing: false });
+    await page.keyboard.type('a');
+
+    await page.getByLabel('Agree').tap();
+
+    expect(calls).toEqual(['wda type a', 'wda tap 25,560']);
+  });
+
+  it("takes Safari's toolbar moving by 2 px as no keyboard", async () => {
+    const { calls, page } = buildForm({ y: 722, before: { ...TYPED, height: 742 } });
+    await page.keyboard.type('a');
+
+    await page.getByLabel('Agree').tap();
+
+    expect(calls).toEqual(['wda type a', 'wda tap 25,842']);
+  });
+});
+
+describe('realInputPage how a drag ends (shyden-labs/playwright-devices#194)', () => {
+  // Real iPhone Air, 2026-12-19: each flick coasted 400 px, past what shows with the keyboard up, and the next one
+  // back again: up to 11 touches and 33 s for one tick.
+  it.each([
+    ['below what shows', 1200],
+    ['above what shows', -400],
+    ['far below: coasting took 2.6 s for 720 px, a drag that stops 0.9 s for 300 (shyden-labs/playwright-devices#161)', 9000],
+  ])('stops the page where the finger lifts, for a target %s', async (_what, centre) => {
+    const calls: string[] = [];
+    const box = { x: 10, y: centre - 20, width: 30, height: 40 };
+    const ends: unknown[] = [];
+    const page = realInputPage(
+      fakePage(calls, () => ({ ...box })),
+      {
+        input: { ...fakeInput(calls), swipe: (_from, _to, options) => (ends.push(options), (box.y = 300), Promise.resolve()) },
+        readScreenMap: () => Promise.resolve(centreOnScreen),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      },
+    );
+
+    await page.getByLabel('Agree').tap();
+
+    expect(ends).toEqual([{ hold: true }]);
+  });
+});
+
+describe('isEditing', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['a field has focus', { activeElement: 'field', body: 'body' }, true],
+    ['nothing but the page has focus', { activeElement: 'body', body: 'body' }, false],
+    ['nothing has focus', { activeElement: null, body: 'body' }, false],
+  ])('says whether %s', (_what, document, expected) => {
+    vi.stubGlobal('document', document);
+
+    expect(isEditing()).toBe(expected);
   });
 });
 
@@ -535,9 +928,16 @@ describe('readPlace', () => {
       innerWidth: 390,
       innerHeight: 580,
     });
-    const element = { getBoundingClientRect: () => ({ top: 257, height: 42 }) } as unknown as Element;
+    const element = {
+      getBoundingClientRect: () => ({ x: 8, y: 257, top: 257, width: 100, height: 42 }),
+      getClientRects: () => [{}],
+    } as unknown as Element;
 
-    expect(readPlace(element)).toEqual({ centreY: 278, view: { left: 4, top: 92, width: 382, height: 310.5 } });
+    expect(readPlace(element)).toEqual({
+      box: { x: 8, y: 257, width: 100, height: 42 },
+      centreY: 278,
+      view: { left: 4, top: 92, width: 382, height: 310.5 },
+    });
   });
 
   it("reads the top of what shows in the element's own frame on Safari, where a client rect is relative to what shows", () => {
@@ -550,15 +950,26 @@ describe('readPlace', () => {
       innerWidth: 402,
       innerHeight: 714,
     });
-    const element = { getBoundingClientRect: () => ({ top: 274.578125, height: 42 }) } as unknown as Element;
+    const element = {
+      getBoundingClientRect: () => ({ x: 16, y: 274.578125, top: 274.578125, width: 200, height: 42 }),
+      getClientRects: () => [{}],
+    } as unknown as Element;
 
-    expect(readPlace(element)).toEqual({ centreY: 295.578125, view: { left: 0, top: 0, width: 402, height: 411 } });
+    expect(readPlace(element)).toEqual({
+      box: { x: 16, y: 274.578125, width: 200, height: 42 },
+      centreY: 295.578125,
+      view: { left: 0, top: 0, width: 402, height: 411 },
+    });
   });
 
   it('falls back to the whole window where there is no visual viewport', () => {
     vi.stubGlobal('window', { visualViewport: null, innerWidth: 390, innerHeight: 580 });
-    const element = { getBoundingClientRect: () => ({ top: 10, height: 20 }) } as unknown as Element;
+    // A hidden element: no client rects, so no box.
+    const element = {
+      getBoundingClientRect: () => ({ x: 0, y: 10, top: 10, width: 0, height: 20 }),
+      getClientRects: () => [],
+    } as unknown as Element;
 
-    expect(readPlace(element)).toEqual({ centreY: 20, view: { left: 0, top: 0, width: 390, height: 580 } });
+    expect(readPlace(element)).toEqual({ box: null, centreY: 20, view: { left: 0, top: 0, width: 390, height: 580 } });
   });
 });

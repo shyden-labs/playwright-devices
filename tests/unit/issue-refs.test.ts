@@ -18,7 +18,15 @@ const BARE_REF = /(?<![\w/&-])#\d+\b/g;
 const IGNORED = ['node_modules/**', 'coverage/**', '.vite/**', '.git/**', '.claude/**', '.superpowers/**', 'research/devices/evidence/**'];
 
 const FILES = globSync(
-  ['**/*.{ts,js,json,md}', '.github/**/*.{yml,md}', 'docker/node/Dockerfile', '.githooks/*', '.gitignore', '.npmrc', '.prettierignore'],
+  [
+    '**/*.{ts,js,json,md}',
+    '.github/**/*.{yml,md}',
+    'docker/node/Dockerfile',
+    '.husky/pre-commit',
+    '.gitignore',
+    '.npmrc',
+    '.prettierignore',
+  ],
   { exclude: IGNORED },
 )
   .filter((file) => file !== 'package-lock.json')
@@ -36,7 +44,7 @@ const count = (text: string): number => text.match(BARE_REF)?.length ?? 0;
 
 describe('issue references in comments and docs', () => {
   it('reads the dot-directories a copy carries', () => {
-    expect(FILES).toEqual(expect.arrayContaining(['.githooks/pre-push', '.github/workflows/ci.yml', 'README.md']));
+    expect(FILES).toEqual(expect.arrayContaining(['.github/workflows/pull-request.yml', '.husky/pre-commit', 'README.md']));
   });
 
   it('cite owner/repo#N in full, never a bare #N', () => {

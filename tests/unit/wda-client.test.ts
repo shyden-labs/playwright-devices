@@ -21,10 +21,14 @@ function fakeWda(answers: Record<string, (call: Call) => unknown>) {
     calls.push(call);
     const answer = answers[`${call.method} ${call.path}`];
     if (!answer) return Promise.resolve(new Response(JSON.stringify({ value: { error: 'unknown command' } }), { status: 404 }));
-    return Promise.resolve(new Response(JSON.stringify({ value: answer(call) }), { status: 200 }));
+    const value = answer(call);
+    return Promise.resolve(value instanceof Response ? value : new Response(JSON.stringify({ value }), { status: 200 }));
   };
   return { calls, fetchFn };
 }
+
+/** WebDriverAgent's refusal, giving `message`, as an answer. */
+const refusal = (message: string) => Response.json({ value: { error: 'no such element', message } }, { status: 404 });
 
 /** No wait in the client is longer than this, so a fake clock past it means a wait without a ceiling. */
 const LONGEST_CEILING_MS = 60_000;
@@ -43,7 +47,10 @@ function fakeClock(): WdaClock {
   };
 }
 
-const session = { 'POST /session': () => ({ sessionId: 's1', capabilities: {} }) };
+const session = {
+  'POST /session': () => ({ sessionId: 's1', capabilities: {} }),
+  'POST /session/s1/appium/settings': () => ({}),
+};
 
 describe('pressKey (shyden-labs/playwright-devices#67)', () => {
   it("presses the on-screen keyboard's return key for Enter, once the keyboard is listed", async () => {
@@ -196,6 +203,45 @@ function touchTap(x: number, y: number) {
 }
 
 describe('tapAt', () => {
+  /** What was sent after the session began. */
+  const sent = (calls: Call[]) => calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body]);
+  const settings = (set: object) => ['/appium/settings', { settings: set }];
+  const SHALLOW = settings({ snapshotMaxDepth: 10 });
+  const DEEP = settings({ snapshotMaxDepth: 50 });
+
+  it('waits for the app to settle after a tap that raises the keyboard, or a cold one loses the last letter typed (shyden-labs/playwright-devices#187)', async () => {
+    // Real iPhone Air, 2026-12-19: 'Ana' arrived as 'An' in 3 of 12 WebDriverAgent starts with no wait, 0 of 12 with it.
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.tapAt({ x: 120, y: 301 }, { raisesKeyboard: true });
+
+    expect(sent(wda.calls)).toEqual([
+      settings({ snapshotMaxDepth: 10, animationCoolOffTimeout: 2 }),
+      ['/actions', touchTap(120, 301)],
+      settings({ snapshotMaxDepth: 50, animationCoolOffTimeout: 0 }),
+    ]);
+  });
+
+  it('turns the wait off again when that tap is refused, so the next one is not slowed', async () => {
+    const wda = fakeWda(session);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.tapAt({ x: 1, y: 1 }, { raisesKeyboard: true })).rejects.toThrow('WebDriverAgent refused POST /session/s1/actions');
+
+    expect(sent(wda.calls).at(-1)).toEqual(settings({ snapshotMaxDepth: 50, animationCoolOffTimeout: 0 }));
+  });
+
+  it('looks only ten levels deep while it touches, then as deep as before, and waits after no other tap (shyden-labs/playwright-devices#161)', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.tapAt({ x: 1, y: 1 }, { raisesKeyboard: false });
+
+    // Real iPhone Air, 2026-12-19: 1.18 s a tap at WebDriverAgent's own 50 levels, 0.40 s at 10.
+    expect(sent(wda.calls)).toEqual([SHALLOW, ['/actions', touchTap(1, 1)], DEEP]);
+  });
+
   it('sends one W3C touch tap at the screen point, rounded to whole points', async () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
@@ -207,16 +253,81 @@ describe('tapAt', () => {
 });
 
 describe('swipe', () => {
-  // W3C /actions went unanswered for 30 s after the iPad photo picker closed, while this endpoint answered
-  // in 1.8 s (iPad Pro 13) and 3.3 s (iPad mini) and the page scrolled (run 44974365844, 2026-11-22).
-  it("drags one finger from the start point to the end point over 0.3 s through WebDriverAgent's drag endpoint", async () => {
-    const wda = fakeWda({ ...session, 'POST /session/s1/wda/dragfromtoforduration': () => null });
+  it('drags one finger from the start point to the end point over 300 ms', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
-    await client.swipe({ x: 200.4, y: 600.6 }, { x: 200, y: 200 });
+    await client.swipe({ x: 200, y: 600 }, { x: 200, y: 200 });
 
-    expect(wda.calls.filter((c) => c.path.startsWith('/session/s1/')).map((c) => [c.path, c.body])).toEqual([
-      ['/session/s1/wda/dragfromtoforduration', { fromX: 200, fromY: 601, toX: 200, toY: 200, duration: 0.3 }],
+    expect(wda.calls.filter((c) => c.path === '/session/s1/actions').map((c) => c.body)).toEqual([
+      {
+        actions: [
+          {
+            type: 'pointer',
+            id: 'finger',
+            parameters: { pointerType: 'touch' },
+            actions: [
+              { type: 'pointerMove', duration: 0, x: 200, y: 600 },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerMove', duration: 300, x: 200, y: 200 },
+              { type: 'pointerUp', button: 0 },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('looks only ten levels deep while it drags, then as deep as before, even when the drag is refused (shyden-labs/playwright-devices#161)', async () => {
+    // Real iPhone Air, 2026-12-19: 2.4 s a drag at WebDriverAgent's own 50 levels, 0.77 s at 10.
+    const wda = fakeWda(session);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.swipe({ x: 1, y: 2 }, { x: 1, y: 1 })).rejects.toThrow('WebDriverAgent refused POST /session/s1/actions');
+
+    const depths = wda.calls.filter((c) => c.path === '/session/s1/appium/settings').slice(1);
+    expect(depths.map((c) => c.body)).toEqual([{ settings: { snapshotMaxDepth: 10 } }, { settings: { snapshotMaxDepth: 50 } }]);
+  });
+
+  it('crawls the last ten points when asked, so the page stops where the finger lifts (shyden-labs/playwright-devices#194, shyden-labs/playwright-devices#161)', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.swipe({ x: 200, y: 600 }, { x: 200, y: 200 }, { hold: true });
+
+    const [sent] = wda.calls.filter((c) => c.path === '/session/s1/actions').map((c) => c.body as { actions: { actions: object[] }[] });
+    expect(sent?.actions[0]?.actions).toEqual([
+      { type: 'pointerMove', duration: 0, x: 200, y: 600 },
+      { type: 'pointerDown', button: 0 },
+      { type: 'pointerMove', duration: 200, x: 200, y: 210 },
+      { type: 'pointerMove', duration: 100, x: 200, y: 200 },
+      { type: 'pointerUp', button: 0 },
+    ]);
+  });
+
+  it('crawls the whole of a drag no longer than that, never starting back behind the finger', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.swipe({ x: 200, y: 200 }, { x: 200, y: 206 }, { hold: true });
+
+    const [sent] = wda.calls.filter((c) => c.path === '/session/s1/actions').map((c) => c.body as { actions: { actions: object[] }[] });
+    expect(sent?.actions[0]?.actions.slice(2, 4)).toEqual([
+      { type: 'pointerMove', duration: 200, x: 200, y: 200 },
+      { type: 'pointerMove', duration: 100, x: 200, y: 206 },
+    ]);
+  });
+
+  it('crawls the last ten points of a drag down the screen too', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.swipe({ x: 200, y: 200 }, { x: 200, y: 600 }, { hold: true });
+
+    const [sent] = wda.calls.filter((c) => c.path === '/session/s1/actions').map((c) => c.body as { actions: { actions: object[] }[] });
+    expect(sent?.actions[0]?.actions.slice(2, 4)).toEqual([
+      { type: 'pointerMove', duration: 200, x: 200, y: 590 },
+      { type: 'pointerMove', duration: 100, x: 200, y: 600 },
     ]);
   });
 });
@@ -287,7 +398,23 @@ describe('close', () => {
 
     await client.close();
 
-    expect(wda.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /session', 'DELETE /session/s1']);
+    expect(wda.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'POST /session',
+      'POST /session/s1/appium/settings',
+      'DELETE /session/s1',
+    ]);
+  });
+});
+
+describe('the session (shyden-labs/playwright-devices#161)', () => {
+  it("turns off XCTest's idle waits once, right after it is created, so an input returns when its gesture ends", async () => {
+    const wda = fakeWda(session);
+    await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(wda.calls.map((c) => ({ call: `${c.method} ${c.path}`, body: c.body }))).toEqual([
+      { call: 'POST /session', body: { capabilities: {} } },
+      { call: 'POST /session/s1/appium/settings', body: { settings: { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 } } },
+    ]);
   });
 });
 
@@ -300,18 +427,22 @@ describe('rectOf', () => {
       'POST /session/s1/elements': (call) => {
         looks += 1;
         const body = call.body as { using: string; value: string };
-        return body.using === 'accessibility id' && body.value === label && looks >= shownFromLook ? [{ ELEMENT: 'm1' }] : [];
+        return body.using === 'accessibility id' && body.value === label && looks >= shownFromLook ? [{ ELEMENT: 'm1', rect }] : [];
       },
-      'GET /session/s1/element/m1/rect': () => rect,
     });
   }
 
-  it('answers the screen rectangle of the element with that accessibility id', async () => {
+  it('answers the screen rectangle of the element with that accessibility id, asked for with the look, then not any more (shyden-labs/playwright-devices#161)', async () => {
+    // Real iPhone Air, 2026-12-19: 0.41 s with the rectangle in the answer, 0.63 s asking for it afterwards.
     const wda = screenWithRect('marker', { x: 0, y: 68, width: 100, height: 100 });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
     expect(await client.rectOf('marker')).toEqual({ x: 0, y: 68, width: 100, height: 100 });
-    expect(wda.calls.at(-1)).toMatchObject({ method: 'GET', path: '/session/s1/element/m1/rect' });
+    expect(wda.calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body])).toEqual([
+      ['/appium/settings', { settings: { shouldUseCompactResponses: false, elementResponseAttributes: 'rect' } }],
+      ['/elements', { using: 'accessibility id', value: 'marker' }],
+      ['/appium/settings', { settings: { shouldUseCompactResponses: true } }],
+    ]);
   });
 
   it('keeps looking while the element is not yet listed', async () => {
@@ -323,14 +454,21 @@ describe('rectOf', () => {
     expect(wda.calls.filter((c) => c.path === '/session/s1/elements')).toHaveLength(4);
   });
 
-  it('fails at 5 s naming the element when it is never listed, and reads no rectangle', async () => {
+  it('fails at 5 s naming the element when it is never listed, and puts the answers back as they were', async () => {
     const wda = screenWithRect('marker', {}, Number.POSITIVE_INFINITY);
     const clock = fakeClock();
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock });
 
     await expect(client.rectOf('marker')).rejects.toThrow('no element with accessibility id "marker" showed within 5000 ms');
     expect(clock.now()).toBe(5_000);
-    expect(wda.calls.some((c) => c.path.endsWith('/rect'))).toBe(false);
+    expect(wda.calls.at(-1)?.body).toEqual({ settings: { shouldUseCompactResponses: true } });
+  });
+
+  it('fails naming the element when WebDriverAgent leaves its rectangle out', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{ ELEMENT: 'm1' }] });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.rectOf('marker')).rejects.toThrow('WebDriverAgent listed "marker" with no rectangle: {"ELEMENT":"m1"}');
   });
 });
 
@@ -422,6 +560,169 @@ describe('tapIfShown', () => {
     expect(clock.now()).toBe(0);
     expect(wda.calls.filter((c) => c.path === '/session/s1/elements')).toHaveLength(2);
     expect(wda.calls.some((c) => c.path.endsWith('/click'))).toBe(false);
+  });
+});
+
+describe('dismissSafariBanners (shyden-labs/playwright-devices#170)', () => {
+  /** WebDriverAgent listing Safari's banner button by its own id when `shown`. */
+  function screenWith(shown: boolean) {
+    return fakeWda({
+      ...session,
+      'POST /session/s1/elements': (call) => {
+        const { using, value } = call.body as { using: string; value: string };
+        return shown && using === 'accessibility id' && value === 'DismissAutoDarkModeBannerButton' ? [{ ELEMENT: 'el-banner' }] : [];
+      },
+      'POST /session/s1/element/el-banner/click': () => null,
+    });
+  }
+
+  it("taps Not Now on Safari's adaptive dark mode banner by Safari's own id, never a page label, and answers what it dismissed", async () => {
+    const wda = screenWith(true);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.dismissSafariBanners()).toEqual(['DismissAutoDarkModeBannerButton']);
+    expect(wda.calls.filter((c) => c.path.endsWith('/click')).map((c) => c.path)).toEqual(['/session/s1/element/el-banner/click']);
+  });
+
+  it('looks once, without waiting, and taps nothing when no banner shows', async () => {
+    const wda = screenWith(false);
+    const clock = fakeClock();
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock });
+
+    expect(await client.dismissSafariBanners()).toEqual([]);
+    expect(clock.now()).toBe(0);
+    expect(wda.calls.some((c) => c.path.endsWith('/click'))).toBe(false);
+  });
+});
+
+describe('showTab (shyden-labs/playwright-devices#158)', () => {
+  const ITEMS = 'name BEGINSWITH "TabOverviewItemView"';
+  const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
+  const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
+
+  /**
+   * Safari with `tabs` open, `front` showing: its tab button opens the overview, and a tab tapped there comes to the
+   * front. `hidden` says what took its tab button away; under the keyboard it can still be listed, and a tap there
+   * only puts the keyboard away (real iPhone Air, 2026-12-19).
+   */
+  function safariWith(tabs: string[], front: number, hidden?: 'scroll' | 'keyboard', doneRefused?: string) {
+    let hiddenBy = hidden;
+    // What was tapped away is still listed for two looks while it slides off (same phone and day).
+    let leaving: string | undefined;
+    let looksLeft = 2;
+    let refused = doneRefused;
+    const listed = (name: string, shown: boolean) => {
+      const still = leaving === name && looksLeft-- > 0;
+      return shown || still ? [{ ELEMENT: name }] : [];
+    };
+    let overview = false;
+    let showing = front;
+    const taps: string[] = [];
+    const idsOf = (wanted: (title: string) => boolean) => tabs.flatMap((title, i) => (wanted(title) ? [{ ELEMENT: `tab-${i}` }] : []));
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': ({ body }) => {
+        const { using, value } = body as { using: string; value: string };
+        if (using === 'accessibility id' && value === 'TabOverviewButton')
+          return overview || hiddenBy === 'scroll' ? [] : [{ ELEMENT: 'button' }];
+        if (value === SMALL_ADDRESS) return listed('address', hiddenBy === 'scroll');
+        if (using === 'class chain' && value === KEYBOARD_DONE) return listed('done', hiddenBy === 'keyboard');
+        if (!overview || !value.startsWith(ITEMS)) return [];
+        const title = / AND label == (".*")$/.exec(value)?.[1];
+        return idsOf((each) => title === undefined || each === JSON.parse(title));
+      },
+      'POST /session/s1/element/address/click': () => {
+        taps.push('small address');
+        hiddenBy = undefined;
+        leaving = 'address';
+        return null;
+      },
+      'POST /session/s1/element/done/click': () => {
+        hiddenBy = undefined;
+        if (refused !== undefined) {
+          const message = refused;
+          refused = undefined;
+          return refusal(message);
+        }
+        taps.push('Done');
+        leaving = 'done';
+        return null;
+      },
+      'POST /session/s1/element/button/click': () => {
+        taps.push('button');
+        overview = hiddenBy === undefined;
+        hiddenBy = undefined;
+        return null;
+      },
+      ...Object.fromEntries(
+        tabs.map((_title, i) => [
+          `POST /session/s1/element/tab-${i}/click`,
+          () => {
+            taps.push(`tab ${i}`);
+            overview = false;
+            showing = i;
+            return null;
+          },
+        ]),
+      ),
+    });
+    const isFront = (tab: number) => () => Promise.resolve(showing === tab);
+    return { taps, isFront, client: () => connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() }) };
+  }
+
+  it("opens Safari's tab overview by its button and taps the tab with the page's title", async () => {
+    const safari = safariWith(['Home', 'Say "hi"'], 0);
+    await (await safari.client()).showTab('Say "hi"', safari.isFront(1));
+    expect(safari.taps).toEqual(['button', 'tab 1']);
+  });
+
+  it('taps the small address first, as a person does, when a scroll has shrunk the toolbar and taken its tab button away', async () => {
+    const safari = safariWith(['Home', 'Account'], 0, 'scroll');
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual(['small address', 'button', 'tab 1']);
+  });
+
+  it("puts the keyboard away first by its own Done button, as it covers Safari's toolbar", async () => {
+    const safari = safariWith(['Home', 'Account'], 0, 'keyboard');
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual(['Done', 'button', 'tab 1']);
+  });
+
+  it('goes on when the keyboard went by itself before its Done button was tapped', async () => {
+    const gone = 'The previously found element ""Done" Button" is not present in the current view anymore.';
+    const safari = safariWith(['Home', 'Account'], 0, 'keyboard', gone);
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual(['button', 'tab 1']);
+  });
+
+  it('fails with the reason when WebDriverAgent refuses that tap for another', async () => {
+    const safari = safariWith(['Home', 'Account'], 0, 'keyboard', 'the session is gone');
+    await expect((await safari.client()).showTab('Account', safari.isFront(1))).rejects.toThrow('the session is gone');
+  });
+
+  it('taps nothing when the tab is already in front', async () => {
+    const safari = safariWith(['Home', 'Account'], 1);
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual([]);
+  });
+
+  it("tries the next tab of the same title when the first was not the page's", async () => {
+    const safari = safariWith(['Home', 'Home', 'Account'], 2);
+    await (await safari.client()).showTab('Home', safari.isFront(1));
+    expect(safari.taps).toEqual(['button', 'tab 0', 'button', 'tab 1']);
+  });
+
+  it('looks through the other tabs when Safari names the tab something other than its title', async () => {
+    const safari = safariWith(['Home', 'Untitled'], 0);
+    await (await safari.client()).showTab('', safari.isFront(1));
+    expect(safari.taps.at(-1)).toBe('tab 1');
+  });
+
+  it('fails naming the title when no tab tapped is the page', async () => {
+    const safari = safariWith(['Home', 'Account'], 0);
+    await expect((await safari.client()).showTab('Home', () => Promise.resolve(false))).rejects.toThrow(
+      'none of Safari\'s 2 tabs was the page titled "Home"',
+    );
   });
 });
 
@@ -536,6 +837,7 @@ describe('a look while the view changes', () => {
     const fetchFn = (input: string | URL | Request): Promise<Response> => {
       const path = new URL(input instanceof Request ? input.url : input).pathname;
       if (path === '/session') return Promise.resolve(Response.json({ value: { sessionId: 's1' } }));
+      if (path === '/session/s1/appium/settings') return Promise.resolve(Response.json({ value: {} }));
       return Promise.resolve(Response.json({ value: { error: 'invalid selector', message: 'bad predicate' } }, { status: 400 }));
     };
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn, clock: fakeClock() });
@@ -594,32 +896,6 @@ describe('waitGone', () => {
   });
 });
 
-describe('a refusal’s message', () => {
-  /** WebDriverAgent refusing every command after the session with `value` as the body. */
-  function refusingWith(value: unknown) {
-    const answered = fakeWda(session);
-    return (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      const path = new URL(input instanceof Request ? input.url : input).pathname;
-      if (path === '/session') return answered.fetchFn(input, init);
-      return Promise.resolve(new Response(JSON.stringify({ value }), { status: 500 }));
-    };
-  }
-
-  it('uses WebDriverAgent’s message when it gives one', async () => {
-    const client = await connectWda({
-      url: 'http://127.0.0.1:8100',
-      fetchFn: refusingWith({ error: 'unknown error', message: 'element not visible' }),
-      clock: fakeClock(),
-    });
-    await expect(client.typeText('a')).rejects.toThrow('WebDriverAgent refused POST /session/s1/elements (500): element not visible');
-  });
-
-  it('says there was no message when the refusal carries none', async () => {
-    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: refusingWith(null), clock: fakeClock() });
-    await expect(client.typeText('a')).rejects.toThrow('WebDriverAgent refused POST /session/s1/elements (500): no message');
-  });
-});
-
 describe('an element listed with no id', () => {
   it('fails naming what WebDriverAgent listed, and taps nothing', async () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{ rect: 'no id here' }] });
@@ -657,15 +933,16 @@ describe("WebDriverAgent's answers in their other shapes", () => {
     const wda = fakeWda({
       ...session,
       'POST /session/s1/elements': () => [{ 'element-6066-11e4-a52e-4f735466cecf': 'w3c-1' }],
-      'GET /session/s1/element/w3c-1/rect': () => ({ x: 1, y: 2, width: 3, height: 4 }),
+      'POST /session/s1/element/w3c-1/click': () => null,
     });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
-    expect(await client.rectOf('marker')).toEqual({ x: 1, y: 2, width: 3, height: 4 });
+    expect(await client.tapFirstShown(['Done'])).toBe('Done');
+    expect(wda.calls.at(-1)?.path).toBe('/session/s1/element/w3c-1/click');
   });
 
   it('fails naming it when WebDriverAgent lists an element with no id', async () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{}] });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
-    await expect(client.rectOf('marker')).rejects.toThrow('WebDriverAgent listed an element with no id: {}');
+    await expect(client.typeText('a')).rejects.toThrow('WebDriverAgent listed an element with no id: {}');
   });
 });

@@ -1,7 +1,7 @@
 # The unchanged journey on the iOS Simulator and the Android emulator, on GitHub-hosted runners
 # (shyden-labs/playwright-devices#38, Shyden's choice 2026-11-21: off the 8 GB laptop, where every
 # simulator run stalled at 7-8 GB swap). Standard runners are free on public repositories. Real phones
-# stay on the laptop. Every third-party `uses:` is a full commit SHA with its tag in a comment.
+# stay on the laptop. Each action's commit is locked in actions.lock.
 name: devices-sim
 
 on:
@@ -32,32 +32,17 @@ jobs:
           - { device: 'iPhone 18 Pro', runtime: 'iOS-27-0' }
           - { device: 'iPhone Duo', runtime: 'iOS-27-1' }
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - id: node
         run: |
           version=$(sed -nE 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' docker/node/Dockerfile)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: ${{ steps.node.outputs.version }}
           cache: 'npm'
-      - run: node scripts/npm-ci.ts
-      # Every phone test launches a desktop Chromium too: since shyden-labs/playwright-devices#68 the phones'
-      # `page` fixture builds on Playwright's own, whose browser starts whether or not the test uses it.
-      # Its headless shell is pinned by the lockfile's playwright-core, so that version keys the cache,
-      # under its own name so desktop-e2e's full set of browsers is never saved under the same key.
-      - id: playwright
-        run: |
-          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        timeout-minutes: 5
-        with:
-          path: ~/Library/Caches/ms-playwright
-          key: playwright-shell-${{ steps.playwright.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
-      - run: node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - run: npm ci
       - run: sudo xcode-select -s /Applications/Xcode_27.2.app
       - run: brew install ios-webkit-debug-proxy
       # A boot takes 1.5-3.6 min; run 45054025779's iPad Pro took 9.1 min and the job was then cancelled
@@ -108,10 +93,10 @@ jobs:
         run: |
           mkdir -p ci-evidence
           find research/devices/evidence -type f -newer research/devices/journey.spec.ts | while read -r f; do cp "$f" ci-evidence/; done
-          logs=~/Library/Caches/playwright-devices/wda/logs-sim
+          logs=~/Library/Caches/playwright-devices/wda-sim/logs-sim
           if [ -d "$logs" ]; then for f in "$logs"/*.log; do cp "$f" "ci-evidence/wda-$(basename "$f")"; done; fi
       - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ios-sim-${{ matrix.device }}
           path: ci-evidence/
@@ -125,32 +110,17 @@ jobs:
       matrix:
         profile: ['pixel_9', 'pixel_tablet']
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - id: node
         run: |
           version=$(sed -nE 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' docker/node/Dockerfile)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: ${{ steps.node.outputs.version }}
           cache: 'npm'
-      - run: node scripts/npm-ci.ts
-      # Every phone test launches a desktop Chromium too: since shyden-labs/playwright-devices#68 the phones'
-      # `page` fixture builds on Playwright's own, whose browser starts whether or not the test uses it.
-      # Its headless shell is pinned by the lockfile's playwright-core, so that version keys the cache,
-      # under its own name so desktop-e2e's full set of browsers is never saved under the same key.
-      - id: playwright
-        run: |
-          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        timeout-minutes: 5
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-${{ steps.playwright.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
-      - run: node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - run: npm ci
       - run: sudo apt-get install -y zsh
       # The emulator needs KVM (android-emulator-runner's README).
       - run: |
@@ -161,13 +131,13 @@ jobs:
       # Google on every run, and round 42 lost a job to "Premature EOF". Restored here, sdkmanager finds them
       # installed. With no cache, a failed download fails the action's step at once (one attempt, no retry).
       - id: sdk-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@v6.1.0
         with:
           path: |
             /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
             /usr/local/lib/android/sdk/emulator
           key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
-      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+      - uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 36
           # The Play Store image carries Chrome, as the phone does.
@@ -183,7 +153,7 @@ jobs:
           echo "cache-hit=$CACHE_HIT; now $(date -u +%FT%TZ)"
           ls -l --time-style=full-iso /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64/package.xml /usr/local/lib/android/sdk/emulator/package.xml
       - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: android-emulator-${{ matrix.profile }}
           path: |

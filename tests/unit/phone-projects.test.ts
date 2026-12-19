@@ -1,12 +1,35 @@
 import { describe, expect, it } from 'vitest';
 import { PHONE_PROJECTS, phoneGroup, phoneProjects, routeOfProject, targetOfProject } from '../../src/devices/phone-projects.ts';
 
+type PhoneFixture = (args: object, use: (value: unknown) => Promise<void>) => Promise<void>;
+interface PhoneUse {
+  devicePage: PhoneFixture;
+}
+
 describe('phoneProjects', () => {
   it('makes one project per phone route, in order, with no retries', () => {
     const projects = phoneProjects();
     expect(projects.map((project) => project.name)).toEqual(['iphone', 'android-cdp', 'android-playwright']);
     expect(projects.every((project) => project.retries === 0)).toBe(true);
     expect(PHONE_PROJECTS).toEqual(['iphone', 'android-cdp', 'android-playwright']);
+  });
+
+  it("gives each phone project the phone's page alone, so no desktop browser launches (shyden-labs/playwright-devices#157)", async () => {
+    const phone = { page: 'phone page' };
+    for (const project of phoneProjects()) {
+      const use = project.use as unknown as PhoneUse;
+      let handed: unknown;
+      await use.devicePage({ phoneConnection: phone }, (value) => Promise.resolve(void (handed = value)));
+      expect(handed).toBe('phone page');
+      expect(use.devicePage.toString()).not.toMatch(/[{,]\s*(page|context)\s*[,}]/);
+    }
+  });
+
+  it('refuses a device page with no phone connected, naming the project', async () => {
+    const use = phoneProjects(['iphone'])[0]?.use as unknown as PhoneUse;
+    await expect(use.devicePage({ phoneConnection: undefined }, () => Promise.resolve())).rejects.toThrow(
+      'no phone is connected on project iphone',
+    );
   });
 
   it('makes only the projects named', () => {

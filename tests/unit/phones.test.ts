@@ -14,7 +14,11 @@ vi.mock('../../src/devices/phone-effects.ts', () => ({ REAL_EFFECTS: 'real effec
 
 const phones = await import('../../src/devices/phones.ts');
 const { definitions } = phones.test as unknown as { definitions: Record<string, unknown> };
-const fixture = (name: string) => definitions[name] as Fixture;
+/** A fixture's function, whether registered bare or as `[fn, options]`. */
+const fixture = (name: string): Fixture => {
+  const definition = definitions[name];
+  return (Array.isArray(definition) ? definition[0] : definition) as Fixture;
+};
 
 /** A connected phone whose every step and teardown is recorded. */
 function connected(calls: string[]) {
@@ -68,6 +72,87 @@ describe('the phones entry point', () => {
 
   it('offers the picker files as an option defaulting to the shipped ones', () => {
     expect(definitions.phoneFiles).toEqual([phones.DEFAULT_PHONE_FILES, { option: true }]);
+  });
+});
+
+describe("a test's context (shyden-labs/playwright-devices#132)", () => {
+  const own = { addCookies: vi.fn<() => void>(), newPage: vi.fn<() => void>(), clock: { install: 'clock' }, _options: { locale: 'en' } };
+  const contextOn = async (project: string): Promise<typeof own> => {
+    let handed: unknown;
+    await fixture('context')({ context: own }, (value) => Promise.resolve(void (handed = value)), testInfo('passed', 'passed', project));
+    return handed as typeof own;
+  };
+
+  it("is Playwright's own on a desktop project", async () => {
+    expect(await contextOn('chromium')).toBe(own);
+  });
+
+  it.each(['iphone', 'android-cdp', 'android-playwright'])(
+    'refuses each method by name on %s, reaching no desktop browser',
+    async (project) => {
+      const context = await contextOn(project);
+      expect(() => {
+        context.addCookies();
+      }).toThrow('not routed to the phone yet: context.addCookies');
+      expect(() => {
+        context.newPage();
+      }).toThrow('not routed to the phone yet: context.newPage');
+      expect(own.addCookies).not.toHaveBeenCalled();
+      expect(own.newPage).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses the objects a context carries by name too, such as its clock', async () => {
+    const context = await contextOn('iphone');
+    expect(() => context.clock).toThrow('not routed to the phone yet: context.clock');
+  });
+
+  it("can still be handed over with await, and leaves what is not a context's own to read as missing", async () => {
+    const context = (await Promise.resolve(await contextOn('iphone'))) as unknown as Record<string, unknown>;
+    expect(context.then).toBeUndefined();
+    expect(context.nothing).toBeUndefined();
+    expect(context._options).toEqual({ locale: 'en' });
+  });
+});
+
+describe("a test's browser (shyden-labs/playwright-devices#207)", () => {
+  const opened = { newPage: vi.fn<() => void>(), close: vi.fn<() => string>(() => 'closed'), on: vi.fn<() => string>(() => 'listening') };
+  const own = { newContext: vi.fn(() => Promise.resolve(opened)), newPage: vi.fn<() => void>(), _connection: { headers: [] } };
+  const browserOn = async (project: string): Promise<typeof own> => {
+    let handed: unknown;
+    const worker = { project: { name: project } };
+    await fixture('browser')({ browser: own }, (value) => Promise.resolve(void (handed = value)), worker);
+    return handed as typeof own;
+  };
+
+  it('is registered for the whole worker, as Playwright registers its own', () => {
+    expect((definitions.browser as unknown[])[1]).toEqual({ scope: 'worker' });
+  });
+
+  it("is Playwright's own on a desktop project", async () => {
+    expect(await browserOn('chromium')).toBe(own);
+  });
+
+  it.each(['iphone', 'android-cdp', 'android-playwright'])('refuses by name on %s, reaching no desktop browser', async (project) => {
+    const browser = await browserOn(project);
+    expect(() => {
+      browser.newPage();
+    }).toThrow('not routed to the phone yet: browser.newPage');
+    expect(own.newPage).not.toHaveBeenCalled();
+    const context = await browser.newContext();
+    expect(() => {
+      context.newPage();
+    }).toThrow('not routed to the phone yet: context.newPage');
+    expect(opened.newPage).not.toHaveBeenCalled();
+  });
+
+  it("leaves Playwright what it needs to make and close a test's context, with its options", async () => {
+    const browser = await browserOn('iphone');
+    expect(browser._connection).toBe(own._connection);
+    const context = await (browser.newContext as (options: object) => Promise<typeof opened>)({ locale: 'id-ID' });
+    expect(own.newContext).toHaveBeenLastCalledWith({ locale: 'id-ID' });
+    expect(context.on()).toBe('listening');
+    expect(context.close()).toBe('closed');
   });
 });
 
@@ -189,15 +274,23 @@ async function handedBy(name: string, args: Record<string, unknown>, project = '
   return handed;
 }
 
-describe('the page fixture (shyden-labs/playwright-devices#68)', () => {
-  it("is the phone's page on a phone project", async () => {
-    expect(await handedBy('page', { page: 'desktop page', phoneConnection: { page: 'phone page' } })).toBe('phone page');
+describe('the page fixture (shyden-labs/playwright-devices#68, shyden-labs/playwright-devices#157)', () => {
+  it("is the device page, and never asks for Playwright's own page or context, which would launch a desktop browser", async () => {
+    expect(await handedBy('page', { devicePage: 'the device page' })).toBe('the device page');
+    expect(fixture('page').toString()).not.toMatch(/[{,]\s*(page|context)\s*[,}]/);
+  });
+});
+
+describe('the device page option (shyden-labs/playwright-devices#157)', () => {
+  it('is an option, so phoneProjects() can hand phone projects their own', () => {
+    expect((definitions.devicePage as [unknown, unknown])[1]).toEqual({ option: true });
   });
 
-  it("is Playwright's own page on a desktop project, a tap there being a real click", async () => {
+  it("is a new page of Playwright's own context on a desktop project, a tap there being a real click", async () => {
     const calls: string[] = [];
     const button = { click: () => Promise.resolve(void calls.push('click')) };
-    const page = (await handedBy('page', { page: { getByRole: () => button }, phoneConnection: undefined }, 'chromium')) as {
+    const context = { newPage: () => Promise.resolve({ getByRole: () => button }) };
+    const page = (await handedBy('devicePage', { context }, 'chromium')) as {
       getByRole: (role: string) => { tap: () => Promise<void> };
     };
 

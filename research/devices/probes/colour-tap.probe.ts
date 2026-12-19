@@ -6,7 +6,7 @@ import { test } from '../journey-fixture.ts';
 import { REAL_EFFECTS } from '../../../src/devices/phone-effects.ts';
 import { androidPagePoint, readViewport } from '../../../src/devices/android-page-map.ts';
 import { connectAndroidScreen, DUMP_COMMAND } from '../../../src/devices/android-native.ts';
-import { MARKER_LABEL, screenPointsOf } from '../../../src/devices/screen-marker.ts';
+import { MARKER_LABEL, screenMapOf } from '../../../src/devices/screen-marker.ts';
 
 // Round 11 (Android only): Chrome's page area, the viewport the map reads and the screen point it aims
 // at, plus the keyboard window's frame, so round 10's misses (pixel_9 landed 47 CSS px below Colour;
@@ -17,7 +17,7 @@ const onAndroid = serial !== undefined && serial !== '';
 // Round 12 (iOS only): round 11 drew the marker at the visual viewport's top and the iPhone Duo's touch
 // still landed 92 px above Colour, so that was not the cause. Logs where the marker was drawn on the page,
 // where WebDriverAgent read it, where WebDriverAgent lists the Colour field itself, and the point aimed at.
-async function iosMap(page: Parameters<typeof screenPointsOf>[0], colour: { x: number; y: number; width: number; height: number }) {
+async function iosMap(page: Parameters<typeof screenMapOf>[0], colour: { x: number; y: number; width: number; height: number }) {
   // The fixture's WebDriverAgent session, reused: opening another would end it.
   const wdaUrl = process.env.WDA_URL ?? 'http://127.0.0.1:8100';
   const wda = async (method: string, path: string, body?: object): Promise<unknown> => {
@@ -59,7 +59,7 @@ async function iosMap(page: Parameters<typeof screenPointsOf>[0], colour: { x: n
     }),
     undefined,
   );
-  const aim = await screenPointsOf(page, reader)(colour);
+  const aim = (await screenMapOf(page, reader)())(colour);
   const listedColour = await rectOfId('Colour').catch(String);
   return { placed, markerLabel: MARKER_LABEL, markerReads: reads, aim, listedColour };
 }

@@ -31,6 +31,10 @@ describe('the README on real phones', () => {
     'desktopProjects()',
     'the file chooser',
     'mouse wheel',
+    // A phone test's `context` refuses by name (shyden-labs/playwright-devices#132).
+    'not routed to the phone yet',
+    // And its `browser` (shyden-labs/playwright-devices#207).
+    'not routed to the phone yet: browser.newPage',
   ])('names %s', (needle) => {
     expect(realPhonesSection()).toContain(needle);
   });

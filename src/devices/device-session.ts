@@ -14,10 +14,12 @@ import {
   connectAndroidScreen,
   stageAndroidFile,
 } from './android-native.ts';
-import { androidScreenPointsOf } from './android-page-map.ts';
+import { androidScreenMapOf } from './android-page-map.ts';
 import { androidFingerScroll, iosFingerScroll, type Adb, type IosSwiper } from './finger-scroll.ts';
-import { screenPointsOf, type MarkerReader } from './screen-marker.ts';
+import { screenMapOf, type MarkerReader } from './screen-marker.ts';
 import { iosChooseFile, iosChooseOption, iosChoosePhoto, iosClosePicker, type FileInFiles, type NativeScreen } from './ios-native.ts';
+import { androidTabs } from './android-tabs.ts';
+import { iosTabs, type SafariTab, type SafariTabs, type TabSwitcher } from './ios-tabs.ts';
 import { realInputPage, type RealInput } from './real-input-page.ts';
 
 /** What the journey's fixtures hand the test. */
@@ -47,23 +49,45 @@ async function thenAlways(first: () => Promise<void>, last: () => Promise<void>)
 }
 
 /** The WebDriverAgent client, as the iOS session uses it. */
-export type IosDevice = RealInput &
+export type IosDevice = BannerClearer &
   MarkerReader &
   IosSwiper &
-  NativeScreen & { screenshot(): Promise<Buffer>; source(): Promise<string>; close(): Promise<void> };
+  NativeScreen &
+  TabSwitcher & { screenshot(): Promise<Buffer>; source(): Promise<string>; close(): Promise<void> };
+
+/** What clearing Safari's banners needs of WebDriverAgent (shyden-labs/playwright-devices#170). */
+export type BannerClearer = RealInput & { dismissSafariBanners(): Promise<string[]> };
 
 export interface IosSessionOptions {
-  /** Safari's one tab, reached through ios_webkit_debug_proxy. */
+  /** Safari's one tab at the start, reached through ios_webkit_debug_proxy. */
   page: Page;
+  /** The same tab in the proxy's list. */
+  tab: SafariTab;
+  /** Finds and drives the tabs a test opens (shyden-labs/playwright-devices#158). */
+  safari: SafariTabs;
   wda: IosDevice;
   baseURL: string;
   /** Where the journey's document sits in Files, and its name there. */
   file: FileInFiles;
 }
 
-export function iosSession({ page, wda, baseURL, file }: IosSessionOptions): DeviceSession {
+export function iosSession({ page, tab, safari, wda, baseURL, file }: IosSessionOptions): DeviceSession {
+  const tabs = iosTabs({
+    first: { page, tab },
+    safari,
+    switcher: wda,
+    wrap: (raw, requireFront) => {
+      // Safari slid a banner over the page a few seconds after it loaded and the journey's typing failed
+      // (shyden-labs/playwright-devices#170), so each action first clears the banners, once (shyden-labs/playwright-devices#161).
+      const beforeInput = async (): Promise<void> => {
+        await requireFront();
+        await wda.dismissSafariBanners();
+      };
+      return realInputPage(raw, { input: wda, readScreenMap: screenMapOf(raw, wda), beforeInput, baseURL });
+    },
+  });
   return {
-    page: realInputPage(page, { input: wda, toScreen: screenPointsOf(page, wda), baseURL }),
+    page: tabs.page,
     nativeChoose: (option) => iosChooseOption(wda, option),
     nativeChooseFile: () => iosChooseFile(wda, file),
     nativeChoosePhoto: () => iosChoosePhoto(wda),
@@ -74,7 +98,7 @@ export function iosSession({ page, wda, baseURL, file }: IosSessionOptions): Dev
     close: () =>
       thenAlways(
         () => iosClosePicker(wda),
-        () => wda.close(),
+        () => thenAlways(tabs.closeOpened, () => wda.close()),
       ),
   };
 }
@@ -99,8 +123,19 @@ export async function androidSession({ page, adb, baseURL, files, recordStaged }
     await removeDocument();
     throw error;
   });
+  const tabs = androidTabs({
+    first: page,
+    wrap: (raw, requireFront) => {
+      const { readScreenMap, beforeInput: readScreenAfresh } = androidScreenMapOf(raw, screen);
+      const beforeInput = async (): Promise<void> => {
+        await requireFront();
+        await readScreenAfresh();
+      };
+      return realInputPage(raw, { input: screen, readScreenMap, beforeInput, baseURL });
+    },
+  });
   return {
-    page: realInputPage(page, { input: screen, toScreen: androidScreenPointsOf(page, screen), baseURL }),
+    page: tabs.page,
     nativeChoose: (option) => androidChooseOption(screen, option),
     nativeChooseFile: () => androidChooseFile(screen, basename(files.document)),
     nativeChoosePhoto: () => androidChoosePhoto(screen),
@@ -115,7 +150,7 @@ export async function androidSession({ page, adb, baseURL, files, recordStaged }
     close: () =>
       thenAlways(
         () => androidClosePicker(screen),
-        () => thenAlways(removeDocument, removePhoto),
+        () => thenAlways(tabs.closeOpened, () => thenAlways(removeDocument, removePhoto)),
       ),
   };
 }
@@ -137,7 +172,6 @@ export function withNamedSteps(session: DeviceSession, step: NamedStep): DeviceS
   };
 }
 
-/** The ways the journey reaches a phone's browser. */
 /** How a phone is driven: Safari through WebDriverAgent, or Chrome over CDP or Playwright's Android support. */
 export type Route = 'ios-webkit' | 'android-cdp' | 'android-playwright';
 

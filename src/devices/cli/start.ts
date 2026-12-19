@@ -34,13 +34,16 @@ const MENU_CEILING_S = 5;
 const SAFARI = 'com.apple.mobilesafari';
 /**
  * WebDriverAgent relaunches Safari for its session, then waits up to 10 s for it to settle: measured 2026-11-29,
- * 2.5 s and 1.4 s, and once past the 2 s request ceiling (shyden-labs/playwright-devices#76).
+ * 2.5 s and 1.4 s, and once past the 2 s request ceiling (shyden-labs/playwright-devices#76). Every other answer about
+ * Safari waits for snapshots of its page: about 1.7 s a lookup with 1,500 lines (2026-12-19, shyden-labs/playwright-devices#201).
  */
-const SAFARI_SESSION_CEILING_MS = 20_000;
+const SAFARI_CEILING_MS = 20_000;
 /** The long-pressed tab button's menu always offers "New Tab"; it shows the menu is up. */
 const TAB_MENU = "label == 'New Tab' AND type == 'XCUIElementTypeButton'";
 /** With two tabs "Close Both Tabs", with more "Close All N Tabs"; the confirmation repeats the label. */
 const CLOSE_ALL = "(label BEGINSWITH 'Close All' OR label == 'Close Both Tabs') AND type == 'XCUIElementTypeButton'";
+/** What the menu offers in its place with one tab, closing it unasked (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158). */
+const CLOSE_ONE = "label == 'Close This Tab' AND type == 'XCUIElementTypeButton'";
 /** The exit code a shell gives a command stopped by Ctrl-C. */
 const INTERRUPTED = 130;
 /**
@@ -99,6 +102,7 @@ function session(options: StartOptions, spawner: Spawner) {
   const started: Spawned[] = [];
   // The runner xcodebuild installs on the iPhone, once it may have: removed when the run ends, and the copied file with it (shyden-labs/playwright-devices#73).
   let installedRunner: string | undefined;
+  let iphoneReady = false;
   const log = (name: string) => `${options.logDir}/${name}-${options.stamp}.log`;
 
   /** Uninstalls the runner, saying so when the phone refuses: a run leaves no app on the phone. */
@@ -133,7 +137,7 @@ function session(options: StartOptions, spawner: Spawner) {
 
   /** The element a WebDriverAgent lookup found, or undefined when it found none. */
   async function element(session: string, using: string, value: string): Promise<string | undefined> {
-    const answer = await spawner.request('POST', `${session}/element`, { using, value });
+    const answer = await spawner.request('POST', `${session}/element`, { using, value }, SAFARI_CEILING_MS);
     return answer === null ? undefined : (JSON.parse(answer) as { value?: { ELEMENT?: string } }).value?.ELEMENT;
   }
 
@@ -160,7 +164,7 @@ function session(options: StartOptions, spawner: Spawner) {
       'POST',
       `${WDA}/session`,
       { capabilities: { alwaysMatch: { bundleId: SAFARI } } },
-      SAFARI_SESSION_CEILING_MS,
+      SAFARI_CEILING_MS,
     );
     if (opened === null) {
       throw new NotStarted(`WebDriverAgent opened no Safari session at ${WDA}/session, so the tabs open before the run cannot be closed`);
@@ -171,23 +175,41 @@ function session(options: StartOptions, spawner: Spawner) {
       if (tabs === undefined) {
         throw new NotStarted('Safari shows no tab button (TabOverviewButton), so the tabs open before the run cannot be closed');
       }
-      await spawner.request('POST', `${session}/wda/element/${tabs}/touchAndHold`, { duration: 1.2 });
+      await spawner.request('POST', `${session}/wda/element/${tabs}/touchAndHold`, { duration: 1.2 }, SAFARI_CEILING_MS);
       await shown(
         session,
         TAB_MENU,
         `Safari's tab menu (New Tab) did not show within ${MENU_CEILING_S} s of a long press on its tab button`,
       );
-      // One tab: the menu offers no "Close All", and the home screen puts it away.
+      // Left open, one old tab is unlisted until a test's bringToFront() shows it, then taken for one the test opened.
+      // On Safari's start page the menu offers neither, and the home screen puts it away.
       const closeAll = await element(session, 'predicate string', CLOSE_ALL);
       if (closeAll !== undefined) {
-        await spawner.request('POST', `${session}/element/${closeAll}/click`);
+        await spawner.request('POST', `${session}/element/${closeAll}/click`, undefined, SAFARI_CEILING_MS);
         await spawner.sleep(POLL_MS);
         const confirm = await shown(session, CLOSE_ALL, `Safari's confirmation to close all tabs did not show within ${MENU_CEILING_S} s`);
-        await spawner.request('POST', `${session}/element/${confirm}/click`);
+        await spawner.request('POST', `${session}/element/${confirm}/click`, undefined, SAFARI_CEILING_MS);
+      } else {
+        const closeOne = await element(session, 'predicate string', CLOSE_ONE);
+        if (closeOne !== undefined) await spawner.request('POST', `${session}/element/${closeOne}/click`, undefined, SAFARI_CEILING_MS);
       }
-      await spawner.request('POST', `${WDA}/wda/homescreen`);
+      await spawner.request('POST', `${WDA}/wda/homescreen`, undefined, SAFARI_CEILING_MS);
     } finally {
-      await spawner.request('DELETE', session);
+      await spawner.request('DELETE', session, undefined, SAFARI_CEILING_MS);
+    }
+  }
+
+  /**
+   * Closes the tabs a killed test left open: its own teardown closes them otherwise (shyden-labs/playwright-devices#158).
+   * Asked while the proxy and WebDriverAgent still run.
+   */
+  async function closeLeftTabs(): Promise<void> {
+    const left = (JSON.parse((await spawner.request('GET', `${IWDP}/json`)) ?? '[]') as unknown[]).length;
+    if (left < 2) return;
+    try {
+      await closeSafariTabs();
+    } catch (error) {
+      spawner.print(`playwright-devices: ${left} Safari tabs were left open: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -234,6 +256,7 @@ function session(options: StartOptions, spawner: Spawner) {
         `Safari lists ${listed} tabs through the proxy; Playwright's connect waits for every tab and a background one never answers, so the run needs exactly one`,
       );
     }
+    iphoneReady = true;
     return { PLAYWRIGHT_DEVICES_TARGET: 'iphone', IOS_UDID: udid, IOS_RUNNER_ID: runner };
   }
 
@@ -332,6 +355,7 @@ function session(options: StartOptions, spawner: Spawner) {
         spawner.print(`playwright-devices: ${error.message}`);
         return NOT_STARTED;
       } finally {
+        if (iphoneReady) await closeLeftTabs();
         for (const process of started.reverse()) process.kill('SIGTERM');
         if (installedRunner !== undefined) await removeRunner(installedRunner);
         if (androidReady) await cleanAndroid();

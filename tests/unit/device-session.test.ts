@@ -30,6 +30,7 @@ function fakeWda(shown: string[] = []) {
       steps.push(`tap top-left of ${predicate}`);
       return Promise.resolve();
     },
+    dismissSafariBanners: () => Promise.resolve([]),
     tapAt: () => Promise.resolve(),
     typeText: () => Promise.resolve(),
     pressKey: () => Promise.resolve(),
@@ -37,6 +38,10 @@ function fakeWda(shown: string[] = []) {
     windowSize: () => Promise.resolve({ width: 400, height: 800 }),
     swipe: (from: { x: number; y: number }, to: { x: number; y: number }) => {
       steps.push(`swipe ${from.x},${from.y} -> ${to.x},${to.y}`);
+      return Promise.resolve();
+    },
+    showTab: (title: string) => {
+      steps.push(`show tab ${title}`);
       return Promise.resolve();
     },
     screenshot: () => Promise.resolve(Buffer.from('ios screen')),
@@ -48,13 +53,36 @@ function fakeWda(shown: string[] = []) {
   };
 }
 
-const page = {} as Page;
+/** A page in front, whose popups Playwright would tell. */
+const page = { on: () => page, evaluate: () => Promise.resolve('visible') } as unknown as Page;
+
+/** Safari through the debug proxy with one tab, the test's own; `others` are tabs the test opened, recorded as they close. */
+function fakeSafari(others: string[] = [], steps: string[] = []) {
+  let listed = ['first', ...others];
+  return {
+    tab: { webSocketDebuggerUrl: 'first' },
+    safari: {
+      list: () => Promise.resolve(listed.map((webSocketDebuggerUrl) => ({ webSocketDebuggerUrl }))),
+      connect: ({ webSocketDebuggerUrl: name }: { webSocketDebuggerUrl: string }) =>
+        Promise.resolve({
+          page: {
+            evaluate: () => {
+              steps.push(`close tab ${name}`);
+              listed = listed.filter((each) => each !== name);
+              return Promise.resolve();
+            },
+          } as unknown as Page,
+          release: () => Promise.resolve(),
+        }),
+    },
+  };
+}
 const file = { folder: 'WebDriverAgentRunner-Runner', label: 'device-journey' };
 
 describe('iosSession', () => {
   it('routes each native step through WebDriverAgent', async () => {
     const wda = fakeWda(['Choose File', 'Browse', 'On My iPhone']);
-    const session = iosSession({ page, wda, baseURL: 'http://mac.local:4321', file });
+    const session = iosSession({ page, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
 
     await session.nativeChoose('Green');
     await session.nativeChooseFile();
@@ -79,34 +107,74 @@ describe('iosSession', () => {
 
   it('close shuts a picker left open, then ends the WebDriverAgent session', async () => {
     const wda = fakeWda(['Cancel']);
-    await iosSession({ page, wda, baseURL: 'http://mac.local:4321', file }).close();
+    await iosSession({ page, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() }).close();
     expect(wda.steps).toEqual(['tap Cancel', 'look for Done', 'close']);
   });
 
   it('close ends the WebDriverAgent session even when closing the picker fails, and reports that failure', async () => {
     const wda = fakeWda();
     wda.tapIfShown = () => Promise.reject(new Error('WebDriverAgent went away'));
-    await expect(iosSession({ page, wda, baseURL: 'http://mac.local:4321', file }).close()).rejects.toThrow('WebDriverAgent went away');
+    await expect(iosSession({ page, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() }).close()).rejects.toThrow(
+      'WebDriverAgent went away',
+    );
     expect(wda.steps).toEqual(['close']);
   });
 
+  it('refuses input on a tab behind another before touching anything (shyden-labs/playwright-devices#158)', async () => {
+    const wda = fakeWda();
+    const behind = { url: () => '/home', evaluate: () => Promise.resolve('hidden') } as unknown as Page;
+    const session = iosSession({ page: behind, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
+    await expect(session.page.mouse.click(10, 20)).rejects.toThrow('cannot touch /home: its tab is behind another');
+    await expect(session.page.keyboard.type('a')).rejects.toThrow('cannot touch /home: its tab is behind another');
+    expect(wda.steps).toEqual([]);
+  });
+
+  it('close closes every tab the test opened, then ends the WebDriverAgent session (shyden-labs/playwright-devices#158)', async () => {
+    const wda = fakeWda();
+    await iosSession({ page, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari(['second'], wda.steps) }).close();
+    expect(wda.steps.slice(-2)).toEqual(['close tab second', 'close']);
+  });
+
+  it("clears Safari's banners once, before anything of a tap is read (shyden-labs/playwright-devices#161, shyden-labs/playwright-devices#170)", async () => {
+    const steps: string[] = [];
+    const wda = {
+      ...fakeWda(),
+      dismissSafariBanners: () => Promise.resolve(void steps.push('clear banners')).then(() => []),
+      tapAt: () => Promise.resolve(void steps.push('tap')),
+    };
+    const shownPage = {
+      evaluate: (run: () => unknown) => {
+        if (run.name === 'visibility') return Promise.resolve('visible');
+        steps.push('read page');
+        return Promise.resolve({ width: 400, height: 800, cssLeft: 0, cssTop: 0 });
+      },
+      isClosed: () => false,
+    } as unknown as Page;
+    const session = iosSession({ page: shownPage, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
+
+    await session.page.mouse.click(10, 20);
+
+    // What shows, the marker drawn, what shows once it settled (the kept map's key), the marker removed.
+    expect(steps).toEqual(['clear banners', 'read page', 'read page', 'read page', 'read page', 'tap']);
+  });
+
   it('screenshots the device through WebDriverAgent', async () => {
-    const session = iosSession({ page, wda: fakeWda(), baseURL: 'http://mac.local:4321', file });
+    const session = iosSession({ page, wda: fakeWda(), baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
     expect(await session.screenshot()).toEqual(Buffer.from('ios screen'));
   });
 
   it("describes the device's screen through WebDriverAgent, for a failure's evidence", async () => {
-    const session = iosSession({ page, wda: fakeWda(), baseURL: 'http://mac.local:4321', file });
+    const session = iosSession({ page, wda: fakeWda(), baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
     expect(await session.screenSource()).toBe('<ios screen/>');
   });
 
   it('answers no further failure evidence: WebDriverAgent keeps its own log', async () => {
-    const session = iosSession({ page, wda: fakeWda(), baseURL: 'http://mac.local:4321', file });
+    const session = iosSession({ page, wda: fakeWda(), baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
     expect(await session.moreEvidence()).toEqual([]);
   });
 
   it('gives the test a page stand-in, not the real page', () => {
-    const session = iosSession({ page, wda: fakeWda(), baseURL: 'http://mac.local:4321', file });
+    const session = iosSession({ page, wda: fakeWda(), baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
     expect(session.page).not.toBe(page);
   });
 });
@@ -181,6 +249,18 @@ describe('androidSession', () => {
     ]);
   });
 
+  // Emulator builds name the chooser's file browser differently (shyden-labs/playwright-devices#144):
+  // the v0.4.0 check on spike_pixel9_api36_play failed on both routes at `none of "Files" showed`.
+  it.each(['Media picker', 'Photos & videos'])('finds the file browser the chooser names %s, then the file', async (browser) => {
+    const device = fakeAdb([browser, 'device-journey.txt']);
+    const session = await androidSession({ page, adb: device.adb, baseURL: 'http://127.0.0.1:4321', files });
+    const before = device.kept().length;
+
+    await session.nativeChooseFile();
+
+    expect(device.kept().slice(before)).toEqual(['shell input tap 50 50', 'shell input tap 50 150']);
+  });
+
   it('routes each native step through uiautomator and adb input', async () => {
     const device = fakeAdb(['Green', 'Files', 'device-journey.txt']);
     const session = await androidSession({ page, adb: device.adb, baseURL: 'http://127.0.0.1:4321', files });
@@ -212,6 +292,38 @@ describe('androidSession', () => {
   it("gives the test a page stand-in, so taps and keys go through Android's own input", async () => {
     const session = await androidSession({ page, adb: fakeAdb().adb, baseURL: 'http://127.0.0.1:4321', files });
     expect(session.page).not.toBe(page);
+  });
+
+  it('reads the screen afresh before input on the tab in front (shyden-labs/playwright-devices#158)', async () => {
+    const device = fakeAdb();
+    const shown = {
+      on: () => undefined,
+      evaluate: () => Promise.reject(new Error('the page was asked what shows')),
+    } as unknown as Page;
+    const session = await androidSession({ page: shown, adb: device.adb, baseURL: 'http://127.0.0.1:4321', files });
+
+    // Past the check for the tab in front, the tap goes on to read the page.
+    await expect(session.page.mouse.click(10, 20)).rejects.toThrow('the page was asked what shows');
+  });
+
+  it('refuses input on a tab behind the popup it opened, before touching anything, and closes the popup at the end (shyden-labs/playwright-devices#158)', async () => {
+    const device = fakeAdb();
+    let opened: (popup: Page) => void = () => undefined;
+    const first = {
+      url: () => '/home',
+      on: (_event: string, listener: (popup: Page) => void) => {
+        opened = listener;
+      },
+    } as unknown as Page;
+    const popup = { on: () => undefined, isClosed: () => false, close: () => Promise.resolve(void device.calls.push('close popup')) };
+    const session = await androidSession({ page: first, adb: device.adb, baseURL: 'http://127.0.0.1:4321', files });
+    opened(popup as unknown as Page);
+
+    const before = device.calls.length;
+    await expect(session.page.mouse.click(10, 20)).rejects.toThrow('cannot touch /home: its tab is behind another');
+    expect(device.calls).toHaveLength(before);
+    await session.close();
+    expect(device.calls).toContain('close popup');
   });
 
   it('screenshots the phone through adb', async () => {
@@ -267,11 +379,14 @@ describe('withNamedSteps', () => {
   it("runs each native step inside a step named for it, so a slow stage's report shows which native step took the time", async () => {
     const wda = fakeWda(['Choose File', 'Browse', 'On My iPhone']);
     const named: string[] = [];
-    const session = withNamedSteps(iosSession({ page, wda, baseURL: 'http://mac.local:4321', file }), async (name, body) => {
-      named.push(`start ${name}`);
-      await body();
-      named.push(`end ${name}`);
-    });
+    const session = withNamedSteps(
+      iosSession({ page, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() }),
+      async (name, body) => {
+        named.push(`start ${name}`);
+        await body();
+        named.push(`end ${name}`);
+      },
+    );
 
     await session.nativeChoose('Green');
     await session.nativeChooseFile();
@@ -293,7 +408,7 @@ describe('withNamedSteps', () => {
 
   it('keeps the page, screenshot and close as they are', () => {
     const wda = fakeWda();
-    const session = iosSession({ page, wda, baseURL: 'http://mac.local:4321', file });
+    const session = iosSession({ page, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
     const stepped = withNamedSteps(session, (_name, body) => body());
     expect(stepped.page).toBe(session.page);
     expect(stepped.screenshot).toBe(session.screenshot);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centreOfFirstDescribed, centreOfText, rectOfResourceId } from '../../src/devices/android-screen.ts';
+import { centreOfFirstDescribed, centreOfText } from '../../src/devices/android-screen.ts';
 
 /** A trimmed `uiautomator dump` of Chrome's native <select> list. */
 const DUMP = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
@@ -54,22 +54,5 @@ describe('centreOfFirstDescribed', () => {
 
   it('answers undefined when no description starts with it', () => {
     expect(centreOfFirstDescribed(PHOTOS, 'Video taken on')).toBeUndefined();
-  });
-});
-
-describe('rectOfResourceId', () => {
-  /** Trimmed from the OnePlus CPH2653's dump with Chrome open (2026-11-20). */
-  const chrome = `<hierarchy rotation="0">
-  <node index="0" text="" resource-id="android:id/content" class="android.widget.FrameLayout" content-desc="" bounds="[0,0][1440,3168]" />
-  <node index="0" text="" resource-id="com.android.chrome:id/compositor_view_holder" class="android.widget.FrameLayout" content-desc="" bounds="[0,160][1440,3014]" />
-  <node index="0" text="" resource-id="com.android.chrome:id/control_container" class="android.widget.FrameLayout" content-desc="" bounds="[0,160][1440,360]" />
-</hierarchy>`;
-
-  it('answers the bounds of the node with that resource id, as a rectangle', () => {
-    expect(rectOfResourceId(chrome, 'com.android.chrome:id/compositor_view_holder')).toEqual({ x: 0, y: 160, width: 1440, height: 2854 });
-  });
-
-  it('answers undefined when no node has that id, never a partial match', () => {
-    expect(rectOfResourceId(chrome, 'com.android.chrome:id/compositor_view')).toBeUndefined();
   });
 });

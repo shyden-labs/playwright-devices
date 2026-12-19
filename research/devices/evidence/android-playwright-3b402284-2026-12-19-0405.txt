@@ -1,0 +1,34 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [android-playwright] › research/devices/journey.spec.ts:11:1 › a page is read, tapped, typed into and scrolled by real input (2.0m)
+
+
+  1) [android-playwright] › research/devices/journey.spec.ts:11:1 › a page is read, tapped, typed into and scrolled by real input › tap a small target far down a long page within 5 s 
+
+    Error: one tap took 10990 ms
+
+    expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 5000
+    Received:    10990
+
+      102 |     const took = Math.round(performance.now() - started);
+      103 |     await expect.soft(page.getByTestId('day-result')).toHaveText('Day 300');
+    > 104 |     expect.soft(took, `one tap took ${took} ms`).toBeLessThanOrEqual(TAP_BUDGET_MS);
+          |                                                  ^
+      105 |   });
+      106 | });
+      107 |
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:104:50
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:97:3
+
+    attachment #1: page y as each finger landed (text/plain) ───────────────────────────────────────
+    button at 22079: 0 491 1090 1691 2290 2893 3494 4091 4694 5291 5895 6500 7101 7701 8298 8902 9500 10097 10700 11302 11901 12501 13105 13704 14309 14910 15509 16106 16705 17309 17907 18507 19109 19707 20307 20907 21505
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-android-playwright/error-context.md
+
+  1 failed
+    [android-playwright] › research/devices/journey.spec.ts:11:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: android-playwright-3b402284 exit=1

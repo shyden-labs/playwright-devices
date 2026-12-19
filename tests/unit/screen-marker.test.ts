@@ -1,19 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import type { WdaClock } from '../../src/devices/wda-client.ts';
-import { MARKER_LABEL, screenPointsOf, type MarkerPage } from '../../src/devices/screen-marker.ts';
+import type { ScreenPoint, WdaClock } from '../../src/devices/wda-client.ts';
+import { MARKER_LABEL, screenMapOf, type MarkerPage } from '../../src/devices/screen-marker.ts';
 import { MARKER_CSS_SIZE, type Box } from '../../src/devices/screen-map.ts';
 
-/**
- * Where the page is scrolled, and where the marker's own client rect says it sits: by default where it was
- * drawn less the scroll, as a browser reports it; set to model a browser that reports it elsewhere.
- */
+/** The screen point at a box's centre, from one read of the screen. */
+const pointOf = (read: () => Promise<(box: Box) => ScreenPoint>, box: Box) => read().then((map) => map(box));
+
+/** Where the page is scrolled, and where the marker's own client rect says it sits. */
 interface FakeView {
   scrollX: number;
   scrollY: number;
-  markerClient?: { x: number; y: number };
+  markerClient: { x: number; y: number };
+  /** What shows: Safari's toolbar and the keyboard change it. */
+  innerHeight?: number;
 }
 
-const UNSCROLLED: FakeView = { scrollX: 0, scrollY: 0 };
+const UNSCROLLED: FakeView = { scrollX: 0, scrollY: 0, markerClient: { x: 0, y: 0 } };
 
 /** A page stand-in: runs each evaluated function against a tiny fake DOM and records what it did. */
 function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
@@ -29,11 +31,7 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
     createElement: () => {
       const el: Record<string, unknown> = {
         style: {},
-        getBoundingClientRect: () => {
-          const style = el.style as { left: string; top: string };
-          const drawn = { x: Number.parseFloat(style.left) - view.scrollX, y: Number.parseFloat(style.top) - view.scrollY };
-          return { ...(view.markerClient ?? drawn), width: MARKER_CSS_SIZE, height: MARKER_CSS_SIZE };
-        },
+        getBoundingClientRect: () => ({ ...view.markerClient, width: MARKER_CSS_SIZE, height: MARKER_CSS_SIZE }),
       };
       el.setAttribute = (name: string, value: string) => {
         el[name === 'aria-label' ? 'ariaLabel' : name] = value;
@@ -47,16 +45,20 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
     querySelectorAll: () => body.children,
   };
   return {
+    isClosed: () => false,
     evaluate: <R, A>(fn: (arg: A) => R, arg: A) => {
       const g = globalThis as Record<string, unknown>;
-      const before = { document: g.document, window: g.window };
+      const before = { document: g.document, window: g.window, visualViewport: g.visualViewport };
       g.document = document;
-      g.window = { scrollX: view.scrollX, scrollY: view.scrollY };
+      const innerHeight = view.innerHeight ?? 800;
+      g.window = { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth: 400, innerHeight };
+      g.visualViewport = { offsetLeft: 0, offsetTop: 0, width: 400, height: innerHeight, scale: 1 };
       try {
         return Promise.resolve(fn(arg));
       } finally {
         g.document = before.document;
         g.window = before.window;
+        g.visualViewport = before.visualViewport;
       }
     },
   };
@@ -77,24 +79,24 @@ function fakeClock(): WdaClock {
   };
 }
 
-describe('screenPointsOf', () => {
-  it("draws the marker on the page at the box's top left, reads it back through WebDriverAgent, removes it, and maps the box centre", async () => {
+describe('screenMapOf', () => {
+  it('draws the marker at the scroll position, reads it back through WebDriverAgent, removes it, and maps the box centre', async () => {
     const log: string[] = [];
     const reader = {
       rectOf: (label: string) => {
         log.push(`read ${label}`);
-        return Promise.resolve({ x: 16, y: 160, width: 100, height: 100 });
+        return Promise.resolve({ x: 0, y: 68, width: 100, height: 100 });
       },
     };
 
-    const point = await screenPointsOf(fakePage(log), reader)(box);
+    const point = await pointOf(screenMapOf(fakePage(log), reader), box);
 
     expect(point).toEqual({ x: 64, y: 184 });
     expect(log).toEqual([
       `drawn ${MARKER_LABEL} ${JSON.stringify({
         position: 'absolute',
-        left: '16px',
-        top: '92px',
+        left: '0px',
+        top: '0px',
         width: `${MARKER_CSS_SIZE}px`,
         height: `${MARKER_CSS_SIZE}px`,
         zIndex: '2147483647',
@@ -108,57 +110,51 @@ describe('screenPointsOf', () => {
     ]);
   });
 
-  it('draws the marker where the box is in the document, so a page scrolled under the keyboard is followed', async () => {
-    // iPhone Duo simulator, CI round 12 (run 44991089861): with the keyboard up the page was scrolled 92 px.
-    // A fixed marker was read at screen y 0 whether drawn at top 0 or at the visual viewport's top (the
-    // iPhone 18 Pro read 62 for both), so its reading ignored where it was drawn. WebDriverAgent listed the
-    // Colour label 36 px above the drop-down's centre at y 242, putting that centre at screen y ~278.
-    const log: string[] = [];
-    const reader = { rectOf: () => Promise.resolve({ x: 16, y: 257.23, width: 100, height: 100 }) };
-    const colour: Box = { x: 16, y: 257.23, width: 245, height: 42 };
-    const view = { scrollX: 3, scrollY: 92, markerClient: { x: 16, y: 257.23 } };
-
-    const point = await screenPointsOf(fakePage(log, view), reader)(colour);
-
-    expect(log[0]).toContain('"position":"absolute","left":"19px","top":"349.23px"');
-    expect(point.x).toBeCloseTo(16 + 122.5, 5);
-    expect(point.y).toBeCloseTo(257.23 + 21, 5);
-  });
-
   it('taps where the page is after typing scrolled it: a fixed marker sat 49 px off on the iPhone Air', async () => {
     // Measured 2026-11-26 (research/devices/evidence/probe-type-then-file-*): with the keyboard up Safari
     // scrolled the page by 49 px and drew a fixed marker at screen y 19, so the tap landed on the line
-    // above the file input. An absolute marker read back 68 px below its client top; here it is drawn at
-    // the file input, at the same 68 px offset.
+    // above the file input. The marker drawn at the scroll position read back at screen y 68.
     const log: string[] = [];
-    const reader = { rectOf: () => Promise.resolve({ x: 69.59375, y: 369.59375, width: 100, height: 100 }) };
-    const view = { scrollX: 0, scrollY: 49, markerClient: { x: 69.59375, y: 301.59375 } };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+    const view = { scrollX: 0, scrollY: 49, markerClient: { x: 0, y: 0 } };
     const fileInput: Box = { x: 69.59375, y: 301.59375, width: 266, height: 20 };
 
-    expect(await screenPointsOf(fakePage(log, view), reader)(fileInput)).toEqual({ x: 202.59375, y: 379.59375 });
-    expect(log[0]).toContain('"position":"absolute","left":"69.59375px","top":"350.59375px"');
+    expect(await pointOf(screenMapOf(fakePage(log, view), reader), fileInput)).toEqual({ x: 202.59375, y: 379.59375 });
+    expect(log[0]).toContain('"position":"absolute","left":"0px","top":"49px"');
   });
 
   it('maps by the client rect the marker reports, not by where it was asked to sit', async () => {
     const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
     const view = { scrollX: 30, scrollY: 200, markerClient: { x: -4, y: 12 } };
 
-    expect(await screenPointsOf(fakePage([], view), reader)(box)).toEqual({ x: 68, y: 172 });
+    expect(await pointOf(screenMapOf(fakePage([], view), reader), box)).toEqual({ x: 68, y: 172 });
   });
 
-  it('measures again on every call, so a Safari toolbar that moved after a scroll is followed', async () => {
+  it('reads the marker once while what shows is unchanged, as each read searches the whole page (shyden-labs/playwright-devices#161)', async () => {
     const log: string[] = [];
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+    const readScreenMap = screenMapOf(fakePage(log), reader);
+
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 184 });
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 184 });
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(1);
+  });
+
+  it('measures again once what shows changes, so a Safari toolbar that moved after a scroll is followed', async () => {
+    const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
     const rects = [
-      { x: 16, y: 160, width: 100, height: 100 },
-      { x: 16, y: 160, width: 100, height: 100 },
-      { x: 16, y: 112, width: 100, height: 100 },
-      { x: 16, y: 112, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+      { x: 0, y: 20, width: 100, height: 100 },
+      { x: 0, y: 20, width: 100, height: 100 },
     ];
     const reader = { rectOf: () => Promise.resolve(rects.shift() as Box) };
-    const toScreen = screenPointsOf(fakePage(log), reader);
+    const readScreenMap = screenMapOf(fakePage(log, view), reader);
 
-    expect(await toScreen(box)).toEqual({ x: 64, y: 184 });
-    expect(await toScreen(box)).toEqual({ x: 64, y: 136 });
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 184 });
+    view.innerHeight = 848;
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 136 });
   });
 
   it('waits for the page to stop moving: a read taken while the keyboard moved it is not used', async () => {
@@ -166,12 +162,12 @@ describe('screenPointsOf', () => {
     const rects = [
       { x: 0, y: 320, width: 100, height: 102 },
       { x: 0, y: 300, width: 100, height: 102 },
-      { x: 16, y: 160, width: 100, height: 100 },
-      { x: 16, y: 160, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
     ];
     const reader = { rectOf: () => Promise.resolve(rects.shift() as Box) };
 
-    expect(await screenPointsOf(fakePage([]), reader, fakeClock())(box)).toEqual({ x: 64, y: 184 });
+    expect(await pointOf(screenMapOf(fakePage([]), reader, fakeClock()), box)).toEqual({ x: 64, y: 184 });
   });
 
   it('fails at 5 s when the marker never reads the same twice, naming the last two reads, and removes it', async () => {
@@ -180,18 +176,68 @@ describe('screenPointsOf', () => {
     const reader = { rectOf: () => Promise.resolve({ x: 0, y: (y += 1), width: 100, height: 100 }) };
     const clock = fakeClock();
 
-    await expect(screenPointsOf(fakePage(log), reader, clock)(box)).rejects.toThrow(
+    await expect(pointOf(screenMapOf(fakePage(log), reader, clock), box)).rejects.toThrow(
       /^the marker did not settle within 5000 ms; last two reads: \{"x":0,"y":\d+,"width":100,"height":100\} then \{/,
     );
     expect(clock.now()).toBe(5_000);
     expect(log.at(-1)).toBe(`removed ${MARKER_LABEL}`);
   });
 
+  it("leaves the marker to a page that closed mid-read, with no 'Target closed' from removing it (shyden-labs/playwright-devices#161)", async () => {
+    // Hands-On on the iPhone: a test timed out mid-tap, Playwright closed the page, and removing the marker failed
+    // with 'Target closed' on top of the timeout.
+    const log: string[] = [];
+    const open = fakePage(log);
+    let closed = false;
+    const page: MarkerPage = {
+      evaluate: (fn, arg) =>
+        closed ? Promise.reject(new Error('Target page, context or browser has been closed')) : open.evaluate(fn, arg),
+      isClosed: () => closed,
+    };
+    const reader = { rectOf: () => ((closed = true), Promise.resolve({ x: 0, y: 68, width: 100, height: 100 })) };
+
+    expect(await pointOf(screenMapOf(page, reader), box)).toEqual({ x: 64, y: 184 });
+    expect(log.filter((entry) => entry.startsWith('removed'))).toEqual([]);
+  });
+
+  it.each([
+    [1, 'draws the marker'],
+    [2, 'reads what shows'],
+    [3, 'removes the marker'],
+  ])("says the page closed, with no 'Target closed', when it closes as call %i %s (shyden-labs/playwright-devices#161)", async (fatal) => {
+    // Real iPhone Air, 2026-12-19: one of eight tests timed out mid-tap added 'Target page, context or browser has
+    // been closed' from the read in flight, before the page itself said it was closed.
+    const open = fakePage([]);
+    let calls = 0;
+    const page: MarkerPage = {
+      evaluate: (fn, arg) =>
+        ++calls === fatal
+          ? Promise.reject(new Error('page.evaluate: Target page, context or browser has been closed'))
+          : open.evaluate(fn, arg),
+      isClosed: () => false,
+    };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+
+    await expect(pointOf(screenMapOf(page, reader), box)).rejects.toThrow(/^the page closed while a tap was being aimed$/);
+  });
+
+  it('still passes on a failure to remove the marker while the page is open', async () => {
+    const log: string[] = [];
+    const open = fakePage(log);
+    const page: MarkerPage = {
+      evaluate: (fn, arg) => (log.length > 0 ? Promise.reject(new Error('removal failed')) : open.evaluate(fn, arg)),
+      isClosed: () => false,
+    };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+
+    await expect(pointOf(screenMapOf(page, reader), box)).rejects.toThrow('removal failed');
+  });
+
   it('removes the marker even when WebDriverAgent cannot find it, and passes the failure on', async () => {
     const log: string[] = [];
     const reader = { rectOf: () => Promise.reject(new Error('no element showed')) };
 
-    await expect(screenPointsOf(fakePage(log), reader)(box)).rejects.toThrow('no element showed');
+    await expect(pointOf(screenMapOf(fakePage(log), reader), box)).rejects.toThrow('no element showed');
     expect(log.at(-1)).toBe(`removed ${MARKER_LABEL}`);
   });
 });

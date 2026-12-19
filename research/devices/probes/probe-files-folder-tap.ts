@@ -4,6 +4,7 @@
 import { writeFileSync } from 'node:fs';
 import { webkit } from '@playwright/test';
 import { iosSession } from '../../../src/devices/device-session.ts';
+import { REAL_EFFECTS } from '../../../src/devices/phone-effects.ts';
 import { startJourneyServer } from '../serve.ts';
 import { connectWda } from '../../../src/devices/wda-client.ts';
 
@@ -38,7 +39,10 @@ const browser = await webkit.connectOverCDP(process.env.IWDP_URL ?? 'http://127.
 const page = browser.contexts().flatMap((c) => c.pages())[0];
 if (page === undefined) throw new Error('Safari has no tab open');
 const wda = await connectWda({ url: wdaUrl, fetchFn: recordingFetch });
-const session = iosSession({ page, wda, baseURL: server.baseURL, file: { folder, label: 'device-journey' } });
+const safari = REAL_EFFECTS.safariTabs(process.env.IWDP_URL ?? 'http://127.0.0.1:9222');
+const [tab] = await safari.list();
+if (tab === undefined) throw new Error('the debug proxy lists no Safari tab');
+const session = iosSession({ page, tab, safari, wda, baseURL: server.baseURL, file: { folder, label: 'device-journey' } });
 try {
   await session.page.goto('/journey.html', { timeout: 120_000 });
   await session.page.getByLabel('File').tap();

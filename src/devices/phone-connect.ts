@@ -10,6 +10,7 @@ import { parse } from 'node:path';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { androidSession, iosSession, type DeviceSession, type IosDevice } from './device-session.ts';
 import type { Adb } from './finger-scroll.ts';
+import type { SafariTabs } from './ios-tabs.ts';
 import { routeOfProject, targetOfProject, type PhoneProject } from './phone-projects.ts';
 
 /** The files the native pickers offer: absolute paths on this Mac. */
@@ -28,6 +29,8 @@ export interface AndroidPhone {
 /** Everything the connection does outside this process. */
 export interface ConnectEffects {
   webkitOverCDP(url: string): Promise<Browser>;
+  /** Safari's tabs as the debug proxy at `url` lists them, each driven by a connection of its own. */
+  safariTabs(url: string): SafariTabs;
   chromiumOverCDP(url: string): Promise<Browser>;
   androidDevices(): Promise<AndroidPhone[]>;
   connectWda(url: string): Promise<IosDevice>;
@@ -47,6 +50,8 @@ export interface ConnectEffects {
   appendLine(file: string, line: string): Promise<void>;
   /** Answers what removes the screen dumps' folder when the run ends. */
   dumpCacheRemover(adb: Adb): Promise<() => Promise<void>>;
+  /** Whether something on this Mac accepts a connection at 127.0.0.1:`port`, where adb reverse sends the phone. */
+  answersOnLoopback(port: number): Promise<boolean>;
 }
 
 export interface Connection {
@@ -67,7 +72,7 @@ function required(env: NodeJS.ProcessEnv, name: string, target: string): string 
   return value;
 }
 
-/** Safari's one tab: Playwright cannot open another over ios_webkit_debug_proxy. */
+/** Safari's one tab at the start of a test: a tab an earlier test left open would be touched in its place. */
 async function onlyTab(browser: Browser): Promise<Page> {
   const pages = browser.contexts().flatMap((context) => context.pages());
   const [tab] = pages;
@@ -91,13 +96,20 @@ async function connectIphone(env: NodeJS.ProcessEnv, baseURL: string, files: Pho
   const simulator = env.IOS_SIMULATOR === '1';
   if (simulator) await effects.copyToSimulator(udid, runnerId, files.document);
   else await effects.copyToIphone(udid, runnerId, files.document);
-  const browser = await effects.webkitOverCDP(env.IWDP_URL ?? DEFAULTS.IWDP_URL);
+  const proxy = env.IWDP_URL ?? DEFAULTS.IWDP_URL;
+  const browser = await effects.webkitOverCDP(proxy);
   const page = await onlyTab(browser);
+  const safari = effects.safariTabs(proxy);
+  const [tab] = await safari.list();
+  if (tab === undefined) throw new Error(`the debug proxy at ${proxy} lists no Safari tab`);
   const wda = await effects.connectWda(env.WDA_URL ?? DEFAULTS.WDA_URL);
   const file = { folder: env.IOS_FILE_FOLDER ?? DEFAULTS.IOS_FILE_FOLDER, label: parse(files.document).name };
   // On a real iPhone, `start` uninstalls the runner and its Documents with it; a simulator's copy is removed here (shyden-labs/playwright-devices#73).
   const removeDocument = simulator ? () => effects.removeFromSimulator(udid, runnerId, files.document) : () => Promise.resolve();
-  return { session: iosSession({ page, wda, baseURL, file }), disconnect: () => thenAlways(() => browser.close(), removeDocument) };
+  return {
+    session: iosSession({ page, tab, safari, wda, baseURL, file }),
+    disconnect: () => thenAlways(() => browser.close(), removeDocument),
+  };
 }
 
 /** Lists each staged file in the cleanup list `start` names, if it named one (shyden-labs/playwright-devices#73). */
@@ -106,8 +118,59 @@ function cleanupRecorder(env: NodeJS.ProcessEnv, effects: ConnectEffects): (path
   return list === undefined || list === '' ? () => Promise.resolve() : (path) => effects.appendLine(list, path);
 }
 
+/**
+ * Chrome on Android refuses a page from the Mac's LAN address (net::ERR_LOCAL_NETWORK_PERMISSION_MISSING): only a
+ * secure context may ask for local network access, and every DevTools grant is refused for the LAN origin, measured
+ * on Chrome 159 (shyden-labs/playwright-devices#169). So the Android routes open the project's pages at
+ * `http://localhost:<port>` through `adb reverse`, the standard way a phone reaches a dev server on the computer,
+ * which also makes the page a secure context. adb reverse reaches this Mac's loopback, so a server listening only
+ * on the LAN address is refused by name first. `remove` takes the reverse away at disconnect.
+ */
+function portOf(url: URL): string {
+  if (url.port !== '') return url.port;
+  return url.protocol === 'https:' ? '443' : '80';
+}
+
+/**
+ * Whether `hostname` is a private IPv4 address (10/8, 172.16/12, 192.168/16, 169.254/16), the LAN addresses Chrome's
+ * local network check guards. Any other base URL, such as a made-up origin a project serves through page.route, is
+ * left as it is (shyden-labs/playwright-devices#169).
+ */
+function isPrivateLan(hostname: string): boolean {
+  const octets = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(hostname);
+  if (octets === null) return false;
+  const [a, b] = [Number(octets[1]), Number(octets[2])];
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+/** Refuses, before anything touches the phone, a project server on the LAN that adb reverse cannot reach on this Mac. */
+async function requireLoopbackServer(baseURL: string, effects: ConnectEffects): Promise<void> {
+  if (!isPrivateLan(new URL(baseURL).hostname)) return;
+  const port = portOf(new URL(baseURL));
+  if (!(await effects.answersOnLoopback(Number(port)))) {
+    throw new Error(
+      `the project's server does not answer on localhost:${port} on this Mac, where adb reverse sends the phone: listen on every address (0.0.0.0), not only the LAN address`,
+    );
+  }
+}
+
+async function reverseToLocalhost(adb: Adb, baseURL: string): Promise<{ baseURL: string; remove: () => Promise<void> }> {
+  const url = new URL(baseURL);
+  if (!isPrivateLan(url.hostname)) return { baseURL, remove: () => Promise.resolve() };
+  const port = portOf(url);
+  await adb(['reverse', `tcp:${port}`, `tcp:${port}`]);
+  url.hostname = 'localhost';
+  return {
+    baseURL: url.href,
+    remove: async () => {
+      await adb(['reverse', '--remove', `tcp:${port}`]);
+    },
+  };
+}
+
 async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files: PhoneFiles, effects: ConnectEffects): Promise<Connection> {
   const adb = effects.adbFor(required(env, 'ANDROID_SERIAL', 'android'));
+  await requireLoopbackServer(baseURL, effects);
   const port = Number(env.ANDROID_CDP_PORT ?? DEFAULTS.ANDROID_CDP_PORT);
   const removeDumpCache = await effects.dumpCacheRemover(adb);
   const chrome = await effects.startChrome(adb, port);
@@ -115,8 +178,9 @@ async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files:
   const [context] = browser.contexts();
   if (context === undefined) throw new Error('Chrome on the phone offered no browser context');
   const page = await context.newPage();
+  const local = await reverseToLocalhost(adb, baseURL);
   return {
-    session: await androidSession({ page, adb, baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
+    session: await androidSession({ page, adb, baseURL: local.baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
     disconnect: () =>
       thenAlways(
         () =>
@@ -127,7 +191,7 @@ async function connectAndroidCdp(env: NodeJS.ProcessEnv, baseURL: string, files:
             },
             () => chrome.stop(),
           ),
-        removeDumpCache,
+        () => thenAlways(local.remove, removeDumpCache),
       ),
   };
 }
@@ -140,14 +204,16 @@ async function connectAndroidPlaywright(
 ): Promise<Connection> {
   const serial = required(env, 'ANDROID_SERIAL', 'android');
   const adb = effects.adbFor(serial);
+  await requireLoopbackServer(baseURL, effects);
   const removeDumpCache = await effects.dumpCacheRemover(adb);
   await effects.requireChromeDebugApp(adb);
   const device = (await effects.androidDevices()).find((found) => found.serial() === serial);
   if (device === undefined) throw new Error(`Playwright lists no Android device ${serial}`);
   const context = await device.launchBrowser();
   const page = await context.newPage();
+  const local = await reverseToLocalhost(adb, baseURL);
   return {
-    session: await androidSession({ page, adb, baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
+    session: await androidSession({ page, adb, baseURL: local.baseURL, files, recordStaged: cleanupRecorder(env, effects) }),
     disconnect: () =>
       thenAlways(
         async () => {
@@ -157,7 +223,11 @@ async function connectAndroidPlaywright(
         () =>
           thenAlways(
             () => effects.stopChromeAfterPlaywright(adb),
-            () => thenAlways(() => effects.removePlaywrightDriver(adb), removeDumpCache),
+            () =>
+              thenAlways(
+                () => effects.removePlaywrightDriver(adb),
+                () => thenAlways(local.remove, removeDumpCache),
+              ),
           ),
       ),
   };

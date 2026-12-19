@@ -47,6 +47,21 @@ const NATIVE_CEILING_MS = 60_000;
  */
 const ELEMENT_CEILING_MS = 5_000;
 
+/** How much of a drag's end the finger crawls, to stop the page where it lifts. */
+const CRAWL_POINTS = 10;
+
+/** The point `points` before `to` on the way there from `from`; `from` itself on a shorter way. */
+function shortOf(from: ScreenPoint, to: ScreenPoint, points: number): ScreenPoint {
+  const part = Math.max(0, 1 - points / Math.hypot(to.x - from.x, to.y - from.y));
+  return { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part };
+}
+
+/** How many levels of the screen WebDriverAgent reads for a finger's gesture, which needs no element; 3 was hardly faster. */
+const GESTURE_DEPTH = 10;
+
+/** WebDriverAgent's own default, put back after each gesture. */
+const FULL_DEPTH = 50;
+
 /** A point on the screen, in WebDriverAgent's points. */
 export interface ScreenPoint {
   x: number;
@@ -71,8 +86,12 @@ const VIEW_CHANGING = 'is not present in the current view anymore';
 /** W3C's key for an element reference; WebDriverAgent also sends the older `ELEMENT`. */
 const W3C_ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 
-/** How long a swipe's finger takes to travel, in seconds. */
-const SWIPE_SECONDS = 0.3;
+/** One element as WebDriverAgent lists it: its id, under either key, and its rectangle when asked for. */
+interface Listed {
+  [W3C_ELEMENT]?: string;
+  ELEMENT?: string;
+  rect?: ScreenRect;
+}
 
 /** One finger's W3C pointer actions. */
 function finger(actions: object[]) {
@@ -94,6 +113,21 @@ const IPHONE_KEYS = new Map([
   ['Space', ' '],
   [' ', ' '],
 ]);
+
+/** Safari's own dismiss buttons for its banners over a page, each its "Not Now" (shyden-labs/playwright-devices#170). */
+const SAFARI_BANNER_DISMISS_IDS = ['DismissAutoDarkModeBannerButton'];
+
+/** The tabs in Safari's tab overview (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158). */
+const TAB_ITEMS = 'name BEGINSWITH "TabOverviewItemView"';
+
+/**
+ * The address alone, all a scroll leaves of Safari's toolbar: no tab button (real iPhone Air, 2026-12-19,
+ * shyden-labs/playwright-devices#158). In the full toolbar the same name is a text field, which a tap would edit.
+ */
+const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
+
+/** The Done button of the keyboard's own toolbar, which covers Safari's (same phone and day); never a page's own Done. */
+const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
 
 export async function connectWda({ url, fetchFn = fetch, clock = realClock, requestCeilingMs = REQUEST_CEILING_MS }: WdaOptions) {
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
@@ -137,27 +171,69 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
 
   const created = (await call('POST', '/session', { capabilities: {} })) as { sessionId: string };
   const base = `/session/${created.sessionId}`;
+  // XCTest waits after each input for the app to go idle: a 0.3 s finger drag returned after 2.8 s on a plain page
+  // and 16 s on Hands-On's calendar, 1.06 s with both waits off (real iPhone Air, 2026-12-18,
+  // shyden-labs/playwright-devices#161). Appium XCUITest's documented settings; a moving page is waited for by
+  // the tap's own settling step instead.
+  const set = (settings: object) => call('POST', `${base}/appium/settings`, { settings });
+  await set({ waitForIdleTimeout: 0, animationCoolOffTimeout: 0 });
 
   /**
-   * The ids of the elements WebDriverAgent finds, none when nothing matches.
+   * The elements WebDriverAgent finds, as it lists them, none when nothing matches.
    * Right after a tap changes the view, WebDriverAgent can refuse a look
    * because its view still holds the element just tapped (measured on the iPad
    * simulator, 2026-11-20, after Browse): that is nothing listed yet, so the
    * caller's wait goes on. Every other refusal fails.
    */
-  async function find(using: string, value: string): Promise<string[]> {
-    let found: Record<string, string>[];
+  async function look(using: string, value: string): Promise<Listed[]> {
     try {
-      found = (await call('POST', `${base}/elements`, { using, value })) as Record<string, string>[];
+      return (await call('POST', `${base}/elements`, { using, value })) as Listed[];
     } catch (error) {
       if (error instanceof Error && error.message.includes(VIEW_CHANGING)) return [];
       throw error;
     }
-    return found.map((element) => {
+  }
+
+  /** The ids of the elements WebDriverAgent finds, none when nothing matches. */
+  async function find(using: string, value: string): Promise<string[]> {
+    return (await look(using, value)).map((element) => {
       const id = element[W3C_ELEMENT] ?? element.ELEMENT;
       if (id === undefined) throw new Error(`WebDriverAgent listed an element with no id: ${JSON.stringify(element)}`);
       return id;
     });
+  }
+
+  /** Taps the first element found; false when there is none, or it left the screen before the tap. */
+  async function tapFirst(using: string, value: string): Promise<boolean> {
+    const [id] = await find(using, value);
+    if (id === undefined) return false;
+    try {
+      await call('POST', `${base}/element/${encodeURIComponent(id)}/click`, {});
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes(VIEW_CHANGING)) return false;
+      throw error;
+    }
+  }
+
+  /** Taps what hides Safari's tab button, if it is there, and waits until it has gone: a second tap would hit what it uncovers. */
+  async function tapAway(using: string, value: string, what: string): Promise<boolean> {
+    if (!(await tapFirst(using, value))) return false;
+    const gone = async (): Promise<boolean> => (await find(using, value)).length === 0;
+    await waitFor(gone, NATIVE_CEILING_MS, `${what} was still there ${NATIVE_CEILING_MS} ms after its tap`);
+    return true;
+  }
+
+  /** Opens Safari's tab overview by its tab button, first bringing the button back from a keyboard over it or a scroll. */
+  async function openTabOverview(): Promise<void> {
+    const opened = async (): Promise<boolean> => {
+      // The keyboard first: right after typing, the tab button is listed under its toolbar, which took the tap.
+      if (await tapAway('class chain', KEYBOARD_DONE, "the keyboard's Done button")) return false;
+      if (await tapFirst('accessibility id', 'TabOverviewButton')) return true;
+      await tapAway('predicate string', SMALL_ADDRESS, "Safari's small address");
+      return false;
+    };
+    await waitFor(opened, NATIVE_CEILING_MS, `Safari's tab button (TabOverviewButton) did not show within ${NATIVE_CEILING_MS} ms`);
   }
 
   async function keyboardShown(): Promise<boolean> {
@@ -173,16 +249,36 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     return undefined;
   }
 
-  async function tapAt(point: ScreenPoint): Promise<void> {
-    await call(
-      'POST',
-      `${base}/actions`,
-      finger([
+  /**
+   * One finger's movements, with WebDriverAgent looking only a few levels into the screen while it makes them: it
+   * looks before every gesture, which took most of a tap's 1.18 s and a drag's 2.4 s, against 0.40 s and 0.77 s (real
+   * iPhone Air, 2026-12-19, shyden-labs/playwright-devices#161). Set for the gesture alone, as finding Safari's own
+   * buttons needs the full depth.
+   */
+  async function gesture(steps: object[], { coolOff } = { coolOff: false }): Promise<void> {
+    await set({ snapshotMaxDepth: GESTURE_DEPTH, ...(coolOff ? { animationCoolOffTimeout: 2 } : {}) });
+    try {
+      await call('POST', `${base}/actions`, finger(steps));
+    } finally {
+      await set({ snapshotMaxDepth: FULL_DEPTH, ...(coolOff ? { animationCoolOffTimeout: 0 } : {}) });
+    }
+  }
+
+  /**
+   * One real tap. After one that raises the keyboard, WebDriverAgent waits for the app to go idle, at most its
+   * default 2 s: the first text after it started went out while the keyboard was still warming up, and its last
+   * letter was lost in 3 of 12 starts, 0 of 12 with the wait (real iPhone Air, 2026-12-19,
+   * shyden-labs/playwright-devices#187). It waits after a touch alone, never before keys, so the tap carries it.
+   */
+  async function tapAt(point: ScreenPoint, { raisesKeyboard } = { raisesKeyboard: false }): Promise<void> {
+    await gesture(
+      [
         { type: 'pointerMove', duration: 0, ...at(point) },
         { type: 'pointerDown', button: 0 },
         { type: 'pause', duration: 50 },
         { type: 'pointerUp', button: 0 },
-      ]),
+      ],
+      { coolOff: raisesKeyboard },
     );
   }
 
@@ -240,17 +336,26 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
 
     /** The screen rectangle, in points, of the element with this accessibility id, once it is listed. */
     async rectOf(accessibilityId: string): Promise<ScreenRect> {
-      let id: string | undefined;
+      let element: Listed | undefined;
       const listed = async (): Promise<boolean> => {
-        [id] = await find('accessibility id', accessibilityId);
-        return id !== undefined;
+        [element] = await look('accessibility id', accessibilityId);
+        return element !== undefined;
       };
-      await waitFor(
-        listed,
-        ELEMENT_CEILING_MS,
-        `no element with accessibility id "${accessibilityId}" showed within ${ELEMENT_CEILING_MS} ms`,
-      );
-      return (await call('GET', `${base}/element/${encodeURIComponent(id as string)}/rect`)) as ScreenRect;
+      // The rectangle comes with the look: asked for afterwards, it took 0.2 s more each time (real iPhone Air,
+      // 2026-12-19, shyden-labs/playwright-devices#161). Not for every look: one can list a whole grid of photos.
+      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'rect' });
+      try {
+        await waitFor(
+          listed,
+          ELEMENT_CEILING_MS,
+          `no element with accessibility id "${accessibilityId}" showed within ${ELEMENT_CEILING_MS} ms`,
+        );
+      } finally {
+        await set({ shouldUseCompactResponses: true });
+      }
+      const { rect } = element as Listed;
+      if (rect === undefined) throw new Error(`WebDriverAgent listed "${accessibilityId}" with no rectangle: ${JSON.stringify(element)}`);
+      return rect;
     },
 
     /** The screen's size, in points. */
@@ -262,20 +367,22 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     tapAt,
 
     /**
-     * One real finger dragged from `from` to `to`, through WebDriverAgent's drag endpoint: after the iPad
-     * photo picker closed, W3C /actions went unanswered for 30 s while this answered in 1.8 to 3.3 s and the
-     * page scrolled (iPad Pro 13 and iPad mini simulators, run 44974365844, 2026-11-22).
+     * One real finger dragged from `from` to `to`; with `hold` it crawls the last ten points, so the page stops where
+     * it lifts. Keeping the finger still there did not: the page coasted on for 1.9 s, and Safari answers nothing
+     * while it does (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#161).
      */
-    async swipe(from: ScreenPoint, to: ScreenPoint): Promise<void> {
-      const start = at(from);
-      const end = at(to);
-      await call('POST', `${base}/wda/dragfromtoforduration`, {
-        fromX: start.x,
-        fromY: start.y,
-        toX: end.x,
-        toY: end.y,
-        duration: SWIPE_SECONDS,
-      });
+    async swipe(from: ScreenPoint, to: ScreenPoint, { hold }: { hold: boolean } = { hold: false }): Promise<void> {
+      await gesture([
+        { type: 'pointerMove', duration: 0, ...at(from) },
+        { type: 'pointerDown', button: 0 },
+        ...(hold
+          ? [
+              { type: 'pointerMove', duration: 200, ...at(shortOf(from, to, CRAWL_POINTS)) },
+              { type: 'pointerMove', duration: 100, ...at(to) },
+            ]
+          : [{ type: 'pointerMove', duration: 300, ...at(to) }]),
+        { type: 'pointerUp', button: 0 },
+      ]);
     },
 
     /**
@@ -355,6 +462,51 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     async waitGone(predicate: string): Promise<void> {
       const gone = async (): Promise<boolean> => (await find('predicate string', predicate)).length === 0;
       await waitFor(gone, NATIVE_CEILING_MS, `${predicate} was still on the screen after ${NATIVE_CEILING_MS} ms`);
+    },
+
+    /**
+     * Looks once, without waiting, for each Safari banner's dismiss button by Safari's own accessibility id (never a
+     * label, which a page could share) and taps it, as Appium's autoDismissAlerts does; answers the ids dismissed.
+     * Safari slid its adaptive dark mode banner in about 4 s after a page loaded, on every load until answered, and a
+     * tap or keyboard caught by it failed (real iPhone Air, 2026-12-18, shyden-labs/playwright-devices#170).
+     */
+    async dismissSafariBanners(): Promise<string[]> {
+      const dismissed: string[] = [];
+      for (const id of SAFARI_BANNER_DISMISS_IDS) {
+        const [element] = await find('accessibility id', id);
+        if (element === undefined) continue;
+        await call('POST', `${base}/element/${encodeURIComponent(element)}/click`, {});
+        dismissed.push(id);
+      }
+      return dismissed;
+    },
+
+    /**
+     * Brings a tab to the front as a person does: Safari's tab button, then the tab in its overview
+     * (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158). Safari labels a tab with its page's title,
+     * which two tabs can share and a page can lack, so the tabs of that title are tried first, then the others,
+     * until `isFront` says the page shows.
+     */
+    async showTab(title: string, isFront: () => Promise<boolean>): Promise<void> {
+      if (await isFront()) return;
+      const titled = `${TAB_ITEMS} AND label == ${JSON.stringify(title)}`;
+      const tryTab = async (n: number): Promise<void> => {
+        await openTabOverview();
+        let all: string[] = [];
+        const listed = async (): Promise<boolean> => {
+          all = await find('predicate string', TAB_ITEMS);
+          return all.length > 0;
+        };
+        await waitFor(listed, NATIVE_CEILING_MS, `Safari's tab overview did not show within ${NATIVE_CEILING_MS} ms`);
+        const first = await find('predicate string', titled);
+        const tab = [...first, ...all.filter((id) => !first.includes(id))][n];
+        if (tab === undefined) throw new Error(`none of Safari's ${all.length} tabs was the page titled ${JSON.stringify(title)}`);
+        await call('POST', `${base}/element/${encodeURIComponent(tab)}/click`, {});
+        const overviewGone = async (): Promise<boolean> => (await find('predicate string', TAB_ITEMS)).length === 0;
+        await waitFor(overviewGone, NATIVE_CEILING_MS, `Safari's tab overview was still open after ${NATIVE_CEILING_MS} ms`);
+        if (!(await isFront())) await tryTab(n + 1);
+      };
+      await tryTab(0);
     },
 
     /** Looks once, without waiting, and taps the first of `labels` listed; answers it, or undefined when none showed. */
