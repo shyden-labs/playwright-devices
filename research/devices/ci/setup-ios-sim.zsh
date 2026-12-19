@@ -13,40 +13,53 @@ derived=$wda/derived-sim
 # The version measured on the laptop (docs/research/2026-11-playwright-on-devices.md).
 wda_version=14.1.1
 
-mkdir -p $wda
-(cd $wda && npm pack appium-webdriveragent@$wda_version --silent >/dev/null && tar -xzf appium-webdriveragent-$wda_version.tgz && mv package src)
-# The run script copies the journey's file into this bundle id's container.
-sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = com.facebook.WebDriverAgentRunner;/PRODUCT_BUNDLE_IDENTIFIER = uk.co.shyden.WebDriverAgentRunner;/' \
-  $wda/src/WebDriverAgent.xcodeproj/project.pbxproj
-grep -q 'uk.co.shyden.WebDriverAgentRunner;' $wda/src/WebDriverAgent.xcodeproj/project.pbxproj
+# The built runner, if there is one: devices-sim.yml restores it from a cache, as the same build took 4 to 13 minutes of
+# every job (shyden-labs/playwright-devices#38).
+find_runner() { runner=($derived/Build/Products/*-iphonesimulator/WebDriverAgentRunner-Runner.app(N)); }
 
-# Memory and disk every 30 s while the build runs: the setup was cancelled with no output twice
-# (shyden-labs/playwright-devices#46), and these lines are the last evidence before a cancel.
-( while :; do print "resources: $(memory_pressure -Q | tail -1); $(df -h / | awk 'NR==2 {print $4 " free on /"}')"; sleep 30; done ) &
-monitor=$!
-trap 'kill $monitor 2>/dev/null' EXIT
+build_wda() {
+  mkdir -p $wda
+  (cd $wda && npm pack appium-webdriveragent@$wda_version --silent >/dev/null && tar -xzf appium-webdriveragent-$wda_version.tgz && mv package src)
+  # The run script copies the journey's file into this bundle id's container.
+  sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = com.facebook.WebDriverAgentRunner;/PRODUCT_BUNDLE_IDENTIFIER = uk.co.shyden.WebDriverAgentRunner;/' \
+    $wda/src/WebDriverAgent.xcodeproj/project.pbxproj
+  grep -q 'uk.co.shyden.WebDriverAgentRunner;' $wda/src/WebDriverAgent.xcodeproj/project.pbxproj
 
-# Ad-hoc signed: unsigned, the runner is refused at launch with "Application failed preflight checks"
-# (measured 2026-11-18, Xcode 27.2).
-xcodebuild build-for-testing -quiet -project $wda/src/WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner \
-  -destination id=$udid -derivedDataPath $derived \
-  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+  # Memory and disk every 30 s while the build runs: the setup was cancelled with no output twice
+  # (shyden-labs/playwright-devices#46), and these lines are the last evidence before a cancel.
+  ( while :; do print "resources: $(memory_pressure -Q | tail -1); $(df -h / | awk 'NR==2 {print $4 " free on /"}')"; sleep 30; done ) &
+  monitor=$!
+  trap 'kill $monitor 2>/dev/null' EXIT
 
-# Safari's Files picker lists an app's Documents only when the app declares file sharing; Xcode
-# generates the Info.plist, so the keys go into the built app, which is signed again (2026-11-19, run 6-7).
-runner=($derived/Build/Products/*-iphonesimulator/WebDriverAgentRunner-Runner.app(N))
-[[ -n ${runner[1]:-} ]] || { print -u2 "no WebDriverAgentRunner-Runner.app under $derived"; exit 1; }
-runner=${runner[1]}
-entitlements=$(mktemp)
-# A runner built without entitlements has none to read; codesign then fails and the file stays empty.
-if ! codesign -d --entitlements - --xml $runner >$entitlements 2>/dev/null; then : >$entitlements; fi
-/usr/libexec/PlistBuddy -c 'Add :UIFileSharingEnabled bool true' -c 'Add :LSSupportsOpeningDocumentsInPlace bool true' $runner/Info.plist
-if [[ -s $entitlements ]]; then
-  codesign -f -s - --entitlements $entitlements --preserve-metadata=identifier,flags $runner
+  # Ad-hoc signed: unsigned, the runner is refused at launch with "Application failed preflight checks"
+  # (measured 2026-11-18, Xcode 27.2).
+  xcodebuild build-for-testing -quiet -project $wda/src/WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner \
+    -destination id=$udid -derivedDataPath $derived \
+    CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+
+  # Safari's Files picker lists an app's Documents only when the app declares file sharing; Xcode
+  # generates the Info.plist, so the keys go into the built app, which is signed again (2026-11-19, run 6-7).
+  find_runner
+  [[ -n ${runner[1]:-} ]] || { print -u2 "no WebDriverAgentRunner-Runner.app under $derived"; exit 1; }
+  local app=${runner[1]}
+  local entitlements=$(mktemp)
+  # A runner built without entitlements has none to read; codesign then fails and the file stays empty.
+  if ! codesign -d --entitlements - --xml $app >$entitlements 2>/dev/null; then : >$entitlements; fi
+  /usr/libexec/PlistBuddy -c 'Add :UIFileSharingEnabled bool true' -c 'Add :LSSupportsOpeningDocumentsInPlace bool true' $app/Info.plist
+  if [[ -s $entitlements ]]; then
+    codesign -f -s - --entitlements $entitlements --preserve-metadata=identifier,flags $app
+  else
+    codesign -f -s - --preserve-metadata=identifier,flags $app
+  fi
+}
+
+find_runner
+if [[ -n ${runner[1]:-} ]]; then
+  print "setup-ios-sim: WebDriverAgent $wda_version restored from the cache"
 else
-  codesign -f -s - --preserve-metadata=identifier,flags $runner
+  build_wda
 fi
-codesign -v --strict $runner
+codesign -v --strict ${runner[1]}
 
 # The run script refuses to start ios_webkit_debug_proxy unless the pf rule that keeps its ports to
 # this machine is installed as on the laptop: the rule file, loaded by its launchd job

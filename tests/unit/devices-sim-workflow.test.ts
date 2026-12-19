@@ -78,3 +78,37 @@ describe('devices-sim.yml triggers', () => {
     ]);
   });
 });
+
+describe('devices-sim.yml WebDriverAgent build', () => {
+  // Rounds 47541555359 to 50498992788: 4 to 13 minutes a job to build the same WebDriverAgent, and one job cancelled at
+  // its 40-minute limit with its journey passed (shyden-labs/playwright-devices#38).
+  const steps = stepsOf(workflow);
+  const at = (text: string) => steps.findIndex((step) => step.includes(text));
+  const FOLDERS = ['~/Library/Caches/playwright-devices/wda-sim/src', '~/Library/Caches/playwright-devices/wda-sim/derived-sim'];
+
+  it('restores the build before setting the simulator up, and saves a new one straight after, whatever the journey does', () => {
+    expect(at('actions/cache/restore@')).toBeGreaterThan(-1);
+    expect(at('actions/cache/restore@')).toBeLessThan(at('zsh research/devices/ci/setup-ios-sim.zsh'));
+    expect(at('actions/cache/save@')).toBeGreaterThan(at('zsh research/devices/ci/setup-ios-sim.zsh'));
+    expect(at('actions/cache/save@')).toBeLessThan(at('run-journey.zsh'));
+    expect(steps[at('actions/cache/save@')]).toContain("if: steps.wda-cache.outputs.cache-hit != 'true'");
+  });
+
+  it.each(['actions/cache/restore@', 'actions/cache/save@'])('%s holds the build alone, never a round’s logs', (action) => {
+    const step = steps[at(action)] ?? '';
+    const paths = /path: \|\n((?: {12}.+\n)+)/.exec(step)?.[1]?.trim().split(/\n\s+/);
+    expect(paths).toEqual(FOLDERS);
+  });
+
+  it('names the Xcode, and the script that pins the version and signs it, in the key', () => {
+    expect(steps[at('actions/cache/restore@')]).toContain(
+      "key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}",
+    );
+  });
+
+  it('builds nothing when the build was restored', () => {
+    const script = readFileSync('research/devices/ci/setup-ios-sim.zsh', 'utf8');
+    expect(script).toMatch(/^if \[\[ -n \$\{runner\[1\]:-\} \]\]; then\n {2}print "[^"]*restored[^"]*"\nelse\n {2}build_wda\nfi$/m);
+    expect(script.indexOf('xcodebuild build-for-testing')).toBeLessThan(script.indexOf('build_wda\nfi'));
+  });
+});

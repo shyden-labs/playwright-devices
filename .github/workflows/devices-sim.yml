@@ -45,7 +45,7 @@ jobs:
         with:
           node-version: ${{ steps.node.outputs.version }}
           cache: 'npm'
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: sudo xcode-select -s /Applications/Xcode_27.2.app
       - run: brew install ios-webkit-debug-proxy
       # A boot takes 1.5-3.6 min; run 45054025779's iPad Pro took 9.1 min and the job was then cancelled
@@ -62,7 +62,7 @@ jobs:
               const found = (devices[process.env.RUNTIME] ?? []).find((d) => d.name === process.env.DEVICE);
               if (!found) {
                 const where = Object.entries(devices).filter(([, list]) => list.some((d) => d.name === process.env.DEVICE)).map(([k]) => k);
-                console.error(`no ${process.env.DEVICE} on ${process.env.RUNTIME}; it is on: ${where.join(", ") || "no runtime"}`);
+                console.error("no " + process.env.DEVICE + " on " + process.env.RUNTIME + "; it is on: " + (where.join(", ") || "no runtime"));
                 process.exit(1);
               }
               console.log(found.udid);
@@ -75,12 +75,28 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           kill $monitor
+      # The same WebDriverAgent took 4 to 13 minutes of every job to build (shyden-labs/playwright-devices#38).
+      - id: wda-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/playwright-devices/wda-sim/src
+            ~/Library/Caches/playwright-devices/wda-sim/derived-sim
+          key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}
       # shyden-labs/playwright-devices#46: cancelled twice with no output; the probes below then ran on a device
       # that was never set up. They run only after this step succeeded.
       - id: setup
         env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: zsh research/devices/ci/setup-ios-sim.zsh "$UDID"
+      # Saved here, not at the job's end: the cache action saves only a job that passed.
+      - if: steps.wda-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/playwright-devices/wda-sim/src
+            ~/Library/Caches/playwright-devices/wda-sim/derived-sim
+          key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}
       - env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
@@ -131,7 +147,7 @@ jobs:
         with:
           node-version: ${{ steps.node.outputs.version }}
           cache: 'npm'
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: sudo apt-get install -y zsh
       # The emulator needs KVM (android-emulator-runner's README).
       - run: |
