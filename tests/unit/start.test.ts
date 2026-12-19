@@ -335,7 +335,15 @@ describe('start iphone', () => {
     // request ceiling gave up first; at 07:29 and 07:37 the same session took 2.5 s and 1.4 s.
     const fake = fakeSpawner({});
     await start(options({}, fake.signal), fake.spawner);
-    expect([...fake.ceilings]).toEqual([[SAFARI_SESSION, 20_000]]);
+    expect(fake.ceilings.get(SAFARI_SESSION)).toBe(20_000);
+  });
+
+  it('gives every other answer about the old tabs 20 s too, as a long page makes each slow (shyden-labs/playwright-devices#201)', async () => {
+    // Real iPhone Air, 2026-12-19: with a page of 1,500 lines left open, one lookup took about 1.7 s of snapshots
+    // alone, and the 2 s request ceiling gave up on a menu that was showing.
+    const fake = fakeSpawner({});
+    await start(options({}, fake.signal), fake.spawner);
+    expect([...fake.ceilings]).toEqual(CLOSE_TABS_WITH_ONE_OPEN.map((call) => [call, 20_000]));
   });
 
   it('fails naming it when Safari shows no tab button, and stops everything', async () => {
