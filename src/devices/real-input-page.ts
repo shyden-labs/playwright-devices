@@ -12,6 +12,7 @@ import type { JSHandle, Locator, Page } from '@playwright/test';
 import type { Box } from './screen-map.ts';
 import type { ScreenPoint, WdaClock } from './wda-client.ts';
 import { realClock } from './clock.ts';
+import { fingerMouse, type PagePoint } from './finger-mouse.ts';
 
 /** The real input this stand-in sends. */
 export interface RealInput {
@@ -424,7 +425,29 @@ export function realInputPage(
     await tapPoint(x, y);
   }
 
-  const mouse = new Proxy({}, { get: (_target, prop) => (prop === 'click' ? action(click) : refuse(`mouse.${String(prop)}`)) });
+  /** One real finger drag between two points of what shows; one outside it cannot be touched, so it fails naming it. */
+  async function dragPoints(from: PagePoint, to: PagePoint): Promise<void> {
+    const { width, height } = await page.evaluate(readView);
+    const outside = [from, to].find(({ x, y }) => x < 0 || y < 0 || x > width || y > height);
+    if (outside !== undefined) {
+      throw new Error(
+        `cannot drag through page point (${outside.x}, ${outside.y}): outside what shows (x 0 to ${width}, y 0 to ${height})`,
+      );
+    }
+    const toScreen = await readScreenMap();
+    await input.swipe(toScreen(pointBox(from.x, from.y)), toScreen(pointBox(to.x, to.y)), { hold: true });
+  }
+
+  const routedMouse: Record<string, unknown> = {
+    click: action(click),
+    ...fingerMouse(
+      action(({ x, y }: PagePoint) => tapPoint(x, y)),
+      action(dragPoints),
+    ),
+  };
+  const mouse = new Proxy(routedMouse, {
+    get: (target, prop): unknown => (Reflect.get(target, prop) as unknown) ?? refuse(`mouse.${String(prop)}`),
+  });
   // Playwright's touchscreen has only tap.
   const touchscreen = { tap: action(tapPoint) };
 
