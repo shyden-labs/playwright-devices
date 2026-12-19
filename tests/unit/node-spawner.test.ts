@@ -96,6 +96,23 @@ describe('NODE_SPAWNER.run', () => {
     expect(await NODE_SPAWNER.run('lsof', [])).toEqual({ code: 1, stdout: '', stderr: 'why' });
   });
 
+  it('stops a command at its ceiling, answering 124 and naming the command (shyden-labs/playwright-devices#27)', async () => {
+    execFile.mockImplementationOnce((_c: string, _a: string[], _o: object, callback: Callback) => {
+      callback(Object.assign(new Error('Command failed'), { killed: true }), 'half', '');
+    });
+    expect(await NODE_SPAWNER.run('xcrun', ['devicectl', 'list', 'devices'], 30_000)).toEqual({
+      code: 124,
+      stdout: 'half',
+      stderr: 'xcrun devicectl list devices gave no answer within 30 s',
+    });
+    expect(execFile).toHaveBeenCalledWith(
+      'xcrun',
+      ['devicectl', 'list', 'devices'],
+      expect.objectContaining({ timeout: 30_000 }),
+      expect.any(Function),
+    );
+  });
+
   it('answers 127 when the command is missing', async () => {
     execFile.mockImplementationOnce((_c: string, _a: string[], _o: object, callback: Callback) => {
       callback(Object.assign(new Error('spawn lsof ENOENT'), { code: 'ENOENT' }), '', '');
