@@ -112,6 +112,47 @@ describe("a test's context (shyden-labs/playwright-devices#132)", () => {
   });
 });
 
+describe("a test's browser (shyden-labs/playwright-devices#207)", () => {
+  const opened = { newPage: vi.fn<() => void>(), close: vi.fn<() => string>(() => 'closed'), on: vi.fn<() => string>(() => 'listening') };
+  const own = { newContext: vi.fn(() => Promise.resolve(opened)), newPage: vi.fn<() => void>(), _connection: { headers: [] } };
+  const browserOn = async (project: string): Promise<typeof own> => {
+    let handed: unknown;
+    const worker = { project: { name: project } };
+    await fixture('browser')({ browser: own }, (value) => Promise.resolve(void (handed = value)), worker);
+    return handed as typeof own;
+  };
+
+  it('is registered for the whole worker, as Playwright registers its own', () => {
+    expect((definitions.browser as unknown[])[1]).toEqual({ scope: 'worker' });
+  });
+
+  it("is Playwright's own on a desktop project", async () => {
+    expect(await browserOn('chromium')).toBe(own);
+  });
+
+  it.each(['iphone', 'android-cdp', 'android-playwright'])('refuses by name on %s, reaching no desktop browser', async (project) => {
+    const browser = await browserOn(project);
+    expect(() => {
+      browser.newPage();
+    }).toThrow('not routed to the phone yet: browser.newPage');
+    expect(own.newPage).not.toHaveBeenCalled();
+    const context = await browser.newContext();
+    expect(() => {
+      context.newPage();
+    }).toThrow('not routed to the phone yet: context.newPage');
+    expect(opened.newPage).not.toHaveBeenCalled();
+  });
+
+  it("leaves Playwright what it needs to make and close a test's context, with its options", async () => {
+    const browser = await browserOn('iphone');
+    expect(browser._connection).toBe(own._connection);
+    const context = await (browser.newContext as (options: object) => Promise<typeof opened>)({ locale: 'id-ID' });
+    expect(own.newContext).toHaveBeenLastCalledWith({ locale: 'id-ID' });
+    expect(context.on()).toBe('listening');
+    expect(context.close()).toBe('closed');
+  });
+});
+
 describe('the phone connection fixture', () => {
   it('connects the project’s phone with the base URL and files, names each native step, then closes and disconnects', async () => {
     const calls: string[] = [];

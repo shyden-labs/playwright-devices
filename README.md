@@ -92,7 +92,7 @@ These calls are Playwright's own and work the same on the phones, measured on a 
 | `page.on('pageerror')` | Works | Works | Works |
 | `page.clock.setFixedTime` | Works | Works | Works |
 
-On a phone project the test's `context` is not the phone's browser, so anything asked of it fails at once by name, such as `not routed to the phone yet: context.addCookies` (shyden-labs/playwright-devices#132). On a desktop project it is Playwright's own.
+On a phone project the test's `context` and `browser` are not the phone's, so anything asked of them fails at once by name, such as `not routed to the phone yet: context.addCookies` (shyden-labs/playwright-devices#132) or `not routed to the phone yet: browser.newPage` (shyden-labs/playwright-devices#207). `browser.newContext()` still answers, as Playwright itself calls it, but the context it gives refuses pages, cookies and the rest in the same way. On a desktop project both are Playwright's own.
 
 On the iPhone, Safari asks for a named `http://` host over `https://` first, so a route that serves a page at a made-up host must match both schemes. Moving between two sites there can also hang `page.goto` (shyden-labs/playwright-devices#193).
 
