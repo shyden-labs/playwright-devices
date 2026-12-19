@@ -46,6 +46,15 @@
         grid-template-columns: repeat(auto-fill, 15px);
         gap: 3px;
       }
+      /* Sideways swipes are the card's own; up and down still scroll the page. */
+      #card {
+        width: 260px;
+        height: 100px;
+        touch-action: pan-y;
+        user-select: none;
+        -webkit-user-select: none;
+        background: rgb(255, 224, 130);
+      }
       #covered {
         position: relative;
         width: 200px;
@@ -66,6 +75,12 @@
   </head>
   <body>
     <h1>Device journey</h1>
+
+    <!-- Follows a finger or a mouse across, as a gallery does (shyden-labs/playwright-devices#116). -->
+    <section id="swipe" hidden>
+      <div id="card" data-testid="swipe-card">Swipe me</div>
+      <output data-testid="swipe-result"></output>
+    </section>
 
     <button type="button" id="tap">Tap me</button>
     <output data-testid="tap-result"></output>
@@ -158,6 +173,24 @@
         );
         document.getElementById('far-button').addEventListener('click', () => show('far-result', 'Tapped far down'));
         document.getElementById('far').hidden = false;
+      }
+      // Opened with ?swipe, the page also shows a card that a drag moves (shyden-labs/playwright-devices#116).
+      if (new URLSearchParams(location.search).has('swipe')) {
+        const card = document.getElementById('card');
+        let downAt;
+        card.addEventListener('pointerdown', (event) => {
+          card.setPointerCapture(event.pointerId);
+          downAt = event.clientX;
+        });
+        card.addEventListener('pointermove', (event) => {
+          if (downAt !== undefined) card.style.transform = `translateX(${event.clientX - downAt}px)`;
+        });
+        card.addEventListener('pointerup', (event) => {
+          show('swipe-result', event.clientX < downAt ? 'Swiped left' : 'Not swiped left');
+          downAt = undefined;
+        });
+        card.addEventListener('pointercancel', () => show('swipe-result', 'The browser took the touch'));
+        document.getElementById('swipe').hidden = false;
       }
       // Opened with ?long, the page also shows a year of small day buttons below the fields: a long page with a large
       // accessibility tree, where Hands-On measured one tap at ~20 s (shyden-labs/playwright-devices#161).

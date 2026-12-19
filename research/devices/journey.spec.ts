@@ -72,6 +72,27 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
     await expect.soft(page.getByTestId('scroll-result')).toHaveText('Scrolled');
   });
 
+  // As a gallery is swiped: the mouse's own calls, made by one real finger on a phone (shyden-labs/playwright-devices#116).
+  await test.step('swipe a card to the left with the mouse', async () => {
+    await page.goto('/journey.html?swipe');
+    const card = page.getByTestId('swipe-card');
+    await expect(card).toBeVisible();
+    const place = () =>
+      card.evaluate((element) => {
+        const { left, top, width, height } = element.getBoundingClientRect();
+        return { left, top, width, height };
+      });
+    const before = await place();
+    const y = before.top + before.height / 2;
+    await page.mouse.move(before.left + before.width * 0.9, y);
+    await page.mouse.down();
+    await page.mouse.move(before.left + before.width * 0.3, y, { steps: 5 });
+    await page.mouse.up();
+    await expect.soft(page.getByTestId('swipe-result')).toHaveText('Swiped left');
+    // 0.6 of its width, less what the browser keeps back before it calls a touch a drag.
+    expect.soft(before.left - (await place()).left).toBeGreaterThan(before.width * 0.4);
+  });
+
   // Scrolling goes on while each drag moves the page, however long it is (shyden-labs/playwright-devices#163). The
   // page keeps where it was as each finger landed, so the report holds how far each drag moved it.
   await test.step('tap a button beyond page y 20,000', async () => {

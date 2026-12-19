@@ -117,7 +117,7 @@ function fakePage(
     getByTestId: (id: string) => fakeLocator(`testid=${id}`, box, calls, view, state),
     locator: (selector: string) => fakeLocator(selector, box, calls, view, state),
     keyboard: { type: () => Promise.resolve(), press: () => Promise.resolve() },
-    mouse: { click: () => Promise.resolve() },
+    mouse: { click: () => Promise.resolve(), wheel: () => Promise.resolve() },
     touchscreen: { tap: () => Promise.resolve() },
     evaluate: () => Promise.resolve(typeof view === 'function' ? view() : view),
   };
@@ -722,7 +722,7 @@ describe('realInputPage', () => {
   it.each([
     ['locator fill', (page: Page) => page.getByLabel('Name').fill('x'), 'fill'],
     ['keyboard down', (page: Page) => page.keyboard.down('Shift'), 'keyboard.down'],
-    ['mouse move', (page: Page) => page.mouse.move(1, 2), 'mouse.move'],
+    ['mouse wheel', (page: Page) => page.mouse.wheel(1, 2), 'mouse.wheel'],
   ])('refuses %s, which is not routed to real input yet, rather than fake it', (_name, act, method) => {
     const { page } = build();
 
@@ -777,6 +777,201 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
     await expect(page.mouse.click(1, 2, options)).rejects.toThrow(
       `not routed to real input yet: mouse.click with ${JSON.stringify(options)}`,
     );
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('a finger drag made with the mouse (shyden-labs/playwright-devices#116)', () => {
+  it('makes move, down, moves and up one real finger drag from where it went down to where it went up', async () => {
+    const { calls, page, screenReads } = build();
+
+    await page.mouse.move(300, 200);
+    await page.mouse.down();
+    await page.mouse.move(200, 200, { steps: 5 });
+    await page.mouse.move(100, 200);
+    expect(calls).toEqual([]);
+    await page.mouse.up();
+
+    expect(calls).toEqual(['finger drag 300,300 to 100,300']);
+    expect(screenReads).toHaveLength(1);
+  });
+
+  it('clears what could cover the page once, before the drag', async () => {
+    const { calls, page } = buildClearing();
+
+    await page.mouse.move(300, 200);
+    await page.mouse.down();
+    await page.mouse.move(100, 200);
+    await page.mouse.up();
+
+    expect(calls).toEqual(['clear banners', 'finger drag 300,300 to 100,300']);
+  });
+
+  it('lifts the finger without a flick, so the page stops where the mouse did', async () => {
+    const holds: boolean[] = [];
+    const page = realInputPage(fakePage([]), {
+      input: { ...fakeInput([]), swipe: (_from, _to, { hold }) => Promise.resolve(void holds.push(hold)) },
+      readScreenMap: () => Promise.resolve(centreOnScreen),
+      baseURL: 'http://127.0.0.1:4173/',
+    });
+
+    await page.mouse.move(300, 200);
+    await page.mouse.down();
+    await page.mouse.move(100, 200);
+    await page.mouse.up();
+
+    expect(holds).toEqual([true]);
+  });
+
+  it('makes a down and up in one place one real tap', async () => {
+    const { calls, page } = build();
+
+    await page.mouse.move(120, 300);
+    await page.mouse.down();
+    await page.mouse.up();
+
+    expect(calls).toEqual(['wda tap 120,400, the keyboard rising']);
+  });
+
+  it('drags again from where the last drag ended, or from a new place', async () => {
+    const { calls, page } = build();
+
+    await page.mouse.move(300, 200);
+    await page.mouse.down();
+    await page.mouse.move(100, 200);
+    await page.mouse.up();
+    await page.mouse.down();
+    await page.mouse.move(100, 400);
+    await page.mouse.up();
+    await page.mouse.move(50, 60);
+    await page.mouse.down();
+    await page.mouse.move(70, 60);
+    await page.mouse.up();
+
+    expect(calls).toEqual(['finger drag 300,300 to 100,300', 'finger drag 100,300 to 100,500', 'finger drag 50,160 to 70,160']);
+  });
+
+  it.each([
+    ['a bend', [100, 260], [50, 200], '(100, 260)'],
+    ['a turn back', [50, 200], [100, 200], '(50, 200)'],
+    ['a return to the start', [100, 200], [300, 200], '(100, 200)'],
+  ] as [string, [number, number], [number, number], string][])(
+    'refuses %s, which one straight finger drag cannot make, and touches nothing',
+    async (_name, through, end, named) => {
+      const { calls, page } = build();
+
+      await page.mouse.move(300, 200);
+      await page.mouse.down();
+      await page.mouse.move(...through);
+      await page.mouse.move(...end);
+
+      await expect(page.mouse.up()).rejects.toThrow(
+        `not routed to real input yet: a drag from (300, 200) to (${end.join(', ')}) through ${named}, as one finger drag goes straight`,
+      );
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['starts', [401, 200], [100, 200], '(401, 200)'],
+    ['ends', [300, 200], [300, 801], '(300, 801)'],
+  ] as [string, [number, number], [number, number], string][])(
+    'refuses a drag that %s outside what shows, naming the point, and touches nothing',
+    async (_name, start, end, named) => {
+      const { calls, page } = build();
+
+      await page.mouse.move(...start);
+      await page.mouse.down();
+      await page.mouse.move(...end);
+
+      await expect(page.mouse.up()).rejects.toThrow(`cannot drag through page point ${named}: outside what shows (x 0 to 400, y 0 to 800)`);
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it('starts afresh after a refused drag', async () => {
+    const { calls, page } = build();
+
+    await page.mouse.move(401, 200);
+    await page.mouse.down();
+    await page.mouse.move(100, 200);
+    await expect(page.mouse.up()).rejects.toThrow('outside what shows');
+    await page.mouse.down();
+    await page.mouse.move(50, 200);
+    await page.mouse.up();
+
+    expect(calls).toEqual(['finger drag 100,300 to 50,300']);
+  });
+
+  it('refuses a second move with no down, as a finger cannot hover', async () => {
+    const { page } = build();
+
+    await page.mouse.move(1, 2);
+
+    await expect(page.mouse.move(3, 4)).rejects.toThrow(
+      'a finger cannot hover: mouse.move(3, 4) after mouse.move(1, 2) with no mouse.down between them',
+    );
+  });
+
+  it('lets the mouse move again after a click, which leaves it where it clicked', async () => {
+    const { calls, page } = build();
+
+    await page.mouse.move(120, 300);
+    await page.mouse.click(120, 300);
+    await page.mouse.down();
+    await page.mouse.move(20, 300);
+    await page.mouse.up();
+    await page.mouse.move(1, 2);
+    await page.mouse.click(5, 6);
+    await page.mouse.move(7, 8);
+
+    expect(calls).toEqual(['wda tap 120,400, the keyboard rising', 'finger drag 120,400 to 20,400', 'wda tap 5,106, the keyboard rising']);
+  });
+
+  it('refuses a click while the finger is down', async () => {
+    const { calls, page } = build();
+
+    await page.mouse.move(1, 2);
+    await page.mouse.down();
+
+    await expect(page.mouse.click(1, 2)).rejects.toThrow('mouse.click while the finger is already down');
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses a down with no move before it to say where', async () => {
+    const { page } = build();
+
+    await expect(page.mouse.down()).rejects.toThrow('mouse.down with no mouse.move before it: a finger needs a point to touch');
+  });
+
+  it('refuses a down while the finger is down', async () => {
+    const { page } = build();
+
+    await page.mouse.move(1, 2);
+    await page.mouse.down();
+
+    await expect(page.mouse.down()).rejects.toThrow('mouse.down while the finger is already down');
+  });
+
+  it('refuses an up with no down', async () => {
+    const { page } = build();
+
+    await page.mouse.move(1, 2);
+
+    await expect(page.mouse.up()).rejects.toThrow('mouse.up with no mouse.down before it');
+  });
+
+  it.each([
+    ['a right button', { button: 'right' as const }],
+    ['a middle button', { button: 'middle' as const }],
+    ['a double click', { clickCount: 2 }],
+  ])('refuses %s, which a finger does not have, on down and on up', async (_name, options) => {
+    const { calls, page } = build();
+
+    await page.mouse.move(1, 2);
+    await expect(page.mouse.down(options)).rejects.toThrow(`not routed to real input yet: mouse.down with ${JSON.stringify(options)}`);
+    await page.mouse.down();
+    await expect(page.mouse.up(options)).rejects.toThrow(`not routed to real input yet: mouse.up with ${JSON.stringify(options)}`);
     expect(calls).toEqual([]);
   });
 });
