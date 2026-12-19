@@ -7,6 +7,7 @@ import {
   androidClosePicker,
   connectAndroidScreen,
   stageAndroidFile,
+  type AndroidScreen,
 } from '../../src/devices/android-native.ts';
 import type { WdaClock } from '../../src/devices/wda-client.ts';
 
@@ -145,11 +146,13 @@ function chromeScreen({
   bar,
   barShown = true,
   focused = true,
+  message,
 }: {
   holder?: string;
   bar?: string;
   barShown?: boolean;
   focused?: boolean;
+  message?: string;
 }) {
   const lines = [
     'TASK 2: com.android.chrome',
@@ -170,6 +173,11 @@ function chromeScreen({
     lines.push(
       `          org.chromium.KeyboardAccessoryView{90436de ${barShown ? 'V' : 'G'}FE...... ......ID ${bar} #7f01073e app:id/keyboard_accessory alpha=1.0 viewInfo = }`,
       '            android.widget.LinearLayout{5051254 V.E...... ......ID 0,21-1080,189 #7f010052 app:id/accessory_bar_contents alpha=1.0 viewInfo = }',
+    );
+  }
+  if (message !== undefined) {
+    lines.push(
+      `          android.widget.LinearLayout{d263c1e VFE...C.. ........ ${message} #7f010d2e app:id/snackbar alpha=1.0 viewInfo = }`,
     );
   }
   return `${LAUNCHER}${lines.join('\n')}\n`;
@@ -234,6 +242,53 @@ describe('real input on Android', () => {
     expect(clock.now()).toBe(5_000);
   });
 
+  describe("while a message of Chrome's own covers the page (shyden-labs/playwright-devices#161)", () => {
+    // OnePlus CPH2653, 2026-12-19: "Chrome is loading flags from a command-line file" covered the bottom of the page
+    // for 8 s of every cold start, and a tap on the field under it never reached the page.
+    const COVERED = chromeScreen({ holder: '0,0-1080,1383', message: '42,1057-1038,1214' });
+    const CLEAR = chromeScreen({ holder: '0,0-1080,1383' });
+    const sent = (calls: string[]) => calls.filter((call) => call.startsWith('shell input'));
+
+    it.each([
+      ['a tap', (screen: AndroidScreen) => screen.tapAt({ x: 421.8, y: 1300.9 }), 'shell input tap 422 1301'],
+      [
+        'a drag',
+        (screen: AndroidScreen) => screen.swipe({ x: 540, y: 1300 }, { x: 540, y: 600 }),
+        'shell input swipe 540 1300 540 600 400',
+      ],
+    ])('%s under it waits until it has gone', async (_what, act, command) => {
+      const device = fakeScreens([COVERED, COVERED, CLEAR]);
+      const clock = fakeClock();
+
+      await act(connectAndroidScreen({ adb: device.adb, clock }));
+
+      expect(device.calls).toEqual([...Array<string>(3).fill('shell dumpsys activity top'), command]);
+      expect(clock.now()).toBe(500);
+    });
+
+    it('a tap beside it does not wait', async () => {
+      const device = fakeScreens([COVERED]);
+      const clock = fakeClock();
+
+      await connectAndroidScreen({ adb: device.adb, clock }).tapAt({ x: 421, y: 1100 });
+
+      expect(sent(device.calls)).toEqual(['shell input tap 421 1100']);
+      expect(clock.now()).toBe(0);
+    });
+
+    it('a tap under one that stays fails at 15 s, naming it, and touches nothing', async () => {
+      const device = fakeScreens([COVERED]);
+      const clock = fakeClock();
+
+      await expect(connectAndroidScreen({ adb: device.adb, clock }).tapAt({ x: 421, y: 1300 })).rejects.toThrow(
+        "a message of Chrome's own still covered the point (421, 1300) after 15000 ms; nothing was touched",
+      );
+
+      expect(sent(device.calls)).toEqual([]);
+      expect(clock.now()).toBe(15_000);
+    });
+  });
+
   it('tapAt touches the point, rounded to whole pixels', async () => {
     const device = fakeAdb([[]]);
     await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).tapAt({ x: 131.6, y: 367.4 });
@@ -257,7 +312,7 @@ describe('real input on Android', () => {
   it('swipe drags one finger between the points over 400 ms, rounded to whole pixels, as the measured scroll did', async () => {
     const device = fakeAdb([[]]);
     await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).swipe({ x: 640.4, y: 668.6 }, { x: 640, y: 356 });
-    expect(device.calls).toEqual(['shell input swipe 640 669 640 356 400']);
+    expect(device.calls).toEqual(['shell dumpsys activity top', 'shell input swipe 640 669 640 356 400']);
   });
 
   it("pressKey sends Space as the phone's own key event and a letter through its input service (shyden-labs/playwright-devices#104)", async () => {

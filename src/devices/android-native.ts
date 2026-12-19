@@ -63,6 +63,19 @@ function pageAreaOf(listing: string): ScreenRect | undefined {
   return { ...area, height: bar.y - area.y };
 }
 
+/**
+ * A message Chrome itself lays over the bottom of the page, which takes the touches there. "Chrome is loading flags
+ * from a command-line file" shows for the first 8 s of every cold start (OnePlus CPH2653, 2026-12-19,
+ * shyden-labs/playwright-devices#161).
+ */
+const MESSAGE_ID = 'snackbar';
+
+/** Well past the 8 s measured. */
+const MESSAGE_CEILING_MS = 15_000;
+
+const contains = ({ x, y, width, height }: ScreenRect, point: ScreenPoint): boolean =>
+  point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
+
 /** Chrome is open before any tap, so its page area is listed at once; a short ceiling. */
 const PAGE_AREA_CEILING_MS = 5_000;
 
@@ -125,14 +138,29 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
     return attempt();
   }
 
+  /** Waits while a message of Chrome's own covers `point`, as a person would. */
+  async function uncovered(point: ScreenPoint): Promise<void> {
+    await waitFor(
+      async () => {
+        const message = chromeViews(await adb(VIEWS_COMMAND), [MESSAGE_ID]).get(MESSAGE_ID);
+        return message === undefined || !contains(message, point) ? true : undefined;
+      },
+      `a message of Chrome's own still covered the point (${point.x}, ${point.y}) after ${MESSAGE_CEILING_MS} ms; nothing was touched`,
+      MESSAGE_CEILING_MS,
+    );
+  }
+
   return {
     /** The screen as PNG bytes, sent base64 so adb's text output keeps them whole: the evidence kept when a test fails. */
     async screenshot(): Promise<Buffer> {
       return Buffer.from((await adb(['exec-out', 'screencap -p | base64'])).trim(), 'base64');
     },
 
-    /** A real touch at a screen point, in the phone's pixels. */
-    tapAt: touch,
+    /** A real touch on the page at a screen point, in the phone's pixels. */
+    async tapAt(point: ScreenPoint): Promise<void> {
+      await uncovered(point);
+      await touch(point);
+    },
 
     /** Types `text` into the focused field through Android's input service. */
     async typeText(text: string): Promise<void> {
@@ -141,6 +169,7 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
 
     /** One real finger dragged from `from` to `to`, in the phone's pixels. */
     async swipe(from: ScreenPoint, to: ScreenPoint): Promise<void> {
+      await uncovered(from);
       await adb(androidSwipeArgs(from, to));
     },
 
