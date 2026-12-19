@@ -27,6 +27,8 @@ export interface AndroidPhone {
 
 /** Everything the connection does outside this process. */
 export interface ConnectEffects {
+  /** Waits until Safari has answered everything an earlier connection asked (shyden-labs/playwright-devices#188). */
+  awaitLateAnswers(url: string): Promise<void>;
   webkitOverCDP(url: string): Promise<Browser>;
   chromiumOverCDP(url: string): Promise<Browser>;
   androidDevices(): Promise<AndroidPhone[]>;
@@ -93,7 +95,9 @@ async function connectIphone(env: NodeJS.ProcessEnv, baseURL: string, files: Pho
   const simulator = env.IOS_SIMULATOR === '1';
   if (simulator) await effects.copyToSimulator(udid, runnerId, files.document);
   else await effects.copyToIphone(udid, runnerId, files.document);
-  const browser = await effects.webkitOverCDP(env.IWDP_URL ?? DEFAULTS.IWDP_URL);
+  const proxy = env.IWDP_URL ?? DEFAULTS.IWDP_URL;
+  await effects.awaitLateAnswers(proxy);
+  const browser = await effects.webkitOverCDP(proxy);
   const page = await onlyTab(browser);
   const wda = await effects.connectWda(env.WDA_URL ?? DEFAULTS.WDA_URL);
   const file = { folder: env.IOS_FILE_FOLDER ?? DEFAULTS.IOS_FILE_FOLDER, label: parse(files.document).name };
