@@ -36,10 +36,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Waits for `url` to answer with a body matching `pattern`, failing at `ceiling` seconds naming `what`.
+# Waits for `url` to answer with a body matching `pattern`, failing at `ceiling` seconds naming `what`. Given its process
+# and log, it fails at once when that process stops first: four dead launches were each waited for 300 s (round 50506447537).
 wait_for() {
-  local url=$1 pattern=$2 ceiling=$3 what=$4 start=$SECONDS
+  local url=$1 pattern=$2 ceiling=$3 what=$4 pid=${5:-} log=${6:-} start=$SECONDS
   until curl -sf --max-time 2 $url 2>/dev/null | grep -q -- $pattern; do
+    if [[ -n $pid ]] && ! kill -0 $pid 2>/dev/null; then
+      head -20 $log >&2
+      die "$what stopped before it answered at $url, after $(( SECONDS - start )) s; its log is above"
+    fi
     (( SECONDS - start >= ceiling )) && die "$what did not answer at $url within ${ceiling} s"
     sleep 1
   done
@@ -65,6 +70,7 @@ require_pf_rule() {
 
 # Starts WebDriverAgent on a simulator with the cached build in `derived`, logging to `logs`. By simctl, as Appium starts
 # an installed one: xcodebuild took up to 14 minutes to find the simulator, or found none (round 50501941368).
+# It is handed Xcode's own XCTest, as xcodebuild does: without it dyld found no XCTest.framework (round 50506447537).
 start_wda() {
   local udid=$1 derived=$2 logs=$3
   mkdir -p $logs
@@ -72,8 +78,11 @@ start_wda() {
   [[ -d $app ]] || die "no WebDriverAgent build at $app"
   xcrun simctl install $udid $app
   sim=$udid
-  xcrun simctl launch --console --terminate-running-process $udid $runner_id >$logs/wda-$stamp-$$.log 2>&1 &
-  pids+=$!
+  local platform=$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer
+  SIMCTL_CHILD_DYLD_FRAMEWORK_PATH=$platform/Library/Frameworks SIMCTL_CHILD_DYLD_LIBRARY_PATH=$platform/usr/lib \
+    xcrun simctl launch --console --terminate-running-process $udid $runner_id >$logs/wda-$stamp-$$.log 2>&1 &
+  wda_pid=$! wda_log=$logs/wda-$stamp-$$.log
+  pids+=$wda_pid
 }
 
 target=${1:-}
@@ -90,7 +99,7 @@ case $target in
     xcrun simctl bootstatus $udid -b >/dev/null
     xcrun simctl addmedia $udid $fixtures/device-journey.png
     start_wda $udid $wda/derived-sim $wda/logs-sim
-    wait_for http://127.0.0.1:8100/status '"ready"' 300 WebDriverAgent
+    wait_for http://127.0.0.1:8100/status '"ready"' 300 WebDriverAgent $wda_pid $wda_log
     socket=$(xcrun simctl getenv $udid RWI_LISTEN_SOCKET)
     require_pf_rule
     # The proxy also attaches every iPhone on USB, and cannot name the simulator (it reads only hex
