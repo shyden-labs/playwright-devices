@@ -69,6 +69,9 @@ function removeMarker({ label }: MarkerSpec): void {
   for (const marker of document.querySelectorAll(`[aria-label="${label}"]`)) marker.remove();
 }
 
+/** Playwright's error for a call in flight when a page closes, as when its test times out. */
+const PAGE_CLOSED = /has been closed/;
+
 /** How long the page may take to stop moving after a keyboard shows or hides, or the toolbar moves. */
 const SETTLE_CEILING_MS = 5_000;
 
@@ -105,7 +108,7 @@ async function settledRect(reader: MarkerReader, clock: WdaClock): Promise<Box> 
 export function screenMapOf(page: MarkerPage, reader: MarkerReader, clock: WdaClock = realClock): () => Promise<(box: Box) => ScreenPoint> {
   const spec: MarkerSpec = { label: MARKER_LABEL, size: MARKER_CSS_SIZE };
   let kept: { shows: string; toScreen: (box: Box) => ScreenPoint } | undefined;
-  return async () => {
+  const read = async (): Promise<(box: Box) => ScreenPoint> => {
     if (kept !== undefined && (await page.evaluate(whatShows, undefined)) === kept.shows) return kept.toScreen;
     const place = await page.evaluate(drawMarker, spec);
     try {
@@ -121,5 +124,14 @@ export function screenMapOf(page: MarkerPage, reader: MarkerReader, clock: WdaCl
       // failure (Hands-On on the iPhone, shyden-labs/playwright-devices#161).
       if (!page.isClosed()) await page.evaluate(removeMarker, spec);
     }
+  };
+  return async () => {
+    const toScreen = await read().catch((error: unknown) => {
+      if (PAGE_CLOSED.test(String(error))) return undefined;
+      throw error;
+    });
+    // Its own words: Playwright's would read as a second failure of the test, beside its time-out.
+    if (toScreen === undefined) throw new Error('the page closed while a tap was being aimed');
+    return toScreen;
   };
 }
