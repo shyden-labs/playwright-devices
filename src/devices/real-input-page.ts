@@ -19,7 +19,8 @@ export interface RealInput {
   tapAt(point: ScreenPoint, options: { raisesKeyboard: boolean }): Promise<void>;
   typeText(text: string): Promise<void>;
   /** One real finger dragged across the screen. */
-  swipe(from: ScreenPoint, to: ScreenPoint): Promise<void>;
+  /** One real finger drag; `hold` keeps the finger still before it lifts, where the phone can, so the page does not coast on. */
+  swipe(from: ScreenPoint, to: ScreenPoint, options: { hold: boolean }): Promise<void>;
   /** Presses a key by its Playwright name (`Enter`), as the phone's own key. */
   pressKey(key: string): Promise<void>;
 }
@@ -307,7 +308,10 @@ export function realInputPage(
     // Below what shows: the finger pushes the page up; above: down.
     const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
     const toScreen = await readScreenMap();
-    await input.swipe(toScreen(pointBox(x, fromY)), toScreen(pointBox(x, toY)));
+    // One drag moves half of what shows, so a target within a screen of the middle then shows, unless the page coasts:
+    // each flick coasted past it and the next one back, up to 11 times (real iPhone, shyden-labs/playwright-devices#194).
+    const hold = Math.abs(centreY - (view.top + view.height / 2)) <= view.height;
+    await input.swipe(toScreen(pointBox(x, fromY)), toScreen(pointBox(x, toY)), { hold });
     return tapFrom(locator, await settledPlace(locator), aims, centreY);
   }
 

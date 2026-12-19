@@ -276,8 +276,8 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     /** One real finger tap at a screen point. */
     tapAt,
 
-    /** One real finger dragged from `from` to `to`. */
-    async swipe(from: ScreenPoint, to: ScreenPoint): Promise<void> {
+    /** One real finger dragged from `from` to `to`; with `hold` it rests before it lifts, so the page does not coast on. */
+    async swipe(from: ScreenPoint, to: ScreenPoint, { hold }: { hold: boolean } = { hold: false }): Promise<void> {
       await call(
         'POST',
         `${base}/actions`,
@@ -285,6 +285,7 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
           { type: 'pointerMove', duration: 0, ...at(from) },
           { type: 'pointerDown', button: 0 },
           { type: 'pointerMove', duration: 300, ...at(to) },
+          ...(hold ? [{ type: 'pause', duration: 200 }] : []),
           { type: 'pointerUp', button: 0 },
         ]),
       );
