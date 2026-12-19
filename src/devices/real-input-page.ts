@@ -163,11 +163,10 @@ export interface RealInputPageOptions {
    */
   beforeInput?: () => Promise<void>;
   /**
-   * How far down the screen the phone's status bar reaches, in points, where the page runs under it: Safari passes the
-   * page a touch there, as touchstart and touchend, but never clicks (iPhone Duo simulator,
-   * shyden-labs/playwright-devices#215). Without it, no part of the page is under a status bar.
+   * How many points at the top of the screen press nothing when the page starts there, under the status bar: Safari
+   * passes the page a touch there, as touchstart and touchend, but never clicks (shyden-labs/playwright-devices#215).
    */
-  statusBarBottom?: () => Promise<number>;
+  underStatusBar?: number;
   /** Resolves relative URLs: Playwright gives the iOS route no context of its own to hold it. */
   baseURL: string;
   clock?: WdaClock;
@@ -213,14 +212,7 @@ function refuse(method: string): () => never {
 
 export function realInputPage(
   page: Page,
-  {
-    input,
-    readScreenMap,
-    beforeInput = () => Promise.resolve(),
-    statusBarBottom = () => Promise.resolve(0),
-    baseURL,
-    clock = realClock,
-  }: RealInputPageOptions,
+  { input, readScreenMap, beforeInput = () => Promise.resolve(), underStatusBar = 0, baseURL, clock = realClock }: RealInputPageOptions,
 ): Page {
   /** One input action, after `beforeInput`. */
   const action =
@@ -324,10 +316,11 @@ export function realInputPage(
     let hidden = `outside what shows (${view.top} to ${bottom})`;
     if (centreY >= view.top && centreY <= bottom) {
       // The screen map takes boxes relative to what shows, which a keyboard can pan below the page's own top.
-      const point = (await readScreenMap())({ ...box, x: box.x - view.left, y: box.y - view.top });
-      const barBottom = await statusBarBottom();
-      if (point.y >= barBottom) return tapShown(locator, place, point, aims, draggedFrom);
-      hidden = `under the status bar (the top ${barBottom} points of the screen), where the phone presses nothing`;
+      const toScreen = await readScreenMap();
+      const point = toScreen({ ...box, x: box.x - view.left, y: box.y - view.top });
+      const underBar = toScreen(pointBox(0, 0)).y < 1 && point.y < underStatusBar;
+      if (!underBar) return tapShown(locator, place, point, aims, draggedFrom);
+      hidden = `under the status bar (the top ${underStatusBar} points of the screen), where the phone presses nothing`;
     }
     const inView = centreY - view.top;
     if (draggedFrom === inView) {

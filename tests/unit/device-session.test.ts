@@ -2,6 +2,8 @@ import type { Page } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
 import { androidSession, iosSession, touchesSeen, withNamedSteps } from '../../src/devices/device-session.ts';
 import { PHOTO_GRID_IMAGE } from '../../src/devices/ios-native.ts';
+import { visibility } from '../../src/devices/ios-tabs.ts';
+import type { Place } from '../../src/devices/real-input-page.ts';
 
 /** A WebDriverAgent stand-in recording each step; `shown` is what the screen lists. */
 function fakeWda(shown: string[] = []) {
@@ -103,6 +105,23 @@ describe('iosSession', () => {
       `wait until gone: ${PHOTO_GRID_IMAGE}`,
       'swipe 200,360 -> 200,120',
     ]);
+  });
+
+  it('never taps in the 65 points under the status bar, where Safari presses nothing (shyden-labs/playwright-devices#215)', async () => {
+    const wda = fakeWda();
+    const place: Place = { box: { x: 0, y: 1, width: 40, height: 20 }, centreY: 11, view: { left: 0, top: 0, width: 400, height: 300 } };
+    const button = { toString: () => 'the button', evaluate: () => Promise.resolve(place) };
+    const topPage = {
+      on: () => topPage,
+      isClosed: () => false,
+      // The marker is drawn at the page's top left, and the stand-in above finds it at the screen's.
+      evaluate: (read: unknown) => Promise.resolve(read === visibility ? 'visible' : { cssLeft: 0, cssTop: 0, width: 400, height: 300 }),
+      getByRole: () => button,
+    } as unknown as Page;
+    const session = iosSession({ page: topPage, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
+
+    await expect(session.page.getByRole('button').tap()).rejects.toThrow('under the status bar (the top 65 points of the screen)');
+    expect(wda.steps).toEqual(['swipe 200,75 -> 200,225']);
   });
 
   it('close shuts a picker left open, then ends the WebDriverAgent session', async () => {

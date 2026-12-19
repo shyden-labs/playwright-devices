@@ -71,6 +71,13 @@ export interface IosSessionOptions {
   file: FileInFiles;
 }
 
+/**
+ * How far down Safari presses nothing on a page that starts at the top of the screen: 64 points down did not click and 65
+ * did (iPhone Duo simulator, iOS 27.1, round 50521705919). Neither WebDriverAgent, whose status bar there is 223 by 317,
+ * nor the page, whose safe area is 0, says so (shyden-labs/playwright-devices#215).
+ */
+const STATUS_BAR_POINTS = 65;
+
 export function iosSession({ page, tab, safari, wda, baseURL, file }: IosSessionOptions): DeviceSession {
   const tabs = iosTabs({
     first: { page, tab },
@@ -83,7 +90,13 @@ export function iosSession({ page, tab, safari, wda, baseURL, file }: IosSession
         await requireFront();
         await wda.dismissSafariBanners();
       };
-      return realInputPage(raw, { input: wda, readScreenMap: screenMapOf(raw, wda), beforeInput, baseURL });
+      return realInputPage(raw, {
+        input: wda,
+        readScreenMap: screenMapOf(raw, wda),
+        beforeInput,
+        underStatusBar: STATUS_BAR_POINTS,
+        baseURL,
+      });
     },
   });
   return {
