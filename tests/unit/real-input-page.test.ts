@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   hasFocus,
+  isEditing,
   raisesKeyboard,
   readPlace,
   readView,
@@ -775,6 +776,95 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
       `not routed to real input yet: mouse.click with ${JSON.stringify(options)}`,
     );
     expect(calls).toEqual([]);
+  });
+});
+
+describe('realInputPage after typing put the keyboard away (shyden-labs/playwright-devices#194)', () => {
+  // Real iPhone Air, 2026-12-19: typing grew what shows from 424 to 744, and the next touch brought the keyboard back
+  // over the journey's tick box 195 to 310 ms after the tap was sent, which then never reached the page (9 of 12).
+  const TYPED = { left: 0, top: 0, width: 400, height: 744 };
+  const KEYBOARD_UP = { ...TYPED, height: 424 };
+
+  /** A form whose keyboard goes away as `type` types and comes back at the next touch, which scrolls it by 200. */
+  function buildForm({ y, before = KEYBOARD_UP, editing = true }: { y: number; before?: View; editing?: boolean }) {
+    const calls: string[] = [];
+    let view = before;
+    const box = { x: 10, y, width: 30, height: 40 };
+    const input = fakeInput(calls);
+    const raw = fakePage(
+      calls,
+      () => ({ ...box }),
+      () => view,
+    );
+    Object.assign(raw, { evaluate: (read: unknown) => Promise.resolve(read === isEditing ? editing : view) });
+    const page = realInputPage(raw, {
+      input: {
+        ...input,
+        typeText: (text) => ((view = TYPED), input.typeText(text)),
+        pressKey: (key) => ((view = TYPED), input.pressKey(key)),
+        swipe: (from, to) => ((view = KEYBOARD_UP), (box.y -= 200), input.swipe(from, to)),
+      },
+      readScreenMap: () => Promise.resolve(centreOnScreen),
+      baseURL: 'http://127.0.0.1:4173/',
+      clock: fakeClock(),
+    });
+    return { calls, page };
+  }
+
+  it.each([
+    ['typing', (page: Page) => page.keyboard.type('a'), 'wda type a'],
+    ['a key', (page: Page) => page.keyboard.press('a'), 'wda key a'],
+  ])('drags a target clear of where the keyboard comes back after %s, then taps it', async (_what, keys, sent) => {
+    const { calls, page } = buildForm({ y: 440 });
+    await keys(page);
+
+    await page.getByLabel('Agree').tap();
+
+    // From 75% to 25% of the 424 that show with the keyboard up; the toolbar stand-in adds 100 to y.
+    expect(calls).toEqual([sent, 'finger drag 200,418 to 200,206', 'wda tap 25,360']);
+  });
+
+  it('taps a target above the keyboard at once', async () => {
+    const { calls, page } = buildForm({ y: 300 });
+    await page.keyboard.type('a');
+
+    await page.getByLabel('Name').tap();
+
+    expect(calls).toEqual(['wda type a', 'wda tap 25,420']);
+  });
+
+  it('taps at once when no field has focus any more, so no keyboard comes back', async () => {
+    const { calls, page } = buildForm({ y: 440, editing: false });
+    await page.keyboard.type('a');
+
+    await page.getByLabel('Agree').tap();
+
+    expect(calls).toEqual(['wda type a', 'wda tap 25,560']);
+  });
+
+  it("takes Safari's toolbar moving by 2 px as no keyboard", async () => {
+    const { calls, page } = buildForm({ y: 722, before: { ...TYPED, height: 742 } });
+    await page.keyboard.type('a');
+
+    await page.getByLabel('Agree').tap();
+
+    expect(calls).toEqual(['wda type a', 'wda tap 25,842']);
+  });
+});
+
+describe('isEditing', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['a field has focus', { activeElement: 'field', body: 'body' }, true],
+    ['nothing but the page has focus', { activeElement: 'body', body: 'body' }, false],
+    ['nothing has focus', { activeElement: null, body: 'body' }, false],
+  ])('says whether %s', (_what, document, expected) => {
+    vi.stubGlobal('document', document);
+
+    expect(isEditing()).toBe(expected);
   });
 });
 
