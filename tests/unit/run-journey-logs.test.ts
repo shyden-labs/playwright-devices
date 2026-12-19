@@ -17,8 +17,10 @@ describe('run-journey.zsh logs', () => {
     expect(targets).toEqual(['$logs/wda-$stamp-$$.log']);
   });
 
-  it('writes each Safari debug proxy launch to a log named for that launch', () => {
+  // The real iPhone's proxy is started by the packaged `start iphone` (shyden-labs/playwright-devices#54),
+  // which names each launch's log itself (src/devices/cli/start.ts); the simulator's is started here.
+  it('writes each Safari debug proxy launch on the simulator to a log named for that launch', () => {
     const targets = redirects('iwdp');
-    expect(targets).toEqual(['$wda/logs/iwdp-$stamp-$$.log', '$wda/logs-sim/iwdp-$stamp-$$.log']);
+    expect(targets).toEqual(['$wda/logs-sim/iwdp-$stamp-$$.log']);
   });
 });
