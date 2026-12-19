@@ -96,7 +96,7 @@ jobs:
             ~/Library/Caches/playwright-devices/wda-sim/derived-sim
           key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}
       - env:
-          DEVICE_SPEC: page-settings.probe.ts
+          DEVICE_SPEC: top-strip.probe.ts
           UDID: ${{ steps.sim.outputs.udid }}
         run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
       # This run's evidence only (the folder also holds the committed evidence), and the WebDriverAgent
