@@ -538,9 +538,12 @@ describe('dismissSafariBanners (shyden-labs/playwright-devices#170)', () => {
 
 describe('showTab (shyden-labs/playwright-devices#158)', () => {
   const ITEMS = 'name BEGINSWITH "TabOverviewItemView"';
+  const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
+  const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
 
-  /** Safari with `tabs` open, `front` showing: its tab button opens the overview, and a tab tapped there comes to the front. */
-  function safariWith(tabs: string[], front: number) {
+  /** Safari with `tabs` open, `front` showing: its tab button opens the overview, and a tab tapped there comes to the front. `hidden` says what took its tab button away. */
+  function safariWith(tabs: string[], front: number, hidden?: 'scroll' | 'keyboard') {
+    let hiddenBy = hidden;
     let overview = false;
     let showing = front;
     const taps: string[] = [];
@@ -549,10 +552,23 @@ describe('showTab (shyden-labs/playwright-devices#158)', () => {
       ...session,
       'POST /session/s1/elements': ({ body }) => {
         const { using, value } = body as { using: string; value: string };
-        if (using === 'accessibility id' && value === 'TabOverviewButton') return overview ? [] : [{ ELEMENT: 'button' }];
+        if (using === 'accessibility id' && value === 'TabOverviewButton')
+          return overview || hiddenBy !== undefined ? [] : [{ ELEMENT: 'button' }];
+        if (value === SMALL_ADDRESS) return hiddenBy === 'scroll' ? [{ ELEMENT: 'address' }] : [];
+        if (using === 'class chain' && value === KEYBOARD_DONE) return hiddenBy === 'keyboard' ? [{ ELEMENT: 'done' }] : [];
         if (!overview || !value.startsWith(ITEMS)) return [];
         const title = / AND label == (".*")$/.exec(value)?.[1];
         return idsOf((each) => title === undefined || each === JSON.parse(title));
+      },
+      'POST /session/s1/element/address/click': () => {
+        taps.push('small address');
+        hiddenBy = undefined;
+        return null;
+      },
+      'POST /session/s1/element/done/click': () => {
+        taps.push('Done');
+        hiddenBy = undefined;
+        return null;
       },
       'POST /session/s1/element/button/click': () => {
         taps.push('button');
@@ -579,6 +595,18 @@ describe('showTab (shyden-labs/playwright-devices#158)', () => {
     const safari = safariWith(['Home', 'Say "hi"'], 0);
     await (await safari.client()).showTab('Say "hi"', safari.isFront(1));
     expect(safari.taps).toEqual(['button', 'tab 1']);
+  });
+
+  it('taps the small address first, as a person does, when a scroll has shrunk the toolbar and taken its tab button away', async () => {
+    const safari = safariWith(['Home', 'Account'], 0, 'scroll');
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual(['small address', 'button', 'tab 1']);
+  });
+
+  it("puts the keyboard away first by its own Done button, as it covers Safari's toolbar", async () => {
+    const safari = safariWith(['Home', 'Account'], 0, 'keyboard');
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual(['Done', 'button', 'tab 1']);
   });
 
   it('taps nothing when the tab is already in front', async () => {

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
-import { describe, expect, it } from 'vitest';
-import { iosTabs, type SafariTab } from '../../src/devices/ios-tabs.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { closeSoon, iosTabs, type SafariTab, visibility } from '../../src/devices/ios-tabs.ts';
 
 /** A clock whose sleeps pass at once, letting other work run between them. */
 function fakeClock() {
@@ -168,6 +168,30 @@ describe('iosTabs (shyden-labs/playwright-devices#158)', () => {
     expect(safari.calls).toContain('release second');
   });
 
+  it('hears on the first tab again once the tab in front of it closed itself', async () => {
+    const safari = fakeSafari();
+    const { page, closeOpened } = safari.tabs();
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    const opening = page.waitForEvent('popup');
+    await turn();
+    safari.open('second');
+    await opening;
+    safari.closeItself('second');
+    await turn();
+    await turn();
+    const next = page.waitForEvent('popup');
+    safari.open('third');
+    expect((await next).url()).toBe('/third');
+    await closeOpened();
+  });
+
+  it('fails a wait with whatever the list failed with, an Error or not', async () => {
+    const safari = fakeSafari();
+    const { page } = safari.tabs();
+    safari.break('proxy gone' as unknown as Error);
+    await expect(page.waitForEvent('popup')).rejects.toThrow('proxy gone');
+  });
+
   it('fails a wait with the reason when Safari can no longer list its tabs', async () => {
     const safari = fakeSafari();
     const { page } = safari.tabs();
@@ -182,5 +206,27 @@ describe('iosTabs (shyden-labs/playwright-devices#158)', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(page.url()).toBe('/first');
     expect(safari.calls).toEqual([]);
+  });
+});
+
+describe('what runs in the page (shyden-labs/playwright-devices#158)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("answers the page's own visibility", () => {
+    vi.stubGlobal('document', { visibilityState: 'hidden' });
+    expect(visibility()).toBe('hidden');
+  });
+
+  it('closes the tab only after the call that asked has been answered', () => {
+    vi.useFakeTimers();
+    const close = vi.fn();
+    vi.stubGlobal('window', { close });
+    closeSoon();
+    expect(close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(50);
+    expect(close).toHaveBeenCalledOnce();
   });
 });

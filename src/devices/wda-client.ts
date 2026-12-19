@@ -96,6 +96,15 @@ const SAFARI_BANNER_DISMISS_IDS = ['DismissAutoDarkModeBannerButton'];
 /** The tabs in Safari's tab overview (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158). */
 const TAB_ITEMS = 'name BEGINSWITH "TabOverviewItemView"';
 
+/**
+ * The address alone, all a scroll leaves of Safari's toolbar: no tab button (real iPhone Air, 2026-12-19,
+ * shyden-labs/playwright-devices#158). In the full toolbar the same name is a text field, which a tap would edit.
+ */
+const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
+
+/** The Done button of the keyboard's own toolbar, which covers Safari's (same phone and day); never a page's own Done. */
+const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
+
 export async function connectWda({ url, fetchFn = fetch, clock = realClock, requestCeilingMs = REQUEST_CEILING_MS }: WdaOptions) {
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
     const unanswered = new AbortController();
@@ -166,15 +175,19 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     });
   }
 
-  /** Taps the first element found, waiting while it is not listed; `what` names it in the failure. */
-  async function tapListed(using: string, value: string, what: string): Promise<void> {
-    let id: string | undefined;
-    const listed = async (): Promise<boolean> => {
-      [id] = await find(using, value);
+  /** Opens Safari's tab overview by its tab button, first bringing the button back from a keyboard over it or a scroll. */
+  async function openTabOverview(): Promise<void> {
+    const tapFirst = async (using: string, value: string): Promise<boolean> => {
+      const [id] = await find(using, value);
+      if (id !== undefined) await call('POST', `${base}/element/${encodeURIComponent(id)}/click`, {});
       return id !== undefined;
     };
-    await waitFor(listed, NATIVE_CEILING_MS, `${what} did not show within ${NATIVE_CEILING_MS} ms`);
-    await call('POST', `${base}/element/${encodeURIComponent(id as unknown as string)}/click`, {});
+    const opened = async (): Promise<boolean> => {
+      if (await tapFirst('accessibility id', 'TabOverviewButton')) return true;
+      if (!(await tapFirst('class chain', KEYBOARD_DONE))) await tapFirst('predicate string', SMALL_ADDRESS);
+      return false;
+    };
+    await waitFor(opened, NATIVE_CEILING_MS, `Safari's tab button (TabOverviewButton) did not show within ${NATIVE_CEILING_MS} ms`);
   }
 
   async function keyboardShown(): Promise<boolean> {
@@ -397,7 +410,7 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
       if (await isFront()) return;
       const titled = `${TAB_ITEMS} AND label == ${JSON.stringify(title)}`;
       const tryTab = async (n: number): Promise<void> => {
-        await tapListed('accessibility id', 'TabOverviewButton', "Safari's tab button (TabOverviewButton)");
+        await openTabOverview();
         let all: string[] = [];
         const listed = async (): Promise<boolean> => {
           all = await find('predicate string', TAB_ITEMS);

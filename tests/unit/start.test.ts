@@ -133,6 +133,7 @@ function fakeSpawner(script: Script) {
         if (value === 'TabOverviewButton')
           return script.tabButton === false || (commandRan && script.tabButtonGoesAfterRun === true) ? missing : found('tabs');
         if (value.startsWith("label == 'New Tab'")) return script.menuShows === false ? missing : found('menu');
+        if (value.startsWith("label == 'Close This Tab'")) return script.safariTabs === 0 ? missing : found('close-one');
         closeAllLooks += 1;
         if ((script.safariTabs ?? 1) < 2) return missing;
         if (closeAllLooks === 1) return found('close-all');
@@ -209,8 +210,16 @@ const OPEN_MENU = [
   MENU,
 ];
 const LEAVE_SAFARI = ['POST http://127.0.0.1:8100/wda/homescreen', 'DELETE http://127.0.0.1:8100/session/s1'];
-/** One tab open: the menu shows, offers no "Close All", and is put away (shyden-labs/playwright-devices#76). */
-const CLOSE_TABS_WITH_ONE_OPEN = [...OPEN_MENU, CLOSE_ALL, ...LEAVE_SAFARI];
+const CLOSE_ONE =
+  'POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"label == \'Close This Tab\' AND type == \'XCUIElementTypeButton\'"}';
+/** One tab open: the menu offers "Close This Tab" in place of "Close All", with no confirmation (shyden-labs/playwright-devices#158). */
+const CLOSE_TABS_WITH_ONE_OPEN = [
+  ...OPEN_MENU,
+  CLOSE_ALL,
+  CLOSE_ONE,
+  'POST http://127.0.0.1:8100/session/s1/element/close-one/click',
+  ...LEAVE_SAFARI,
+];
 
 describe('start iphone', () => {
   it('starts iproxy, WebDriverAgent and the Safari proxy, opens one tab, runs the command, then stops them in reverse', async () => {
@@ -276,6 +285,14 @@ describe('start iphone', () => {
     expect(fake.calls[from + 10]).toBe('spawn ios_webkit_debug_proxy -c U:9222 > /logs/iwdp-2026-11-26-0100-42.log');
   });
 
+  it('only puts the menu away when Safari shows its start page, with no tab to close (shyden-labs/playwright-devices#158)', async () => {
+    const fake = fakeSpawner({ safariTabs: 0 });
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(0);
+    const from = fake.calls.indexOf(SAFARI_SESSION);
+    const closing = [...OPEN_MENU, CLOSE_ALL, CLOSE_ONE, ...LEAVE_SAFARI];
+    expect(fake.calls.slice(from, from + closing.length)).toEqual(closing);
+  });
+
   it('closes the tabs a killed test left open, before stopping what reaches Safari (shyden-labs/playwright-devices#158)', async () => {
     const fake = fakeSpawner({ leftTabs: 2, commandCode: 1 });
     expect(await start(options({}, fake.signal), fake.spawner)).toBe(1);
@@ -290,6 +307,27 @@ describe('start iphone', () => {
       'playwright-devices: 2 Safari tabs were left open: Safari shows no tab button (TabOverviewButton), so the tabs open before the run cannot be closed',
     ]);
     expect(fake.killed).toEqual(['ios_webkit_debug_proxy', 'xcodebuild', 'iproxy']);
+  });
+
+  it('leaves Safari alone when the proxy no longer answers after the run (shyden-labs/playwright-devices#158)', async () => {
+    const fake = fakeSpawner({ commandCode: 1 });
+    const request = fake.spawner.request.bind(fake.spawner);
+    fake.spawner.request = (method, url, body) =>
+      url.endsWith('/json') && fake.calls.includes('spawn npx playwright test') ? Promise.resolve(null) : request(method, url, body);
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(1);
+    expect(fake.printed).toEqual([]);
+  });
+
+  it('names why the tabs were left open even when it is not an Error (shyden-labs/playwright-devices#158)', async () => {
+    const fake = fakeSpawner({ leftTabs: 2 });
+    const request = fake.spawner.request.bind(fake.spawner);
+    fake.spawner.request = (method, url, body) =>
+      url.endsWith('/element') && fake.calls.includes('spawn npx playwright test')
+        ? // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- a stand-in for a library that rejects with text
+          Promise.reject('the phone went away')
+        : request(method, url, body);
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(0);
+    expect(fake.printed).toEqual(['playwright-devices: 2 Safari tabs were left open: the phone went away']);
   });
 
   it("gives the Safari session 20 s, past WebDriverAgent's own 10 s wait for Safari to settle (shyden-labs/playwright-devices#76)", async () => {

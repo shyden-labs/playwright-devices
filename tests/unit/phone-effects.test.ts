@@ -37,6 +37,28 @@ const createConnection = vi.fn(() => {
   return fake;
 });
 vi.mock('node:net', () => ({ createConnection }));
+/** The one-tab list's server: what it would answer, and whether it was closed (shyden-labs/playwright-devices#158). */
+const listServer = { answer: undefined as string | undefined, host: '', close: vi.fn() };
+const createServer = vi.fn((handle: (request: unknown, response: unknown) => void) => {
+  const response = {
+    setHeader: () => response,
+    end: (body: string) => {
+      listServer.answer = body;
+    },
+  };
+  const server = {
+    once: () => server,
+    listen: (_port: number, host: string, listening: () => void) => {
+      listServer.host = host;
+      handle(undefined, response);
+      listening();
+    },
+    address: () => ({ port: 4321 }),
+    close: listServer.close,
+  };
+  return server;
+});
+vi.mock('node:http', () => ({ createServer }));
 
 const { REAL_EFFECTS } = await import('../../src/devices/phone-effects.ts');
 
@@ -60,6 +82,41 @@ describe('REAL_EFFECTS', () => {
     expect(await REAL_EFFECTS.chromiumOverCDP('http://127.0.0.1:9230')).toBe('chrome');
     expect(chromium.connectOverCDP).toHaveBeenCalledWith('http://127.0.0.1:9230');
     expect(await REAL_EFFECTS.androidDevices()).toEqual(['phone']);
+  });
+
+  it("lists Safari's tabs from the debug proxy (shyden-labs/playwright-devices#158)", async () => {
+    const listed = [{ webSocketDebuggerUrl: 'ws://first' }, { webSocketDebuggerUrl: 'ws://second' }];
+    const fetched = vi.fn(() => Promise.resolve({ json: () => Promise.resolve(listed) }));
+    vi.stubGlobal('fetch', fetched);
+    try {
+      expect(await REAL_EFFECTS.safariTabs('http://127.0.0.1:9222').list()).toEqual(listed);
+      expect(fetched).toHaveBeenCalledWith(new URL('http://127.0.0.1:9222/json'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('connects to one tab through a loopback address listing it alone, closed once connected (shyden-labs/playwright-devices#158)', async () => {
+    const close = vi.fn(() => Promise.resolve());
+    webkit.connectOverCDP.mockResolvedValueOnce({ contexts: () => [{ pages: () => ['the page'] }], close } as unknown as string);
+    const tab = { webSocketDebuggerUrl: 'ws://second' };
+    const connected = await REAL_EFFECTS.safariTabs('http://127.0.0.1:9222').connect(tab);
+    expect(webkit.connectOverCDP).toHaveBeenLastCalledWith('http://127.0.0.1:4321');
+    expect(JSON.parse(listServer.answer as string)).toEqual([tab]);
+    expect(listServer.host).toBe('127.0.0.1');
+    expect(listServer.close).toHaveBeenCalledOnce();
+    expect(connected.page).toBe('the page');
+    await connected.release();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('fails naming the tab when Playwright reaches no page there, still closing the address (shyden-labs/playwright-devices#158)', async () => {
+    listServer.close.mockClear();
+    webkit.connectOverCDP.mockResolvedValueOnce({ contexts: () => [] } as unknown as string);
+    await expect(REAL_EFFECTS.safariTabs('http://127.0.0.1:9222').connect({ webSocketDebuggerUrl: 'ws://second' })).rejects.toThrow(
+      'Playwright reached no page at ws://second',
+    );
+    expect(listServer.close).toHaveBeenCalledOnce();
   });
 
   it("says the Mac's loopback answers on a port when a connection there is accepted, and closes it (shyden-labs/playwright-devices#169)", async () => {

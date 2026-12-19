@@ -160,6 +160,5 @@ export function withNamedSteps(session: DeviceSession, step: NamedStep): DeviceS
   };
 }
 
-/** The ways the journey reaches a phone's browser. */
 /** How a phone is driven: Safari through WebDriverAgent, or Chrome over CDP or Playwright's Android support. */
 export type Route = 'ios-webkit' | 'android-cdp' | 'android-playwright';

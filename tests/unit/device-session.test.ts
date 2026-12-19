@@ -279,6 +279,18 @@ describe('androidSession', () => {
     expect(session.page).not.toBe(page);
   });
 
+  it('reads the screen afresh before input on the tab in front (shyden-labs/playwright-devices#158)', async () => {
+    const device = fakeAdb();
+    const shown = {
+      on: () => undefined,
+      evaluate: () => Promise.reject(new Error('the page was asked what shows')),
+    } as unknown as Page;
+    const session = await androidSession({ page: shown, adb: device.adb, baseURL: 'http://127.0.0.1:4321', files });
+
+    // Past the check for the tab in front, the tap goes on to read the page.
+    await expect(session.page.mouse.click(10, 20)).rejects.toThrow('the page was asked what shows');
+  });
+
   it('refuses input on a tab behind the popup it opened, before touching anything, and closes the popup at the end (shyden-labs/playwright-devices#158)', async () => {
     const device = fakeAdb();
     let opened: (popup: Page) => void = () => undefined;

@@ -60,6 +60,20 @@ describe('withPopups (shyden-labs/playwright-devices#158)', () => {
     await byDefault;
   });
 
+  it('fails a wait with what its predicate threw, an Error or not', async () => {
+    const popups = createPopups();
+    const page = withPopups(fakePage(), popups);
+    const waitThrowing = (thrown: unknown) =>
+      page.waitForEvent('popup', () => {
+        throw thrown;
+      });
+    const withError = expect(waitThrowing(new Error('not this one'))).rejects.toThrow('not this one');
+    const withText = expect(waitThrowing('nor this')).rejects.toThrow('nor this');
+    popups.emit(tab('second'));
+    await withError;
+    await withText;
+  });
+
   it('waits without limit at timeout 0, as Playwright does', async () => {
     vi.useFakeTimers();
     const popups = createPopups();

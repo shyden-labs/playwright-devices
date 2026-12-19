@@ -157,6 +157,15 @@ describe('connectPhone on the iPhone', () => {
     expect(closeTwoTabs).toHaveBeenCalledOnce();
   });
 
+  it('fails naming the debug proxy when it lists no Safari tab', async () => {
+    const { effects } = fakeEffects([], {
+      safariTabs: () => ({ list: () => Promise.resolve([]), connect: () => Promise.reject(new Error('not asked')) }),
+    });
+    await expect(connectPhone('iphone', env, BASE, files, effects)).rejects.toThrow(
+      'the debug proxy at http://127.0.0.1:9222 lists no Safari tab',
+    );
+  });
+
   it("puts the document into a simulator's runner, not through devicectl, when IOS_SIMULATOR is 1", async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);

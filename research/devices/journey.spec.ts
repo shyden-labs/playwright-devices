@@ -129,10 +129,17 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
     await expect.soft(second.getByTestId('tap-result')).toHaveText('Tapped');
     await expect.soft(page.getByTestId('tap-result')).toBeEmpty();
 
+    // Each way a phone's browser hides its tab button: a keyboard over it, then a scroll.
+    await second.getByLabel('Name').pressSequentially('Ben');
+    await expect.soft(second.getByTestId('typed-result')).toHaveText('Hello, Ben');
+    await expect.soft(page.getByTestId('typed-result')).toBeEmpty();
+    await page.bringToFront();
+    await fingerScroll();
+    await second.bringToFront();
     await page.bringToFront();
     await page.getByLabel('Name').pressSequentially('Ana');
     await expect.soft(page.getByTestId('typed-result')).toHaveText('Hello, Ana');
-    await expect.soft(second.getByTestId('typed-result')).toBeEmpty();
+    await expect.soft(second.getByTestId('typed-result')).toHaveText('Hello, Ben');
 
     await second.close();
     await page.getByRole('button', { name: 'Tap me' }).tap();
