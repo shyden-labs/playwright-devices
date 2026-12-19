@@ -1,5 +1,7 @@
 # Playwright Devices
 
+[![Shyden's coding progress](https://shyden-labs.github.io/hands-on/card.svg)](https://progress.shyden.co.uk)
+
 Research into running one unchanged Playwright test on real phones, their simulators and
 emulators, and desktop browsers, with real input.
 
