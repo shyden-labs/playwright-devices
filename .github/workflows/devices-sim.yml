@@ -98,7 +98,15 @@ jobs:
       - env:
           DEVICE_SPEC: top-strip.probe.ts
           UDID: ${{ steps.sim.outputs.udid }}
-        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
+        # Traced, with the runner's load every 30 s: what the silent minutes before WebDriverAgent's launch, and the
+        # iPhone 18 Pro's missing answer, are spent on (shyden-labs/playwright-devices#38).
+        timeout-minutes: 25
+        run: |
+          (while :; do uptime; sysctl -n vm.swapusage; top -l 2 -s 2 -n 8 -o cpu -stats pid,command,cpu,mem | tail -9; sleep 28; done) &
+          sampler=$!
+          zsh -x research/devices/run-journey.zsh ios-sim "$UDID" && result=0 || result=$?
+          kill "$sampler"
+          exit "$result"
       # This run's evidence only (the folder also holds the committed evidence), and the WebDriverAgent
       # log, which exists only once setup got as far as starting it.
       - if: always()
