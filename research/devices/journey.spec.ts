@@ -119,4 +119,37 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
     await page.getByRole('link', { name: 'Leave the page' }).tap();
     await expect(page).toHaveURL(/\/journey\.html$/);
   });
+
+  // Last, as each of these stays with the page until the test ends (shyden-labs/playwright-devices#156).
+  await test.step('answer requests, run a script first, fix the clock and hear page errors', async () => {
+    const errors: string[] = [];
+    page.on('pageerror', ({ name, message }) => errors.push(`${name}: ${message}`));
+    await page.route('**/stopped', (route) => route.abort());
+    await page.route('**/answered', (route) => route.fulfill({ body: 'from the test', contentType: 'text/plain' }));
+    await page.addInitScript((value) => {
+      sessionStorage.setItem('first', `${value} while ${document.readyState}`);
+    }, 'set');
+    await page.clock.setFixedTime('2026-12-09T08:00:00Z');
+    await page.goto('/journey.html');
+
+    const fetched = (url: string) =>
+      page.evaluate(
+        (asked) =>
+          fetch(asked).then(
+            (response) => response.text(),
+            () => 'refused',
+          ),
+        url,
+      );
+    expect.soft(await fetched('/stopped')).toBe('refused');
+    expect.soft(await fetched('/answered')).toBe('from the test');
+    expect.soft(await page.evaluate(() => sessionStorage.getItem('first'))).toBe('set while loading');
+    expect.soft(await page.evaluate(() => new Date().toISOString())).toBe('2026-12-09T08:00:00.000Z');
+    await page.evaluate(() => {
+      const script = document.createElement('script');
+      script.textContent = "throw new TypeError('heard')";
+      document.body.append(script);
+    });
+    await expect.soft.poll(() => errors).toEqual(['TypeError: heard']);
+  });
 });
