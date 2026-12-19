@@ -29,6 +29,8 @@ const IWDP = 'http://127.0.0.1:9222';
 const WDA_CEILING_S = 180;
 const IWDP_CEILING_S = 30;
 const POLL_MS = 1_000;
+/** A healthy device list took 0.5 s; with no disk image, devicectl hung for over 3 minutes (2026-11-18, shyden-labs/playwright-devices#27). */
+const DEVICECTL_CEILING_MS = 30_000;
 /** Safari's tab menu and its confirmation showed within about a second of the tap (iPhone Air, 2026-11-29). */
 const MENU_CEILING_S = 5;
 const SAFARI = 'com.apple.mobilesafari';
@@ -88,6 +90,37 @@ async function checkPortRule(spawner: Spawner): Promise<void> {
   }
 }
 
+interface ListedDevice {
+  hardwareProperties?: { udid?: string };
+  connectionProperties?: { tunnelState?: string };
+  deviceProperties?: { ddiServicesAvailable?: boolean };
+}
+
+/**
+ * Refuses an iPhone measured to hang whatever drives it: connected, with no developer disk image, as an iOS update
+ * leaves it (shyden-labs/playwright-devices#27). With its tunnel down the list cannot tell whether the image is there.
+ */
+async function checkIphone(spawner: Spawner, udid: string, listFile: string): Promise<void> {
+  const { code, stderr } = await spawner.run('xcrun', ['devicectl', 'list', 'devices', '--json-output', listFile], DEVICECTL_CEILING_MS);
+  if (code !== 0) throw new NotStarted(`could not read the state of the iPhone ${udid}: ${stderr.trim()}`);
+  let iphone: ListedDevice | undefined;
+  try {
+    const { devices } = (JSON.parse(await spawner.readFile(listFile)) as { result: { devices: ListedDevice[] } }).result;
+    iphone = devices.find((device) => device.hardwareProperties?.udid === udid);
+  } catch {
+    throw new NotStarted(`devicectl wrote no device list to ${listFile}, so the state of the iPhone ${udid} is unknown`);
+  }
+  if (iphone === undefined) {
+    throw new NotStarted(`devicectl does not list the iPhone ${udid}: plug it in, unlock it and tap Trust if it asks, then run again`);
+  }
+  if (iphone.connectionProperties?.tunnelState === 'connected' && iphone.deviceProperties?.ddiServicesAvailable === false) {
+    throw new NotStarted(
+      `the iPhone ${udid} has no developer disk image mounted (devicectl: connected, ddiServicesAvailable false), so nothing can drive it: ` +
+        "unlock the phone and open Xcode's Devices and Simulators window until it shows the phone ready, then run again",
+    );
+  }
+}
+
 async function runnerId(spawner: Spawner, wdaDir: string): Promise<string> {
   try {
     const { bundle } = JSON.parse(await spawner.readFile(`${wdaDir}/setup.json`)) as { bundle: string };
@@ -107,7 +140,11 @@ function session(options: StartOptions, spawner: Spawner) {
 
   /** Uninstalls the runner, saying so when the phone refuses: a run leaves no app on the phone. */
   async function removeRunner(runner: string): Promise<void> {
-    const { code, stderr } = await spawner.run('xcrun', ['devicectl', 'device', 'uninstall', 'app', '--device', options.id, runner]);
+    const { code, stderr } = await spawner.run(
+      'xcrun',
+      ['devicectl', 'device', 'uninstall', 'app', '--device', options.id, runner],
+      DEVICECTL_CEILING_MS,
+    );
     if (code !== 0)
       spawner.print(`playwright-devices: could not remove the WebDriverAgent runner ${runner} from ${options.id}: ${stderr.trim()}`);
   }
@@ -218,6 +255,7 @@ function session(options: StartOptions, spawner: Spawner) {
     await checkPorts(spawner);
     await checkPortRule(spawner);
     const runner = await runnerId(spawner, options.wdaDir);
+    await checkIphone(spawner, udid, `${options.logDir}/devices-${options.stamp}.json`);
     spawn('iproxy', ['8100', '8100', '-u', udid], 'iproxy');
     installedRunner = runner;
     const wda = spawn(
