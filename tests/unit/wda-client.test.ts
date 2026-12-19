@@ -21,10 +21,14 @@ function fakeWda(answers: Record<string, (call: Call) => unknown>) {
     calls.push(call);
     const answer = answers[`${call.method} ${call.path}`];
     if (!answer) return Promise.resolve(new Response(JSON.stringify({ value: { error: 'unknown command' } }), { status: 404 }));
-    return Promise.resolve(new Response(JSON.stringify({ value: answer(call) }), { status: 200 }));
+    const value = answer(call);
+    return Promise.resolve(value instanceof Response ? value : new Response(JSON.stringify({ value }), { status: 200 }));
   };
   return { calls, fetchFn };
 }
+
+/** WebDriverAgent's refusal, giving `message`, as an answer. */
+const refusal = (message: string) => Response.json({ value: { error: 'no such element', message } }, { status: 404 });
 
 /** No wait in the client is longer than this, so a fake clock past it means a wait without a ceiling. */
 const LONGEST_CEILING_MS = 60_000;
@@ -533,6 +537,137 @@ describe('dismissSafariBanners (shyden-labs/playwright-devices#170)', () => {
     expect(await client.dismissSafariBanners()).toEqual([]);
     expect(clock.now()).toBe(0);
     expect(wda.calls.some((c) => c.path.endsWith('/click'))).toBe(false);
+  });
+});
+
+describe('showTab (shyden-labs/playwright-devices#158)', () => {
+  const ITEMS = 'name BEGINSWITH "TabOverviewItemView"';
+  const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
+  const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
+
+  /**
+   * Safari with `tabs` open, `front` showing: its tab button opens the overview, and a tab tapped there comes to the
+   * front. `hidden` says what took its tab button away; under the keyboard it can still be listed, and a tap there
+   * only puts the keyboard away (real iPhone Air, 2026-12-19).
+   */
+  function safariWith(tabs: string[], front: number, hidden?: 'scroll' | 'keyboard', doneRefused?: string) {
+    let hiddenBy = hidden;
+    // What was tapped away is still listed for two looks while it slides off (same phone and day).
+    let leaving: string | undefined;
+    let looksLeft = 2;
+    let refused = doneRefused;
+    const listed = (name: string, shown: boolean) => {
+      const still = leaving === name && looksLeft-- > 0;
+      return shown || still ? [{ ELEMENT: name }] : [];
+    };
+    let overview = false;
+    let showing = front;
+    const taps: string[] = [];
+    const idsOf = (wanted: (title: string) => boolean) => tabs.flatMap((title, i) => (wanted(title) ? [{ ELEMENT: `tab-${i}` }] : []));
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': ({ body }) => {
+        const { using, value } = body as { using: string; value: string };
+        if (using === 'accessibility id' && value === 'TabOverviewButton')
+          return overview || hiddenBy === 'scroll' ? [] : [{ ELEMENT: 'button' }];
+        if (value === SMALL_ADDRESS) return listed('address', hiddenBy === 'scroll');
+        if (using === 'class chain' && value === KEYBOARD_DONE) return listed('done', hiddenBy === 'keyboard');
+        if (!overview || !value.startsWith(ITEMS)) return [];
+        const title = / AND label == (".*")$/.exec(value)?.[1];
+        return idsOf((each) => title === undefined || each === JSON.parse(title));
+      },
+      'POST /session/s1/element/address/click': () => {
+        taps.push('small address');
+        hiddenBy = undefined;
+        leaving = 'address';
+        return null;
+      },
+      'POST /session/s1/element/done/click': () => {
+        hiddenBy = undefined;
+        if (refused !== undefined) {
+          const message = refused;
+          refused = undefined;
+          return refusal(message);
+        }
+        taps.push('Done');
+        leaving = 'done';
+        return null;
+      },
+      'POST /session/s1/element/button/click': () => {
+        taps.push('button');
+        overview = hiddenBy === undefined;
+        hiddenBy = undefined;
+        return null;
+      },
+      ...Object.fromEntries(
+        tabs.map((_title, i) => [
+          `POST /session/s1/element/tab-${i}/click`,
+          () => {
+            taps.push(`tab ${i}`);
+            overview = false;
+            showing = i;
+            return null;
+          },
+        ]),
+      ),
+    });
+    const isFront = (tab: number) => () => Promise.resolve(showing === tab);
+    return { taps, isFront, client: () => connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() }) };
+  }
+
+  it("opens Safari's tab overview by its button and taps the tab with the page's title", async () => {
+    const safari = safariWith(['Home', 'Say "hi"'], 0);
+    await (await safari.client()).showTab('Say "hi"', safari.isFront(1));
+    expect(safari.taps).toEqual(['button', 'tab 1']);
+  });
+
+  it('taps the small address first, as a person does, when a scroll has shrunk the toolbar and taken its tab button away', async () => {
+    const safari = safariWith(['Home', 'Account'], 0, 'scroll');
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual(['small address', 'button', 'tab 1']);
+  });
+
+  it("puts the keyboard away first by its own Done button, as it covers Safari's toolbar", async () => {
+    const safari = safariWith(['Home', 'Account'], 0, 'keyboard');
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual(['Done', 'button', 'tab 1']);
+  });
+
+  it('goes on when the keyboard went by itself before its Done button was tapped', async () => {
+    const gone = 'The previously found element ""Done" Button" is not present in the current view anymore.';
+    const safari = safariWith(['Home', 'Account'], 0, 'keyboard', gone);
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual(['button', 'tab 1']);
+  });
+
+  it('fails with the reason when WebDriverAgent refuses that tap for another', async () => {
+    const safari = safariWith(['Home', 'Account'], 0, 'keyboard', 'the session is gone');
+    await expect((await safari.client()).showTab('Account', safari.isFront(1))).rejects.toThrow('the session is gone');
+  });
+
+  it('taps nothing when the tab is already in front', async () => {
+    const safari = safariWith(['Home', 'Account'], 1);
+    await (await safari.client()).showTab('Account', safari.isFront(1));
+    expect(safari.taps).toEqual([]);
+  });
+
+  it("tries the next tab of the same title when the first was not the page's", async () => {
+    const safari = safariWith(['Home', 'Home', 'Account'], 2);
+    await (await safari.client()).showTab('Home', safari.isFront(1));
+    expect(safari.taps).toEqual(['button', 'tab 0', 'button', 'tab 1']);
+  });
+
+  it('looks through the other tabs when Safari names the tab something other than its title', async () => {
+    const safari = safariWith(['Home', 'Untitled'], 0);
+    await (await safari.client()).showTab('', safari.isFront(1));
+    expect(safari.taps.at(-1)).toBe('tab 1');
+  });
+
+  it('fails naming the title when no tab tapped is the page', async () => {
+    const safari = safariWith(['Home', 'Account'], 0);
+    await expect((await safari.client()).showTab('Home', () => Promise.resolve(false))).rejects.toThrow(
+      'none of Safari\'s 2 tabs was the page titled "Home"',
+    );
   });
 });
 

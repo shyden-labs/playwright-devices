@@ -41,6 +41,8 @@ const SAFARI_SESSION_CEILING_MS = 20_000;
 const TAB_MENU = "label == 'New Tab' AND type == 'XCUIElementTypeButton'";
 /** With two tabs "Close Both Tabs", with more "Close All N Tabs"; the confirmation repeats the label. */
 const CLOSE_ALL = "(label BEGINSWITH 'Close All' OR label == 'Close Both Tabs') AND type == 'XCUIElementTypeButton'";
+/** What the menu offers in its place with one tab, closing it unasked (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158). */
+const CLOSE_ONE = "label == 'Close This Tab' AND type == 'XCUIElementTypeButton'";
 /** The exit code a shell gives a command stopped by Ctrl-C. */
 const INTERRUPTED = 130;
 /**
@@ -99,6 +101,7 @@ function session(options: StartOptions, spawner: Spawner) {
   const started: Spawned[] = [];
   // The runner xcodebuild installs on the iPhone, once it may have: removed when the run ends, and the copied file with it (shyden-labs/playwright-devices#73).
   let installedRunner: string | undefined;
+  let iphoneReady = false;
   const log = (name: string) => `${options.logDir}/${name}-${options.stamp}.log`;
 
   /** Uninstalls the runner, saying so when the phone refuses: a run leaves no app on the phone. */
@@ -177,17 +180,35 @@ function session(options: StartOptions, spawner: Spawner) {
         TAB_MENU,
         `Safari's tab menu (New Tab) did not show within ${MENU_CEILING_S} s of a long press on its tab button`,
       );
-      // One tab: the menu offers no "Close All", and the home screen puts it away.
+      // Left open, one old tab is unlisted until a test's bringToFront() shows it, then taken for one the test opened.
+      // On Safari's start page the menu offers neither, and the home screen puts it away.
       const closeAll = await element(session, 'predicate string', CLOSE_ALL);
       if (closeAll !== undefined) {
         await spawner.request('POST', `${session}/element/${closeAll}/click`);
         await spawner.sleep(POLL_MS);
         const confirm = await shown(session, CLOSE_ALL, `Safari's confirmation to close all tabs did not show within ${MENU_CEILING_S} s`);
         await spawner.request('POST', `${session}/element/${confirm}/click`);
+      } else {
+        const closeOne = await element(session, 'predicate string', CLOSE_ONE);
+        if (closeOne !== undefined) await spawner.request('POST', `${session}/element/${closeOne}/click`);
       }
       await spawner.request('POST', `${WDA}/wda/homescreen`);
     } finally {
       await spawner.request('DELETE', session);
+    }
+  }
+
+  /**
+   * Closes the tabs a killed test left open: its own teardown closes them otherwise (shyden-labs/playwright-devices#158).
+   * Asked while the proxy and WebDriverAgent still run.
+   */
+  async function closeLeftTabs(): Promise<void> {
+    const left = (JSON.parse((await spawner.request('GET', `${IWDP}/json`)) ?? '[]') as unknown[]).length;
+    if (left < 2) return;
+    try {
+      await closeSafariTabs();
+    } catch (error) {
+      spawner.print(`playwright-devices: ${left} Safari tabs were left open: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -234,6 +255,7 @@ function session(options: StartOptions, spawner: Spawner) {
         `Safari lists ${listed} tabs through the proxy; Playwright's connect waits for every tab and a background one never answers, so the run needs exactly one`,
       );
     }
+    iphoneReady = true;
     return { PLAYWRIGHT_DEVICES_TARGET: 'iphone', IOS_UDID: udid, IOS_RUNNER_ID: runner };
   }
 
@@ -332,6 +354,7 @@ function session(options: StartOptions, spawner: Spawner) {
         spawner.print(`playwright-devices: ${error.message}`);
         return NOT_STARTED;
       } finally {
+        if (iphoneReady) await closeLeftTabs();
         for (const process of started.reverse()) process.kill('SIGTERM');
         if (installedRunner !== undefined) await removeRunner(installedRunner);
         if (androidReady) await cleanAndroid();

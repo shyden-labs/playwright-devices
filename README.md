@@ -92,6 +92,25 @@ These calls are Playwright's own and work the same on the phones, measured on a 
 
 On the iPhone, Safari asks for a named `http://` host over `https://` first, so a route that serves a page at a made-up host must match both schemes. Moving between two sites there can also hang `page.goto` (shyden-labs/playwright-devices#193).
 
+A test can open more tabs, act on each with real input and close them, in Playwright's own words (shyden-labs/playwright-devices#158):
+
+```ts
+const opening = page.waitForEvent('popup'); // or page.on('popup', ...)
+await page.getByRole('link', { name: 'Open a second tab' }).tap();
+const second = await opening; // a page on real input, like `page`
+await second.getByRole('button', { name: 'Sign out' }).tap();
+await page.bringToFront(); // before touching the first tab again
+await second.close();
+```
+
+| Target | How a tab opens, comes to the front and closes | What differs |
+| --- | --- | --- |
+| `iphone` | A tap on a link or a button opens it; `bringToFront()` taps Safari's own tab button, then the tab; `close()` closes it from its page | `document.visibilityState` is true to what shows |
+| `android-cdp`, `android-playwright` | The tap opens it; Playwright's own `bringToFront()` and `close()` do the rest | Chrome reports every tab as visible, also one behind another, so a test cannot read from `document.visibilityState` which tab shows |
+| Desktop browsers | Playwright's own popups and tabs | |
+
+A phone's finger reaches only the tab in front. So a tap or a key on a page whose tab is behind another fails before it touches the screen, saying to call `bringToFront()` first; `fingerScroll()` and the native pickers belong to no page and act on the tab that shows. Every tab a test opened is closed when it ends, also one it never waited for, and the test fails naming a tab the browser will not close.
+
 Run the tests through `playwright-devices start`, which starts the phone's side, runs the command, and stops everything it started, whether the tests pass, fail or are stopped with Ctrl-C:
 
 ```sh

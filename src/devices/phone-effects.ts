@@ -4,12 +4,14 @@
  */
 import { appendFile, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { createConnection } from 'node:net';
+import { createServer } from 'node:http';
+import { createConnection, type AddressInfo } from 'node:net';
 import { basename } from 'node:path';
 import { _android, chromium, webkit } from '@playwright/test';
 import { removePlaywrightDriver, requireChromeDebugApp, startChromeCold, stopChromeAfterPlaywright } from './android-chrome-start.ts';
 import { dumpCacheRemover } from './android-native.ts';
 import type { Adb } from './finger-scroll.ts';
+import type { ConnectedTab, SafariTab, SafariTabs } from './ios-tabs.ts';
 import type { ConnectEffects } from './phone-connect.ts';
 import { connectWda } from './wda-client.ts';
 
@@ -49,6 +51,35 @@ async function removeFromSimulator(udid: string, runnerId: string, file: string)
   await rm(`${container}/Documents/${basename(file)}`, { force: true });
 }
 
+/**
+ * Drives one Safari tab: Playwright attaches to every tab an address lists as it connects, so it is given an address
+ * on this Mac that lists this one alone (shyden-labs/playwright-devices#158).
+ */
+async function connectSafariTab(tab: SafariTab): Promise<ConnectedTab> {
+  const server = createServer((_request, response) => {
+    response.setHeader('content-type', 'application/json').end(JSON.stringify([tab]));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject).listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const browser = await webkit.connectOverCDP(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    const [page] = browser.contexts().flatMap((context) => context.pages());
+    if (page === undefined) throw new Error(`Playwright reached no page at ${tab.webSocketDebuggerUrl}`);
+    return { page, release: () => browser.close() };
+  } finally {
+    // Only the connecting reads the list.
+    server.close();
+  }
+}
+
+function safariTabs(url: string): SafariTabs {
+  return {
+    list: async () => (await (await fetch(new URL('/json', url))).json()) as SafariTab[],
+    connect: connectSafariTab,
+  };
+}
+
 /** A server on this Mac's loopback accepts at once; two seconds of silence is no server. */
 const LOOPBACK_CEILING_MS = 2000;
 
@@ -71,6 +102,7 @@ export const REAL_EFFECTS: ConnectEffects = {
         });
     }),
   webkitOverCDP: (url) => webkit.connectOverCDP(url),
+  safariTabs,
   chromiumOverCDP: (url) => chromium.connectOverCDP(url),
   androidDevices: () => _android.devices(),
   connectWda: (url) => connectWda({ url }),

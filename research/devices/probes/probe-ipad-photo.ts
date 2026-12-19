@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { webkit } from '@playwright/test';
 import { iosSession } from '../../../src/devices/device-session.ts';
+import { REAL_EFFECTS } from '../../../src/devices/phone-effects.ts';
 import { connectWda } from '../../../src/devices/wda-client.ts';
 import { startJourneyServer } from '../serve.ts';
 import { PHOTO_GRID_IMAGE } from '../../../src/devices/ios-native.ts';
@@ -31,7 +32,10 @@ const browser = await webkit.connectOverCDP(process.env.IWDP_URL ?? 'http://127.
 const page = browser.contexts().flatMap((c) => c.pages())[0];
 if (page === undefined) throw new Error('Safari has no tab open');
 const wda = await connectWda({ url: wdaUrl });
-const session = iosSession({ page, wda, baseURL: server.baseURL, file: { folder: 'x', label: 'x' } });
+const safari = REAL_EFFECTS.safariTabs(process.env.IWDP_URL ?? 'http://127.0.0.1:9222');
+const [tab] = await safari.list();
+if (tab === undefined) throw new Error('Safari has no tab open');
+const session = iosSession({ tab, safari, page, wda, baseURL: server.baseURL, file: { folder: 'x', label: 'x' } });
 try {
   await session.page.goto('/journey.html');
   await session.page.getByLabel('Photo').tap();

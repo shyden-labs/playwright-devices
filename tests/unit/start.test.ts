@@ -18,12 +18,16 @@ interface Script {
   safariTabs?: number;
   /** False: Safari shows no tab button. */
   tabButton?: boolean;
+  /** Safari shows no tab button once the command has run. */
+  tabButtonGoesAfterRun?: boolean;
   /** False: the long press never shows the tab menu. */
   menuShows?: boolean;
   /** False: "Close All" is tapped but its confirmation never shows. */
   confirmShows?: boolean;
   /** Tabs the proxy lists once it answers (default 1). */
   listedTabs?: number;
+  /** Tabs the proxy lists once the command has run: more than one is a tab a killed test left open (default 1). */
+  leftTabs?: number;
   adbDevices?: string;
   commandCode?: number;
   /** The cleanup list's text at each read, in order; null for no list (default: none at any read). */
@@ -51,6 +55,7 @@ function fakeSpawner(script: Script) {
   let now = 0;
   let statusLooks = 0;
   let closeAllLooks = 0;
+  let commandRan = false;
   const spawned: { name: string; settle: (code: number) => void }[] = [];
   /** Each signal sent, as "<command> <signal>", in order. */
   const signals: string[] = [];
@@ -68,6 +73,7 @@ function fakeSpawner(script: Script) {
         settle = resolve;
       });
       const isCommand = options.inherit === true;
+      commandRan ||= isCommand;
       if (isCommand && script.abortAtMs === undefined) settle(script.commandCode ?? 0);
       if (command === 'xcodebuild' && script.wdaExits !== undefined) spawned.push({ name: 'wda-exit', settle });
       spawned.push({ name: command, settle });
@@ -124,8 +130,10 @@ function fakeSpawner(script: Script) {
         const { value } = body as { value: string };
         const found = (id: string) => Promise.resolve(`{"value":{"ELEMENT":"${id}"}}`);
         const missing = Promise.resolve('{"value":{"error":"no such element"}}');
-        if (value === 'TabOverviewButton') return script.tabButton === false ? missing : found('tabs');
+        if (value === 'TabOverviewButton')
+          return script.tabButton === false || (commandRan && script.tabButtonGoesAfterRun === true) ? missing : found('tabs');
         if (value.startsWith("label == 'New Tab'")) return script.menuShows === false ? missing : found('menu');
+        if (value.startsWith("label == 'Close This Tab'")) return script.safariTabs === 0 ? missing : found('close-one');
         closeAllLooks += 1;
         if ((script.safariTabs ?? 1) < 2) return missing;
         if (closeAllLooks === 1) return found('close-all');
@@ -133,7 +141,11 @@ function fakeSpawner(script: Script) {
       }
       if (url.endsWith('/json')) {
         if (script.iwdpReady === false) return Promise.resolve('[]');
-        return Promise.resolve(JSON.stringify(Array.from({ length: script.listedTabs ?? 1 }, () => ({ webSocketDebuggerUrl: 'ws://x' }))));
+        return Promise.resolve(
+          JSON.stringify(
+            Array.from({ length: (commandRan ? script.leftTabs : script.listedTabs) ?? 1 }, () => ({ webSocketDebuggerUrl: 'ws://x' })),
+          ),
+        );
       }
       return Promise.resolve('{}');
     },
@@ -198,8 +210,16 @@ const OPEN_MENU = [
   MENU,
 ];
 const LEAVE_SAFARI = ['POST http://127.0.0.1:8100/wda/homescreen', 'DELETE http://127.0.0.1:8100/session/s1'];
-/** One tab open: the menu shows, offers no "Close All", and is put away (shyden-labs/playwright-devices#76). */
-const CLOSE_TABS_WITH_ONE_OPEN = [...OPEN_MENU, CLOSE_ALL, ...LEAVE_SAFARI];
+const CLOSE_ONE =
+  'POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"label == \'Close This Tab\' AND type == \'XCUIElementTypeButton\'"}';
+/** One tab open: the menu offers "Close This Tab" in place of "Close All", with no confirmation (shyden-labs/playwright-devices#158). */
+const CLOSE_TABS_WITH_ONE_OPEN = [
+  ...OPEN_MENU,
+  CLOSE_ALL,
+  CLOSE_ONE,
+  'POST http://127.0.0.1:8100/session/s1/element/close-one/click',
+  ...LEAVE_SAFARI,
+];
 
 describe('start iphone', () => {
   it('starts iproxy, WebDriverAgent and the Safari proxy, opens one tab, runs the command, then stops them in reverse', async () => {
@@ -222,6 +242,7 @@ describe('start iphone', () => {
       'GET http://127.0.0.1:9222/json',
       'spawn npx playwright test',
       '  env PLAYWRIGHT_DEVICES_TARGET=iphone IOS_UDID=U IOS_RUNNER_ID=org.example.Runner.xctrunner ANDROID_SERIAL=- PLAYWRIGHT_DEVICES_CLEANUP_LIST=-',
+      'GET http://127.0.0.1:9222/json',
       UNINSTALL_RUNNER,
     ]);
     expect(fake.killed).toEqual(['ios_webkit_debug_proxy', 'xcodebuild', 'iproxy']);
@@ -262,6 +283,51 @@ describe('start iphone', () => {
       ...LEAVE_SAFARI,
     ]);
     expect(fake.calls[from + 10]).toBe('spawn ios_webkit_debug_proxy -c U:9222 > /logs/iwdp-2026-11-26-0100-42.log');
+  });
+
+  it('only puts the menu away when Safari shows its start page, with no tab to close (shyden-labs/playwright-devices#158)', async () => {
+    const fake = fakeSpawner({ safariTabs: 0 });
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(0);
+    const from = fake.calls.indexOf(SAFARI_SESSION);
+    const closing = [...OPEN_MENU, CLOSE_ALL, CLOSE_ONE, ...LEAVE_SAFARI];
+    expect(fake.calls.slice(from, from + closing.length)).toEqual(closing);
+  });
+
+  it('closes the tabs a killed test left open, before stopping what reaches Safari (shyden-labs/playwright-devices#158)', async () => {
+    const fake = fakeSpawner({ leftTabs: 2, commandCode: 1 });
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(1);
+    const ran = fake.calls.indexOf('spawn npx playwright test');
+    expect(fake.calls.slice(ran + 2)).toEqual(['GET http://127.0.0.1:9222/json', ...CLOSE_TABS_WITH_ONE_OPEN, UNINSTALL_RUNNER]);
+  });
+
+  it("says so when those tabs cannot be closed, keeping the command's exit code and stopping everything (shyden-labs/playwright-devices#158)", async () => {
+    const fake = fakeSpawner({ leftTabs: 2, tabButtonGoesAfterRun: true });
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(0);
+    expect(fake.printed).toEqual([
+      'playwright-devices: 2 Safari tabs were left open: Safari shows no tab button (TabOverviewButton), so the tabs open before the run cannot be closed',
+    ]);
+    expect(fake.killed).toEqual(['ios_webkit_debug_proxy', 'xcodebuild', 'iproxy']);
+  });
+
+  it('leaves Safari alone when the proxy no longer answers after the run (shyden-labs/playwright-devices#158)', async () => {
+    const fake = fakeSpawner({ commandCode: 1 });
+    const request = fake.spawner.request.bind(fake.spawner);
+    fake.spawner.request = (method, url, body) =>
+      url.endsWith('/json') && fake.calls.includes('spawn npx playwright test') ? Promise.resolve(null) : request(method, url, body);
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(1);
+    expect(fake.printed).toEqual([]);
+  });
+
+  it('names why the tabs were left open even when it is not an Error (shyden-labs/playwright-devices#158)', async () => {
+    const fake = fakeSpawner({ leftTabs: 2 });
+    const request = fake.spawner.request.bind(fake.spawner);
+    fake.spawner.request = (method, url, body) =>
+      url.endsWith('/element') && fake.calls.includes('spawn npx playwright test')
+        ? // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- a stand-in for a library that rejects with text
+          Promise.reject('the phone went away')
+        : request(method, url, body);
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(0);
+    expect(fake.printed).toEqual(['playwright-devices: 2 Safari tabs were left open: the phone went away']);
   });
 
   it("gives the Safari session 20 s, past WebDriverAgent's own 10 s wait for Safari to settle (shyden-labs/playwright-devices#76)", async () => {

@@ -98,7 +98,9 @@ export interface TouchWatch {
  */
 export function watchTouch(element: Element): TouchWatch {
   const watch: TouchWatch = {};
-  window.addEventListener(
+  // Not the window: Safari on the iPhone told a listener there of none of 13 taps, and the document or the link tapped of
+  // all 9 (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158).
+  document.addEventListener(
     'touchstart',
     (event) => {
       // A dispatched event's path starts at the element it landed on.

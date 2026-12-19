@@ -120,6 +120,32 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
     await expect(page).toHaveURL(/\/journey\.html$/);
   });
 
+  await test.step('open a second tab, act on both and close it', async () => {
+    const opening = page.waitForEvent('popup');
+    await page.getByRole('link', { name: 'Open a second tab' }).tap();
+    const second = await opening;
+    await expect(second).toHaveURL(/\?second$/);
+    await second.getByRole('button', { name: 'Tap me' }).tap();
+    await expect.soft(second.getByTestId('tap-result')).toHaveText('Tapped');
+    await expect.soft(page.getByTestId('tap-result')).toBeEmpty();
+
+    // Each way a phone's browser hides its tab button: a keyboard over it, then a scroll.
+    await second.getByLabel('Name').pressSequentially('Ben');
+    await expect.soft(second.getByTestId('typed-result')).toHaveText('Hello, Ben');
+    await expect.soft(page.getByTestId('typed-result')).toBeEmpty();
+    await page.bringToFront();
+    await fingerScroll();
+    await second.bringToFront();
+    await page.bringToFront();
+    await page.getByLabel('Name').pressSequentially('Ana');
+    await expect.soft(page.getByTestId('typed-result')).toHaveText('Hello, Ana');
+    await expect.soft(second.getByTestId('typed-result')).toHaveText('Hello, Ben');
+
+    await second.close();
+    await page.getByRole('button', { name: 'Tap me' }).tap();
+    await expect.soft(page.getByTestId('tap-result')).toHaveText('Tapped');
+  });
+
   // Last, as each of these stays with the page until the test ends (shyden-labs/playwright-devices#156).
   await test.step('answer requests, run a script first, fix the clock and hear page errors', async () => {
     const errors: string[] = [];
@@ -151,5 +177,12 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
       document.body.append(script);
     });
     await expect.soft.poll(() => errors).toEqual(['TypeError: heard']);
+  });
+
+  // The very last: the run closes this tab itself, and fails if the phone's browser keeps it (shyden-labs/playwright-devices#158).
+  await test.step('leave a second tab open for the run to close', async () => {
+    const opening = page.waitForEvent('popup');
+    await page.getByRole('link', { name: 'Open a second tab' }).tap();
+    await expect(await opening).toHaveURL(/\?second$/);
   });
 });

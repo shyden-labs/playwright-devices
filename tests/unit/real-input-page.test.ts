@@ -488,17 +488,17 @@ describe('realInputPage', () => {
       vi.unstubAllGlobals();
     });
 
-    /** An element in a window that keeps its listeners, so a touch can be sent to it. */
-    function inWindow() {
+    /** An element in a document that keeps its listeners, so a touch can be sent to it. */
+    function inDocument() {
       let listener: ((event: unknown) => void) | undefined;
       const options: unknown[] = [];
-      const view = {
+      const page = {
         addEventListener: (type: string, listen: (event: unknown) => void, how: unknown) => {
           options.push(type, how);
           listener = listen;
         },
       };
-      vi.stubGlobal('window', view);
+      vi.stubGlobal('document', page);
       const element = {};
       const touch = (...path: unknown[]) => listener?.({ composedPath: () => path });
       return { element: element as unknown as Element, touch, options };
@@ -509,28 +509,30 @@ describe('realInputPage', () => {
       ...more,
     });
 
-    it('listens for the next touch alone, before the page can stop it, and never holds up scrolling', () => {
-      const { element, options } = inWindow();
+    // Safari on the iPhone never tells a listener on the window of a touch: 0 of 13 taps, against 9 of 9 on the document
+    // or the link tapped (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158).
+    it('listens on the document for the next touch alone, before its elements can stop it, and never holds up scrolling', () => {
+      const { element, options } = inDocument();
       expect(watchTouch(element)).toEqual({});
       expect(options).toEqual(['touchstart', { capture: true, once: true, passive: true }]);
     });
 
     it('records a hit when the touch lands on the element or inside it', () => {
-      const { element, touch } = inWindow();
+      const { element, touch } = inDocument();
       const watch = watchTouch(element);
       touch(node('SPAN'), element);
       expect(watch).toEqual({ landed: { hit: true, on: '<span>' } });
     });
 
     it("records a hit when the touch lands on the element's own label, which passes the tap on", () => {
-      const { element, touch } = inWindow();
+      const { element, touch } = inDocument();
       const watch = watchTouch(element);
       touch(node('SPAN'), node('LABEL', {}, { control: element }));
       expect(watch.landed?.hit).toBe(true);
     });
 
     it('records a miss naming what the touch landed on', () => {
-      const { element, touch } = inWindow();
+      const { element, touch } = inDocument();
       const watch = watchTouch(element);
       touch(node('DIV', { id: 'banner', 'aria-label': 'Cookies' }), node('BODY'));
       expect(watch).toEqual({ landed: { hit: false, on: '<div id="banner" aria-label="Cookies">' } });

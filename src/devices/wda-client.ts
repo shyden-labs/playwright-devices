@@ -93,6 +93,18 @@ const IPHONE_KEYS = new Map([
 /** Safari's own dismiss buttons for its banners over a page, each its "Not Now" (shyden-labs/playwright-devices#170). */
 const SAFARI_BANNER_DISMISS_IDS = ['DismissAutoDarkModeBannerButton'];
 
+/** The tabs in Safari's tab overview (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158). */
+const TAB_ITEMS = 'name BEGINSWITH "TabOverviewItemView"';
+
+/**
+ * The address alone, all a scroll leaves of Safari's toolbar: no tab button (real iPhone Air, 2026-12-19,
+ * shyden-labs/playwright-devices#158). In the full toolbar the same name is a text field, which a tap would edit.
+ */
+const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
+
+/** The Done button of the keyboard's own toolbar, which covers Safari's (same phone and day); never a page's own Done. */
+const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
+
 export async function connectWda({ url, fetchFn = fetch, clock = realClock, requestCeilingMs = REQUEST_CEILING_MS }: WdaOptions) {
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
     const unanswered = new AbortController();
@@ -161,6 +173,39 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
       if (id === undefined) throw new Error(`WebDriverAgent listed an element with no id: ${JSON.stringify(element)}`);
       return id;
     });
+  }
+
+  /** Taps the first element found; false when there is none, or it left the screen before the tap. */
+  async function tapFirst(using: string, value: string): Promise<boolean> {
+    const [id] = await find(using, value);
+    if (id === undefined) return false;
+    try {
+      await call('POST', `${base}/element/${encodeURIComponent(id)}/click`, {});
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes(VIEW_CHANGING)) return false;
+      throw error;
+    }
+  }
+
+  /** Taps what hides Safari's tab button, if it is there, and waits until it has gone: a second tap would hit what it uncovers. */
+  async function tapAway(using: string, value: string, what: string): Promise<boolean> {
+    if (!(await tapFirst(using, value))) return false;
+    const gone = async (): Promise<boolean> => (await find(using, value)).length === 0;
+    await waitFor(gone, NATIVE_CEILING_MS, `${what} was still there ${NATIVE_CEILING_MS} ms after its tap`);
+    return true;
+  }
+
+  /** Opens Safari's tab overview by its tab button, first bringing the button back from a keyboard over it or a scroll. */
+  async function openTabOverview(): Promise<void> {
+    const opened = async (): Promise<boolean> => {
+      // The keyboard first: right after typing, the tab button is listed under its toolbar, which took the tap.
+      if (await tapAway('class chain', KEYBOARD_DONE, "the keyboard's Done button")) return false;
+      if (await tapFirst('accessibility id', 'TabOverviewButton')) return true;
+      await tapAway('predicate string', SMALL_ADDRESS, "Safari's small address");
+      return false;
+    };
+    await waitFor(opened, NATIVE_CEILING_MS, `Safari's tab button (TabOverviewButton) did not show within ${NATIVE_CEILING_MS} ms`);
   }
 
   async function keyboardShown(): Promise<boolean> {
@@ -371,6 +416,34 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
         dismissed.push(id);
       }
       return dismissed;
+    },
+
+    /**
+     * Brings a tab to the front as a person does: Safari's tab button, then the tab in its overview
+     * (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158). Safari labels a tab with its page's title,
+     * which two tabs can share and a page can lack, so the tabs of that title are tried first, then the others,
+     * until `isFront` says the page shows.
+     */
+    async showTab(title: string, isFront: () => Promise<boolean>): Promise<void> {
+      if (await isFront()) return;
+      const titled = `${TAB_ITEMS} AND label == ${JSON.stringify(title)}`;
+      const tryTab = async (n: number): Promise<void> => {
+        await openTabOverview();
+        let all: string[] = [];
+        const listed = async (): Promise<boolean> => {
+          all = await find('predicate string', TAB_ITEMS);
+          return all.length > 0;
+        };
+        await waitFor(listed, NATIVE_CEILING_MS, `Safari's tab overview did not show within ${NATIVE_CEILING_MS} ms`);
+        const first = await find('predicate string', titled);
+        const tab = [...first, ...all.filter((id) => !first.includes(id))][n];
+        if (tab === undefined) throw new Error(`none of Safari's ${all.length} tabs was the page titled ${JSON.stringify(title)}`);
+        await call('POST', `${base}/element/${encodeURIComponent(tab)}/click`, {});
+        const overviewGone = async (): Promise<boolean> => (await find('predicate string', TAB_ITEMS)).length === 0;
+        await waitFor(overviewGone, NATIVE_CEILING_MS, `Safari's tab overview was still open after ${NATIVE_CEILING_MS} ms`);
+        if (!(await isFront())) await tryTab(n + 1);
+      };
+      await tryTab(0);
     },
 
     /** Looks once, without waiting, and taps the first of `labels` listed; answers it, or undefined when none showed. */

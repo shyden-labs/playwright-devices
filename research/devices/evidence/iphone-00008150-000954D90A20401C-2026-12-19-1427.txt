@@ -1,0 +1,40 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input (5.0m)
+
+
+  1) [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input › open a second tab, act on both and close it 
+
+    Test timeout of 300000ms exceeded.
+
+    Error: page.waitForEvent: Target page, context or browser has been closed
+    =========================== logs ===========================
+    waiting for event "popup"
+    ============================================================
+
+      122 |
+      123 |   await test.step('open a second tab, act on both and close it', async () => {
+    > 124 |     const opening = page.waitForEvent('popup');
+          |                          ^
+      125 |     await page.getByRole('link', { name: 'Open a second tab' }).tap();
+      126 |     const second = await opening;
+      127 |     await expect(second).toHaveURL(/\?second$/);
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:124:26
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:123:3
+
+    attachment #1: page y as each finger landed (text/plain) ───────────────────────────────────────
+    button at 22092: 0 799 1653 2489 3335 4174 5012 5866 6710 7560 8406 9241 10077 10920 11755 12617 13452 14298 15134 15991 16827 17662 18497 19343 20190 21026 21654
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: one tap far down a long page (text/plain) ───────────────────────────────────────
+    6634 ms
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-iphone/error-context.md
+
+  Slow test file: [iphone] › research/devices/journey.spec.ts (5.0m)
+  Consider running tests from slow files in parallel. See: https://playwright.dev/docs/test-parallel
+  1 failed
+    [iphone] › research/devices/journey.spec.ts:8:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: iphone-00008150-000954D90A20401C exit=1
