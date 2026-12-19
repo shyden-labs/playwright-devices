@@ -65,3 +65,16 @@ describe('devices-sim.yml emulator SDK', () => {
     expect(evidence).toContain(`${image}/package.xml`);
   });
 });
+
+describe('devices-sim.yml triggers', () => {
+  it('runs a round when the phone library changes, not only the research around it', () => {
+    // The library moved from research/devices to src/devices (shyden-labs/playwright-devices#54); the paths stayed behind.
+    const paths = /\n {4}paths:\n((?: {6}- .+\n)+)/.exec(workflow)?.[1] ?? '';
+    expect([...paths.matchAll(/- '(.+)'/g)].map((match) => match[1])).toEqual([
+      'src/devices/**',
+      'research/devices/**',
+      'playwright.devices.config.ts',
+      '.github/workflows/devices-sim.yml',
+    ]);
+  });
+});
