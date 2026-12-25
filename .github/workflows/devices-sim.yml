@@ -20,7 +20,7 @@ jobs:
     # The only image with Xcode 27.2 and the iOS 27.2 simulators the laptop measured (runner-images
     # xcode-27-arm64-Readme.md, image 20261104): 3 CPU, 7 GB, nothing else running on it.
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -99,8 +99,10 @@ jobs:
       # limit keeps no log or evidence (round 51808565551, shyden-labs/playwright-devices#38).
       - env:
           UDID: ${{ steps.sim.outputs.udid }}
-        timeout-minutes: 14
-        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
+        timeout-minutes: 20
+        # bash's step shell runs with pipefail, so the journey's exit still fails the step through tee.
+        shell: bash
+        run: zsh research/devices/run-journey.zsh ios-sim "$UDID" 2>&1 | tee "research/devices/evidence/ios-sim-$UDID-console.log"
       # The journey's own evidence, kept before the probes run: round 51815627784 was cancelled mid-upload after
       # them and kept nothing (shyden-labs/playwright-devices#38).
       - if: always()
@@ -114,7 +116,7 @@ jobs:
           if-no-files-found: warn
       # Times each WebDriverAgent call of the photo step and the finger scroll after it (shyden-labs/playwright-devices#38).
       - if: always() && steps.setup.outcome == 'success'
-        timeout-minutes: 12
+        timeout-minutes: 8
         env:
           PROBE: research/devices/probes/probe-photo-timing.ts
           UDID: ${{ steps.sim.outputs.udid }}

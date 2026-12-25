@@ -158,6 +158,22 @@ describe('devices-sim.yml journey evidence', () => {
     expect(upload).toContain('name: ios-sim-${{ matrix.device }}-journey');
   });
 
+  it('gives the iPhone journey room for the slowest start measured, plus the journey itself', () => {
+    // Round 51823447624: on the Duo, bootstatus and addmedia took 11.7 min, WebDriverAgent 68 s, and the step's
+    // 14-minute limit stopped the journey 33 s in (addmedia up to 12.5 min on shyden-labs/playwright-devices#38; the journey 1.8 min).
+    expect(Number(/\btimeout-minutes: (\d+)/.exec(steps[journey] ?? '')?.[1])).toBeGreaterThanOrEqual(18);
+  });
+
+  it('keeps the journey step’s whole console in that evidence, failing the step when the journey fails', () => {
+    // Round 51823447624: WebDriverAgent wrote nothing in 300 s, and what ran before it was only in the job log,
+    // which a cancelled job loses.
+    const step = steps[journey] ?? '';
+    expect(step).toContain('shell: bash');
+    expect(step).toContain(
+      'run: zsh research/devices/run-journey.zsh ios-sim "$UDID" 2>&1 | tee "research/devices/evidence/ios-sim-$UDID-console.log"',
+    );
+  });
+
   it.each([
     'research/devices/evidence/ios-sim-${{ steps.sim.outputs.udid }}-*',
     'test-results/',
