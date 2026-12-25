@@ -72,22 +72,7 @@ jobs:
           # 45064693169's iPad mini boot hung as free memory fell from 60% to 13% (shyden-labs/playwright-devices#46), with nothing else running.
           ( while :; do echo "resources: $(memory_pressure -Q | tail -1); $(df -h / | awk 'NR==2 {print $4 " free on /"}'); top: $(top -l 1 -o mem -n 5 -stats command,mem | tail -5 | tr -s ' ' | tr '\n' ',')"; sleep 30; done ) &
           monitor=$!
-          # With the Mac's Spotlight and these simulator services on, `simctl addmedia` waited 12.5 min (round
-          # 50522908361); with them off, 2 s (round 50527270880). Safari, Photos and Files need none of them.
-          sudo mdutil -a -i off
-          root=$(xcrun simctl list runtimes -j | node -e '
-            let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () =>
-              console.log(JSON.parse(s).runtimes.find((r) => r.identifier === process.env.RUNTIME).runtimeRoot));')
-          flags=()
-          for job in apsd geod amsengagementd amsaccountsd mobileassetd triald duetexpertd siriactionsd assistantd \
-            passwordbreachd cloudd healthd chronod suggestd searchd newsd photoanalysisd mediaanalysisd ReportCrash \
-            spindump storagekitd coreduetd biomed parsecd homed gamed financed weatherd tipsd remindd itunesstored \
-            appstored intelligenceplatformd knowledgeconstructiond modelcatalogd generativeexperiencesd feedbackd; do
-            # Only a service this runtime has: simctl refuses a job it does not know.
-            if [ -e "$root/System/Library/LaunchDaemons/com.apple.$job.plist" ]; then flags+=("--disabledJob=com.apple.$job"); fi
-          done
-          echo "services off: ${flags[*]}"
-          xcrun simctl boot "$udid" "${flags[@]}"
+          xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           kill $monitor
       # The same WebDriverAgent took 4 to 13 minutes of every job to build (shyden-labs/playwright-devices#38).

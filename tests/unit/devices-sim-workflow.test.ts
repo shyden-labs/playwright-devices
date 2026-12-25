@@ -41,15 +41,6 @@ describe('devices-sim.yml simulator boot', () => {
     expect(minutes).toBeLessThanOrEqual(6);
     expect(boot).toContain('memory_pressure');
   });
-
-  it("boots with the Mac's Spotlight and the simulator's unused services off, each only where the runtime has it", () => {
-    // Round 50522908361: `simctl addmedia` waited 12.5 min behind them; with them off, 2 s (round 50527270880).
-    const boot = stepsOf(workflow).find((step) => step.includes('xcrun simctl bootstatus')) ?? '';
-    expect(boot).toContain('sudo mdutil -a -i off');
-    expect(boot).toMatch(/for job in [^;]*\bphotoanalysisd\b[^;]*\bmediaanalysisd\b/);
-    expect(boot).toContain('if [ -e "$root/System/Library/LaunchDaemons/com.apple.$job.plist" ]');
-    expect(boot).toContain('xcrun simctl boot "$udid" "${flags[@]}"');
-  });
 });
 
 describe('devices-sim.yml emulator SDK', () => {
