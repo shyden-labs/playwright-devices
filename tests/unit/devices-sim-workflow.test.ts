@@ -112,3 +112,34 @@ describe('devices-sim.yml WebDriverAgent build', () => {
     expect(script.indexOf('xcodebuild build-for-testing')).toBeLessThan(script.indexOf('build_wda\nfi'));
   });
 });
+
+describe('devices-sim.yml step limits', () => {
+  // Round 51808565551 (febf36e): the iPhone 18 Pro's journey ran on until the job's 40-minute limit, GitHub
+  // cancelled the job, and a cancelled job keeps neither its log nor its evidence (HTTP 404, no artifact). A step
+  // that reaches its own limit fails instead, so the always() evidence steps after it still run.
+  const jobs = Object.fromEntries(
+    workflow
+      .split(/\n(?= {2}[a-z-]+:\n)/)
+      .slice(1)
+      .map((text) => [/^ {2}([a-z-]+):/.exec(text)?.[1] ?? '', text]),
+  );
+  const minutesOf = (text: string) => Number(/\btimeout-minutes: (\d+)/.exec(text)?.[1]);
+  /** Steps that drive a device, and so can hang until the job's limit. */
+  const driving = (text: string) =>
+    stepsOf(text).filter((step) => step.includes('run-journey.zsh') || step.includes('reactivecircus/android-emulator-runner@'));
+
+  it.each(['ios-sim', 'android-emulator'])('%s gives every step that drives a device its own limit', (job) => {
+    const steps = driving(jobs[job] ?? '');
+    expect(steps.length).toBeGreaterThan(0);
+    for (const step of steps) expect(minutesOf(step), step).toBeGreaterThan(0);
+  });
+
+  it.each(['ios-sim', 'android-emulator'])(
+    '%s leaves at least 8 minutes of its job limit for setup and the evidence, whatever every limited step uses',
+    (job) => {
+      const text = jobs[job] ?? '';
+      const limited = stepsOf(text).reduce((sum, step) => sum + (minutesOf(step) || 0), 0);
+      expect(limited).toBeLessThanOrEqual(minutesOf(text) - 8);
+    },
+  );
+});

@@ -20,7 +20,7 @@ jobs:
     # The only image with Xcode 27.2 and the iOS 27.2 simulators the laptop measured (runner-images
     # xcode-27-arm64-Readme.md, image 20261104): 3 CPU, 7 GB, nothing else running on it.
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -95,17 +95,22 @@ jobs:
             ~/Library/Caches/playwright-devices/wda-sim/src
             ~/Library/Caches/playwright-devices/wda-sim/derived-sim
           key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}
+      # Each device step stops at its own limit, so the evidence steps below still run: a job cancelled at its
+      # limit keeps no log or evidence (round 51808565551, shyden-labs/playwright-devices#38).
       - env:
           UDID: ${{ steps.sim.outputs.udid }}
+        timeout-minutes: 14
         run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
       # Times each WebDriverAgent call of the photo step and the finger scroll after it (shyden-labs/playwright-devices#38).
       - if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 12
         env:
           PROBE: research/devices/probes/probe-photo-timing.ts
           UDID: ${{ steps.sim.outputs.udid }}
         run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
       # Where the Colour tap lands after typing (shyden-labs/playwright-devices#38).
       - if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 4
         env:
           DEVICE_SPEC: colour-tap.probe.ts
           UDID: ${{ steps.sim.outputs.udid }}
@@ -162,7 +167,9 @@ jobs:
             /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
             /usr/local/lib/android/sdk/emulator
           key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
+      # Its own limit, so the evidence steps after it still run (see the iOS journey step).
       - uses: reactivecircus/android-emulator-runner@v2.38.0
+        timeout-minutes: 25
         with:
           api-level: 36
           # The Play Store image carries Chrome, as the phone does.
