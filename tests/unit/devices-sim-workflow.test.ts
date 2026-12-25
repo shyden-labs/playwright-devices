@@ -145,11 +145,12 @@ describe('devices-sim.yml step limits', () => {
 });
 
 describe('devices-sim.yml journey evidence', () => {
+  const minutesOf = (text: string) => Number(/\btimeout-minutes: (\d+)/.exec(text)?.[1]);
   // Round 51815627784 (30b4f0c): the iPhone 18 Pro journey failed in 6.4 min, then the probes overran their limits,
   // copying the evidence took 7 min, and the job was cancelled mid-upload: nothing of the journey was kept.
   const steps = stepsOf(workflow.split(/\n(?= {2}android-emulator:\n)/)[0] ?? '');
   const journey = steps.findIndex((step) => step.includes('run-journey.zsh') && !/PROBE:|DEVICE_SPEC:/.test(step));
-  const upload = steps[journey + 1] ?? '';
+  const upload = steps[journey + 2] ?? '';
 
   it('uploads the iPhone journey’s evidence straight after the journey, before any probe runs', () => {
     expect(journey).toBeGreaterThan(-1);
@@ -174,10 +175,23 @@ describe('devices-sim.yml journey evidence', () => {
     );
   });
 
+  it('saves the simulator’s own log of Safari, its web pages and crashes before that upload, within its own limit', () => {
+    // Round 51828486102: the Duo journey lost Safari's page during the photo step, and nothing kept said why (the
+    // Android job keeps logcat; the iPhone job kept no simulator log).
+    const log = steps[journey + 1] ?? '';
+    expect(log).toMatch(/- if: always\(\)\n/);
+    expect(minutesOf(log)).toBeGreaterThan(0);
+    expect(log).toContain('xcrun simctl spawn "$UDID" log show --last 25m --style compact');
+    for (const process of ['MobileSafari', 'com.apple.WebKit.WebContent', 'webinspectord', 'ReportCrash'])
+      expect(log).toContain(`process == "${process}"`);
+    expect(log).toContain('> "research/devices/evidence/ios-sim-$UDID-simulator-log.txt"');
+  });
+
   it.each([
     'research/devices/evidence/ios-sim-${{ steps.sim.outputs.udid }}-*',
     'test-results/',
     '~/Library/Caches/playwright-devices/wda-sim/logs-sim/',
+    '~/Library/Logs/DiagnosticReports/',
   ])('keeps %s', (path) => {
     expect(upload).toContain(`            ${path}\n`);
   });
