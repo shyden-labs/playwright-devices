@@ -19,7 +19,9 @@ jobs:
   ios-sim:
     # The only image with Xcode 27.2 and the iOS 27.2 simulators the laptop measured (runner-images
     # xcode-27-arm64-Readme.md, image 20261104): 3 CPU, 7 GB, nothing else running on it.
-    runs-on: xcode-27
+    # Both images, side by side: the 20261123 xcode-27 image ran the journey in 1.8 min, its 20261216 one keeps the
+    # load near 500 for over 15 min (shyden-labs/playwright-devices#38).
+    runs-on: ${{ matrix.image }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -29,7 +31,8 @@ jobs:
         # press at all (run 44887028405), while 27.1 opened it at the first tap.
         # No iPads (Shyden, 2026-11-24, shyden-labs/playwright-devices#38): 5 of 22 iPad boots froze as
         # SimRenderServer reached about 6.3 GB of the runner's 7 GB (shyden-labs/playwright-devices#46); the laptop's simulator runs them.
-        include:
+        image: [xcode-27, macos-26]
+        target:
           - { device: 'iPhone 18 Pro', runtime: 'iOS-27-0' }
           - { device: 'iPhone Duo', runtime: 'iOS-27-1' }
     steps:
@@ -46,15 +49,19 @@ jobs:
           node-version: ${{ steps.node.outputs.version }}
           cache: 'npm'
       - run: npm ci --ignore-scripts
-      - run: sudo xcode-select -s /Applications/Xcode_27.2.app
+      - run: |
+          echo "image: $ImageOS $ImageVersion; $(sysctl -n hw.ncpu) CPU, $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+          ls -d /Applications/Xcode*.app
+          xcrun simctl list runtimes | grep -i ios || true
+          sudo xcode-select -s /Applications/Xcode_27.2.app
       - run: brew install ios-webkit-debug-proxy
       # A boot takes 1.5-3.6 min; run 45054025779's iPad Pro took 9.1 min and the job was then cancelled
       # with no reason (shyden-labs/playwright-devices#46): a hung boot now fails at 6 min, saying so.
       - id: sim
         timeout-minutes: 6
         env:
-          DEVICE: ${{ matrix.device }}
-          RUNTIME: com.apple.CoreSimulator.SimRuntime.${{ matrix.runtime }}
+          DEVICE: ${{ matrix.target.device }}
+          RUNTIME: com.apple.CoreSimulator.SimRuntime.${{ matrix.target.runtime }}
         run: |
           udid=$(xcrun simctl list devices available -j | node -e '
             let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
@@ -137,6 +144,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ios-sim-${{ matrix.device }}
+          name: ios-sim-${{ matrix.image }}-${{ matrix.target.device }}
           path: ci-evidence/
           if-no-files-found: warn
