@@ -72,25 +72,7 @@ jobs:
           # 45064693169's iPad mini boot hung as free memory fell from 60% to 13% (shyden-labs/playwright-devices#46), with nothing else running.
           ( while :; do echo "resources: $(memory_pressure -Q | tail -1); $(df -h / | awk 'NR==2 {print $4 " free on /"}'); top: $(top -l 1 -o mem -n 5 -stats command,mem | tail -5 | tr -s ' ' | tr '\n' ',')"; sleep 30; done ) &
           monitor=$!
-          # A fresh simulator's own services kept the load at 200 to 550 on 3 CPUs for over 15 minutes, with the Mac's
-          # Spotlight indexing its disk meanwhile (round 50522908361). None of these is Safari's, Photos' or Files'.
-          sudo mdutil -a -i off || true
-          root=$(xcrun simctl list runtimes -j | node -e '
-            let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () =>
-              console.log(JSON.parse(s).runtimes.find((r) => r.identifier === process.env.RUNTIME).runtimeRoot));')
-          echo "jobs: $(cd "$root/System/Library/LaunchDaemons" && ls | sed 's/\.plist$//' | tr '\n' ' ')"
-          flags=()
-          for job in apsd geod amsengagementd amsaccountsd mobileassetd triald triald_system duetexpertd siriactionsd assistantd \
-            passwordbreachd cloudd healthd chronod suggestd searchd newsd photoanalysisd mediaanalysisd mediaanalysisd-service \
-            ReportCrash spindump storagekitd coreduetd biomed BiomeAgent proactiveeventtrackerd parsecd parsec-fbf homed \
-            gamed financed weatherd tipsd remindd calaccessd dataaccess.dataaccessd itunesstored appstored akd \
-            intelligenceplatformd knowledgeconstructiond modelcatalogd generativeexperiencesd naturallanguaged feedbackd; do
-            if [ -e "$root/System/Library/LaunchDaemons/com.apple.$job.plist" ]; then
-              flags+=("--disabledJob=com.apple.$job")
-            fi
-          done
-          echo "disabled: ${flags[*]}"
-          xcrun simctl boot "$udid" "${flags[@]}"
+          xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           kill $monitor
       # The same WebDriverAgent took 4 to 13 minutes of every job to build (shyden-labs/playwright-devices#38).
