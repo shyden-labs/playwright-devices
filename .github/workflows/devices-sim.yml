@@ -101,6 +101,17 @@ jobs:
           UDID: ${{ steps.sim.outputs.udid }}
         timeout-minutes: 14
         run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
+      # The journey's own evidence, kept before the probes run: round 51815627784 was cancelled mid-upload after
+      # them and kept nothing (shyden-labs/playwright-devices#38).
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ios-sim-${{ matrix.device }}-journey
+          path: |
+            research/devices/evidence/ios-sim-${{ steps.sim.outputs.udid }}-*
+            test-results/
+            ~/Library/Caches/playwright-devices/wda-sim/logs-sim/
+          if-no-files-found: warn
       # Times each WebDriverAgent call of the photo step and the finger scroll after it (shyden-labs/playwright-devices#38).
       - if: always() && steps.setup.outcome == 'success'
         timeout-minutes: 12

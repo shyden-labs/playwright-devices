@@ -143,3 +143,26 @@ describe('devices-sim.yml step limits', () => {
     },
   );
 });
+
+describe('devices-sim.yml journey evidence', () => {
+  // Round 51815627784 (30b4f0c): the iPhone 18 Pro journey failed in 6.4 min, then the probes overran their limits,
+  // copying the evidence took 7 min, and the job was cancelled mid-upload: nothing of the journey was kept.
+  const steps = stepsOf(workflow.split(/\n(?= {2}android-emulator:\n)/)[0] ?? '');
+  const journey = steps.findIndex((step) => step.includes('run-journey.zsh') && !/PROBE:|DEVICE_SPEC:/.test(step));
+  const upload = steps[journey + 1] ?? '';
+
+  it('uploads the iPhone journey’s evidence straight after the journey, before any probe runs', () => {
+    expect(journey).toBeGreaterThan(-1);
+    expect(upload).toContain('actions/upload-artifact@');
+    expect(upload).toMatch(/- if: always\(\)\n/);
+    expect(upload).toContain('name: ios-sim-${{ matrix.device }}-journey');
+  });
+
+  it.each([
+    'research/devices/evidence/ios-sim-${{ steps.sim.outputs.udid }}-*',
+    'test-results/',
+    '~/Library/Caches/playwright-devices/wda-sim/logs-sim/',
+  ])('keeps %s', (path) => {
+    expect(upload).toContain(`            ${path}\n`);
+  });
+});
