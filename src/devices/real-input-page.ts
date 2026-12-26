@@ -9,7 +9,7 @@
  * method: it never falls back to Playwright's synthetic events.
  */
 import type { JSHandle, Locator, Page } from '@playwright/test';
-import type { Box } from './screen-map.ts';
+import type { Box, ScreenMapUse } from './screen-map.ts';
 import type { ScreenPoint, WdaClock } from './wda-client.ts';
 import { realClock } from './clock.ts';
 
@@ -152,7 +152,7 @@ export interface RealInputPageOptions {
    * Reads where the page sits on the screen once, giving the screen point at the centre of any page box: one read
    * serves every point of one action, as a read can take seconds (shyden-labs/playwright-devices#161).
    */
-  readScreenMap: () => Promise<(box: Box) => ScreenPoint>;
+  readScreenMap: (use?: ScreenMapUse) => Promise<(box: Box) => ScreenPoint>;
   /**
    * Runs once at the start of each input action, before anything of it is read: on the iPhone it clears Safari's
    * banners, which can slide over the page (shyden-labs/playwright-devices#170). Once per action, not per read or
@@ -310,7 +310,7 @@ export function realInputPage(
     const far = view.height * DRAG_FAR;
     // Below what shows: the finger pushes the page up; above: down.
     const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
-    const toScreen = await readScreenMap();
+    const toScreen = await readScreenMap('drag');
     // Never a flick: it coasted past a near target and the next one back, up to 11 times (real iPhone,
     // shyden-labs/playwright-devices#194), and takes longer than the drags that cover the same way
     // (shyden-labs/playwright-devices#161).

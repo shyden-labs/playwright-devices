@@ -13,7 +13,7 @@
  * own coordinates, so a tap after typing landed on the line above its target
  * (shyden-labs/playwright-devices#54, 2026-11-26).
  */
-import { MARKER_CSS_SIZE, screenMap, type Box, type MarkerPlace } from './screen-map.ts';
+import { MARKER_CSS_SIZE, screenMap, type Box, type MarkerPlace, type ScreenMapUse } from './screen-map.ts';
 import type { ScreenPoint, WdaClock } from './wda-client.ts';
 import { realClock } from './clock.ts';
 
@@ -84,6 +84,17 @@ function pageAt(): string {
   ]);
 }
 
+/** A `whatShows` reading's page width and zoom: its first and last entries. */
+function widthAndZoom(shows: string): string {
+  const list = JSON.parse(shows) as unknown[];
+  return JSON.stringify([list[0], list.at(-1)]);
+}
+
+/** Whether two `whatShows` readings have the same page width and zoom. */
+function sameZoomAndWidth(a: string, b: string): boolean {
+  return widthAndZoom(a) === widthAndZoom(b);
+}
+
 function removeMarker({ label }: MarkerSpec): void {
   for (const marker of document.querySelectorAll(`[aria-label="${label}"]`)) marker.remove();
 }
@@ -137,13 +148,22 @@ async function settledRect(reader: MarkerReader, clock: WdaClock, first: Box): P
  * read back 100 by 102 points while the keyboard moved the page (2026-11-20). Each
  * read is a search of the page's accessibility tree, 1.95 s on a large page
  * (shyden-labs/playwright-devices#161), so the map is kept, and read again only
- * once what shows has changed.
+ * once what shows has changed. For a drag it is kept while the zoom and the page's
+ * width hold: a toolbar or keyboard that moved shifts where the drag starts, still
+ * inside what shows, but not how far it moves the page.
  */
-export function screenMapOf(page: MarkerPage, reader: MarkerReader, clock: WdaClock = realClock): () => Promise<(box: Box) => ScreenPoint> {
+export function screenMapOf(
+  page: MarkerPage,
+  reader: MarkerReader,
+  clock: WdaClock = realClock,
+): (use?: ScreenMapUse) => Promise<(box: Box) => ScreenPoint> {
   const spec: MarkerSpec = { label: MARKER_LABEL, size: MARKER_CSS_SIZE };
   let kept: { shows: string; toScreen: (box: Box) => ScreenPoint } | undefined;
-  const read = async (): Promise<(box: Box) => ScreenPoint> => {
-    if (kept !== undefined && (await page.evaluate(whatShows, undefined)) === kept.shows) return kept.toScreen;
+  const read = async (use?: ScreenMapUse): Promise<(box: Box) => ScreenPoint> => {
+    if (kept !== undefined) {
+      const shows = await page.evaluate(whatShows, undefined);
+      if (shows === kept.shows || (use === 'drag' && sameZoomAndWidth(shows, kept.shows))) return kept.toScreen;
+    }
     const place = await page.evaluate(drawMarker, spec);
     try {
       const map = screenMap(place, await restingRect(page, reader, clock));
@@ -159,8 +179,8 @@ export function screenMapOf(page: MarkerPage, reader: MarkerReader, clock: WdaCl
       if (!page.isClosed()) await page.evaluate(removeMarker, spec);
     }
   };
-  return async () => {
-    const toScreen = await read().catch((error: unknown) => {
+  return async (use) => {
+    const toScreen = await read(use).catch((error: unknown) => {
       if (PAGE_CLOSED.test(String(error))) return undefined;
       throw error;
     });
