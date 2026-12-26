@@ -162,8 +162,9 @@ describe('iosSession', () => {
 
     await session.page.mouse.click(10, 20);
 
-    // What shows, the marker drawn, what shows once it settled (the kept map's key), the marker removed.
-    expect(steps).toEqual(['clear banners', 'read page', 'read page', 'read page', 'read page', 'tap']);
+    // What shows, the marker drawn, where the page is before and after the marker's read (unchanged: one read is
+    // enough), what shows once it settled (the kept map's key), the marker removed.
+    expect(steps).toEqual(['clear banners', 'read page', 'read page', 'read page', 'read page', 'read page', 'read page', 'tap']);
   });
 
   it('screenshots the device through WebDriverAgent', async () => {

@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import type { ScreenPoint, WdaClock } from '../../src/devices/wda-client.ts';
 import { MARKER_LABEL, screenMapOf, type MarkerPage } from '../../src/devices/screen-marker.ts';
@@ -47,19 +48,16 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
   return {
     isClosed: () => false,
     evaluate: <R, A>(fn: (arg: A) => R, arg: A) => {
-      const g = globalThis as Record<string, unknown>;
-      const before = { document: g.document, window: g.window, visualViewport: g.visualViewport };
-      g.document = document;
       const innerHeight = view.innerHeight ?? 800;
-      g.window = { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth: 400, innerHeight };
-      g.visualViewport = { offsetLeft: 0, offsetTop: 0, width: 400, height: innerHeight, scale: 1 };
-      try {
-        return Promise.resolve(fn(arg));
-      } finally {
-        g.document = before.document;
-        g.window = before.window;
-        g.visualViewport = before.visualViewport;
-      }
+      const pageGlobals = {
+        document,
+        window: { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth: 400, innerHeight },
+        visualViewport: { offsetLeft: 0, offsetTop: 0, width: 400, height: innerHeight, scale: 1 },
+      };
+      // Built from its source in a context of the page's own globals, as Playwright sends it: a function that
+      // calls a helper of its module fails here as it does in Safari.
+      const fromSource = runInNewContext(`(${fn.toString()})`, pageGlobals) as (arg: A) => R;
+      return Promise.resolve(fromSource(arg));
     },
   };
 }
@@ -144,8 +142,6 @@ describe('screenMapOf', () => {
     const view: FakeView = { ...UNSCROLLED };
     const rects = [
       { x: 0, y: 68, width: 100, height: 100 },
-      { x: 0, y: 68, width: 100, height: 100 },
-      { x: 0, y: 20, width: 100, height: 100 },
       { x: 0, y: 20, width: 100, height: 100 },
     ];
     const reader = { rectOf: () => Promise.resolve(rects.shift() as Box) };
