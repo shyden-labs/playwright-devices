@@ -99,6 +99,10 @@ jobs:
       # limit keeps no log or evidence (round 51808565551, shyden-labs/playwright-devices#38).
       - env:
           UDID: ${{ steps.sim.outputs.udid }}
+          # Each WebDriverAgent call (Node's util.debuglog) and each page call (Playwright's own log) with its time, to
+          # tell which side holds a pause (shyden-labs/playwright-devices#55).
+          NODE_DEBUG: playwright-devices
+          DEBUG: pw:api
         timeout-minutes: 20
         # bash's step shell runs with pipefail, so the journey's exit still fails the step through tee.
         shell: bash

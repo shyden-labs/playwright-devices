@@ -246,3 +246,16 @@ describe('devices-sim.yml saved emulator', () => {
     expect(routes).toContain('emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim\n');
   });
 });
+
+describe('devices-sim.yml call timing', () => {
+  // shyden-labs/playwright-devices#55: round 51885507603's Duo paused 63 s with no log saying whether WebDriverAgent
+  // or the page held it. Node's util.debuglog switch for the library's WebDriverAgent calls, and Playwright's own
+  // DEBUG=pw:api for the page's, put each call's time in the journey's console.
+  const steps = stepsOf(workflow.split(/\n(?= {2}android-emulator:\n)/)[0] ?? '');
+  const journey = steps.find((step) => step.includes('run-journey.zsh') && !/PROBE:|DEVICE_SPEC:/.test(step)) ?? '';
+
+  it('logs every WebDriverAgent call and page call of the iPhone journey, with times', () => {
+    expect(journey).toMatch(/\n\s+NODE_DEBUG: playwright-devices\n/);
+    expect(journey).toMatch(/\n\s+DEBUG: pw:api\n/);
+  });
+});

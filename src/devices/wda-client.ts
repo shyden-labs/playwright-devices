@@ -2,6 +2,7 @@
  * A small WebDriverAgent client: real touches and keys on an iPhone, an iPad
  * or the iOS Simulator (shyden-labs/playwright-devices#7).
  */
+import { debuglog } from 'node:util';
 import { realClock } from './clock.ts';
 
 /** Time, passed in so tests can move it. */
@@ -17,6 +18,11 @@ export interface WdaOptions {
   clock?: WdaClock;
   /** How long one request may go unanswered before it fails naming itself. */
   requestCeilingMs?: number;
+  /**
+   * Where each call and how long it took is written. Off unless `NODE_DEBUG` names `playwright-devices` (Node's
+   * `util.debuglog`), as on the CI simulators (shyden-labs/playwright-devices#55).
+   */
+  log?: (line: string) => void;
 }
 
 /**
@@ -129,7 +135,13 @@ const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOth
 /** The Done button of the keyboard's own toolbar, which covers Safari's (same phone and day); never a page's own Done. */
 const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
 
-export async function connectWda({ url, fetchFn = fetch, clock = realClock, requestCeilingMs = REQUEST_CEILING_MS }: WdaOptions) {
+export async function connectWda({
+  url,
+  fetchFn = fetch,
+  clock = realClock,
+  requestCeilingMs = REQUEST_CEILING_MS,
+  log = debuglog('playwright-devices'),
+}: WdaOptions) {
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
     const unanswered = new AbortController();
     const timer = setTimeout(() => {
@@ -137,6 +149,7 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     }, requestCeilingMs);
     let parsed: { value: unknown };
     let response: Response;
+    const sent = clock.now();
     try {
       response = await fetchFn(new URL(path, url), {
         method,
@@ -145,9 +158,13 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
         signal: unanswered.signal,
       });
       parsed = (await response.json()) as { value: unknown };
+    } catch (error) {
+      log(`${method} ${path} got no answer after ${clock.now() - sent} ms: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
     } finally {
       clearTimeout(timer);
     }
+    log(`${method} ${path} answered ${response.status} after ${clock.now() - sent} ms`);
     if (!response.ok) {
       const message =
         (parsed.value as { message?: string; error?: string } | null)?.message ?? (parsed.value as { error?: string } | null)?.error;

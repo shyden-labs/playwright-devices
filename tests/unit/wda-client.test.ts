@@ -946,3 +946,42 @@ describe("WebDriverAgent's answers in their other shapes", () => {
     await expect(client.typeText('a')).rejects.toThrow('WebDriverAgent listed an element with no id: {}');
   });
 });
+
+describe('call log (shyden-labs/playwright-devices#55)', () => {
+  // Round 51885507603's Duo paused 63 s mid far tap with nothing in WebDriverAgent's log or the page's touches to
+  // say which side held it. Each call's time, kept in the round, says whether WebDriverAgent did.
+  /** A clock that moves `ms` forward while each `elements` call is out. */
+  function slowElements(ms: number) {
+    let t = 0;
+    const clock: WdaClock = { now: () => t, sleep: (wait: number) => Promise.resolve(void (t += wait)) };
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': () => ((t += ms), [{ ELEMENT: 'kb' }]),
+      'POST /session/s1/wda/keys': () => null,
+    });
+    return { clock, wda };
+  }
+
+  it('writes each call with how long WebDriverAgent took to answer it', async () => {
+    const { clock, wda } = slowElements(1200);
+    const lines: string[] = [];
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock, log: (line) => lines.push(line) });
+
+    await client.pressKey('Enter');
+
+    expect(lines).toContain('POST /session/s1/elements answered 200 after 1200 ms');
+    expect(lines).toContain('POST /session/s1/wda/keys answered 200 after 0 ms');
+  });
+
+  it('writes a call that got no answer, naming it and how long it waited', async () => {
+    const lines: string[] = [];
+    const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{ ELEMENT: 'kb' }] });
+    const fetchFn: typeof fetch = (input, init) =>
+      input instanceof URL && input.pathname.endsWith('/wda/keys') ? Promise.reject(new Error('socket hang up')) : wda.fetchFn(input, init);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn, clock: fakeClock(), log: (line) => lines.push(line) });
+
+    await expect(client.pressKey('Enter')).rejects.toThrow('socket hang up');
+
+    expect(lines).toContain('POST /session/s1/wda/keys got no answer after 0 ms: socket hang up');
+  });
+});
