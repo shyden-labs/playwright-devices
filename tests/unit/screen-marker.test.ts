@@ -22,8 +22,8 @@ interface FakeView {
 
 const UNSCROLLED: FakeView = { scrollX: 0, scrollY: 0, markerClient: { x: 0, y: 0 } };
 
-/** A page stand-in: runs each evaluated function against a tiny fake DOM and records what it did. */
-function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
+/** A tiny fake DOM holding what is drawn, recording each draw and removal in `log`. */
+function fakeDocument(log: string[], view: FakeView) {
   const body = {
     children: [] as Record<string, unknown>[],
     append(el: Record<string, unknown>) {
@@ -31,7 +31,7 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
       log.push(`drawn ${String(el.ariaLabel)} ${JSON.stringify(el.style)} role=${String(el.role)}`);
     },
   };
-  const document = {
+  return {
     body,
     createElement: () => {
       const el: Record<string, unknown> = {
@@ -49,19 +49,37 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
     },
     querySelectorAll: () => body.children,
   };
+}
+
+/** The page's globals as the view stands now, around a document. */
+function pageGlobals(document: ReturnType<typeof fakeDocument>, view: FakeView) {
+  const innerHeight = view.innerHeight ?? 800;
+  const innerWidth = view.innerWidth ?? 400;
+  return {
+    document,
+    window: { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth, innerHeight },
+    visualViewport: { offsetLeft: 0, offsetTop: 0, width: innerWidth, height: innerHeight, scale: view.scale ?? 1 },
+  };
+}
+
+/** A page stand-in: runs each evaluated function against a tiny fake DOM and records what it did. */
+function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
+  const document = fakeDocument(log, view);
   return {
     isClosed: () => false,
     evaluate: <R, A>(fn: (arg: A) => R, arg: A) => {
-      const innerHeight = view.innerHeight ?? 800;
-      const pageGlobals = {
-        document,
-        window: { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth: view.innerWidth ?? 400, innerHeight },
-        visualViewport: { offsetLeft: 0, offsetTop: 0, width: view.innerWidth ?? 400, height: innerHeight, scale: view.scale ?? 1 },
-      };
-      // Built from its source in a context of the page's own globals, as Playwright sends it: a function that
-      // calls a helper of its module fails here as it does in Safari.
-      const fromSource = runInNewContext(`(${fn.toString()})`, pageGlobals) as (arg: A) => R;
-      return Promise.resolve(fromSource(arg));
+      // First built from its source against a scratch copy of the page, as Playwright sends it: a function that
+      // calls a helper of its module fails here as it did in Safari (shyden-labs/playwright-devices#161).
+      (runInNewContext(`(${fn.toString()})`, pageGlobals(fakeDocument([], view), view)) as (arg: A) => R)(arg);
+      // Then run here, against the page itself, so what it did is recorded.
+      const g = globalThis as Record<string, unknown>;
+      const before = { document: g.document, window: g.window, visualViewport: g.visualViewport };
+      Object.assign(g, pageGlobals(document, view));
+      try {
+        return Promise.resolve(fn(arg));
+      } finally {
+        Object.assign(g, before);
+      }
     },
   };
 }
