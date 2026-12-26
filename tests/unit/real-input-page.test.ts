@@ -161,7 +161,7 @@ function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?:
   const page = realInputPage(fakePage(calls, box, view, state), {
     phone: 'the iPhone',
     input: fakeInput(calls, state),
-    readScreenMap: () => (screenReads.push('read'), Promise.resolve(centreOnScreen)),
+    readScreenMap: (use?: 'drag') => (screenReads.push(use ?? 'aim'), Promise.resolve(centreOnScreen)),
     baseURL: 'http://127.0.0.1:4173/',
     clock,
   });
@@ -420,7 +420,8 @@ describe('realInputPage', () => {
     await page.getByLabel('Colour').tap();
 
     expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
-    expect(screenReads).toHaveLength(2);
+    // The drag asks for a map that may be kept past a toolbar move; the tap, for where the page sits now.
+    expect(screenReads).toEqual(['drag', 'aim']);
   });
 
   it('drags the page down by finger when the target is above what shows', async () => {
