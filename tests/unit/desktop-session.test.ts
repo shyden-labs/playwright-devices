@@ -1,11 +1,24 @@
 import type { FileChooser, Page } from '@playwright/test';
 import { describe, expect, it, vi } from 'vitest';
-import { desktopPage, desktopSession, focusedSelect } from '../../src/devices/desktop-session.ts';
+import { desktopPage, desktopSession, focusedSelect, landingAt } from '../../src/devices/desktop-session.ts';
+
+/** What a stand-in locator's centre lands on: the locator's own button unless a test says otherwise. */
+type Landing = { hit: boolean; on: string };
+const ON_TARGET: Landing = { hit: true, on: '<button>' };
 
 /** A Playwright locator stand-in; records the calls it answers. */
-function fakeLocator(name: string, calls: string[]): unknown {
+function fakeLocator(name: string, calls: string[], landing: Landing = ON_TARGET): unknown {
   return {
     name,
+    toString: () => `locator(${name})`,
+    scrollIntoViewIfNeeded: () => {
+      calls.push(`scroll ${name}`);
+      return Promise.resolve();
+    },
+    evaluate: (inPage: unknown) => {
+      calls.push(inPage === landingAt ? `landing ${name}` : `evaluate ${name}`);
+      return Promise.resolve(landing);
+    },
     click: () => {
       calls.push(`click ${name}`);
       return Promise.resolve();
@@ -15,8 +28,8 @@ function fakeLocator(name: string, calls: string[]): unknown {
       return Promise.resolve();
     },
     textContent: () => Promise.resolve(`text of ${name}`),
-    getByText: (text: string) => fakeLocator(`${name} >> text=${text}`, calls),
-    first: () => fakeLocator(`${name}.first`, calls),
+    getByText: (text: string) => fakeLocator(`${name} >> text=${text}`, calls, landing),
+    first: () => fakeLocator(`${name}.first`, calls, landing),
   };
 }
 
@@ -26,11 +39,16 @@ interface FakeSelect {
 }
 
 /** A desktop page stand-in: its file chooser listener, keyboard, mouse and focused select are recorded or set. */
-function fakePage(calls: string[], select: FakeSelect | null = null, chooserOnWait: FileChooser | null = null) {
+function fakePage(
+  calls: string[],
+  select: FakeSelect | null = null,
+  chooserOnWait: FileChooser | null = null,
+  landing: Landing = ON_TARGET,
+) {
   const listeners: ((chooser: FileChooser) => void)[] = [];
   const page = {
     title: () => Promise.resolve('Journey'),
-    getByRole: (role: string) => fakeLocator(`role=${role}`, calls),
+    getByRole: (role: string) => fakeLocator(`role=${role}`, calls, landing),
     getByLabel: (label: string) => fakeLocator(`label=${label}`, calls),
     locator: (selector: string) => fakeLocator(selector, calls),
     on: (event: string, listener: (chooser: FileChooser) => void) => {
@@ -97,7 +115,13 @@ describe('desktopPage', () => {
     await page.getByLabel('Colour').first().tap();
     await page.locator('#list').getByText('Green').tap();
 
-    expect(calls).toEqual(['click role=button', 'click label=Colour.first', 'click #list >> text=Green']);
+    expect(calls).toEqual(
+      ['role=button', 'label=Colour.first', '#list >> text=Green'].flatMap((name) => [
+        `scroll ${name}`,
+        `landing ${name}`,
+        `click ${name}`,
+      ]),
+    );
   });
 
   it('answers a popup whose taps are clicks too (shyden-labs/playwright-devices#158)', async () => {
@@ -113,7 +137,19 @@ describe('desktopPage', () => {
 
     await (await opening).getByRole('button').tap();
 
-    expect(calls).toEqual(['click role=button']);
+    expect(calls).toEqual(['scroll role=button', 'landing role=button', 'click role=button']);
+  });
+
+  it('fails a tap whose target is covered at once, naming the cover, and clicks nothing (shyden-labs/playwright-devices#218)', async () => {
+    // Round 51869796245: Playwright's click waits while another element takes the pointer, so the journey's covered tap
+    // ran to the 30-second timeout on every desktop browser; on a phone the same tap fails at once, naming the cover.
+    const calls: string[] = [];
+    const page = desktopPage(fakePage(calls, null, null, { hit: false, on: '<div id="cover">' }).page);
+
+    await expect(page.getByRole('button').tap()).rejects.toThrow(
+      new Error('the tap on locator(role=button) landed on <div id="cover"> instead'),
+    );
+    expect(calls).toEqual(['scroll role=button', 'landing role=button']);
   });
 
   it('passes everything else through to the page and locator unchanged', async () => {
@@ -124,6 +160,83 @@ describe('desktopPage', () => {
     expect(await page.getByRole('heading').textContent()).toBe('text of role=heading');
     await page.getByRole('button').click();
     expect(calls).toEqual(['click role=button']);
+  });
+});
+
+describe('landingAt', () => {
+  const WINDOW = { width: 1280, height: 800 };
+
+  /** An element stand-in whose box is `box`; it contains itself and whatever `inside` lists. */
+  function box(rect: { left: number; top: number; width: number; height: number }, inside: unknown[] = []): Element {
+    const element: Record<string, unknown> = {
+      tagName: 'BUTTON',
+      getAttribute: () => null,
+      getBoundingClientRect: () => rect,
+    };
+    element.contains = (other: unknown) => other === element || inside.includes(other);
+    return element as unknown as Element;
+  }
+  const small = () => box({ left: 10, top: 0, width: 80, height: 40 });
+
+  /** A point finder that answers `found` and keeps each point it was asked. */
+  function finder(found: Element | null) {
+    const asked: string[] = [];
+    return { asked, at: (x: number, y: number) => (asked.push(`${String(x)},${String(y)}`), found) };
+  }
+
+  function element(tag: string, attributes: Record<string, string> = {}, extra: object = {}): Element {
+    return { tagName: tag.toUpperCase(), getAttribute: (name: string) => attributes[name] ?? null, ...extra } as unknown as Element;
+  }
+
+  it("asks for the element at the target's centre, and calls the target itself a hit", () => {
+    const target = small();
+    const point = finder(target);
+    expect(landingAt(target, point.at, WINDOW)).toEqual({ hit: true, on: '<button>' });
+    expect(point.asked).toEqual(['50,20']);
+  });
+
+  it('calls something inside the target a hit', () => {
+    const icon = element('svg');
+    expect(landingAt(box({ left: 0, top: 0, width: 10, height: 10 }, [icon]), finder(icon).at, WINDOW).hit).toBe(true);
+  });
+
+  it("calls the target's own label a hit, as the browser hands that click to its control", () => {
+    const target = small();
+    expect(landingAt(target, finder(element('label', {}, { control: target })).at, WINDOW).hit).toBe(true);
+  });
+
+  it("calls another element's label a miss", () => {
+    expect(landingAt(small(), finder(element('label', {}, { control: small() })).at, WINDOW).hit).toBe(false);
+  });
+
+  it('names what covers the target by its tag, id and aria-label', () => {
+    const cover = element('div', { id: 'cover', 'aria-label': 'Offer' });
+    expect(landingAt(small(), finder(cover).at, WINDOW)).toEqual({ hit: false, on: '<div id="cover" aria-label="Offer">' });
+  });
+
+  it('says nothing is there when the point holds no element', () => {
+    expect(landingAt(small(), finder(null).at, WINDOW)).toEqual({ hit: false, on: 'nothing' });
+  });
+
+  it('asks at the centre of what shows of a target larger than the window, where a click lands', () => {
+    const large = box({ left: -200, top: -100, width: 2000, height: 3000 });
+    const point = finder(large);
+    expect(landingAt(large, point.at, WINDOW).hit).toBe(true);
+    expect(point.asked).toEqual(['640,400']);
+  });
+
+  it("uses the page's own elementFromPoint and window size when run in the page with neither given", () => {
+    const target = small();
+    const asked: string[] = [];
+    vi.stubGlobal('window', { innerWidth: 60, innerHeight: 30 });
+    vi.stubGlobal('document', { elementFromPoint: (x: number, y: number) => (asked.push(`${String(x)},${String(y)}`), target) });
+    try {
+      expect(landingAt(target).hit).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    // What shows of the 10-90 by 0-40 box in a 60 by 30 window: 10-60 by 0-30.
+    expect(asked).toEqual(['35,15']);
   });
 });
 
