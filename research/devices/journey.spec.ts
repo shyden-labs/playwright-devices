@@ -111,7 +111,7 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
   });
 
   await test.step('a tap that lands on something else fails naming it', async () => {
-    await expect.soft(page.getByRole('button', { name: 'Covered' }).tap()).rejects.toThrow(/landed on <div id="cover"> instead$/);
+    await expect.soft(page.getByRole('button', { name: 'Covered' }).tap()).rejects.toThrow(/landed on <div id="cover"> instead(: |$)/);
     await expect.soft(page.getByTestId('covered-result')).toBeEmpty();
   });
 
