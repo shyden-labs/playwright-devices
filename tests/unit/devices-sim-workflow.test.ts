@@ -101,9 +101,20 @@ describe('devices-sim.yml WebDriverAgent build', () => {
   });
 
   it('names the Xcode, and the script that pins the version and signs it, in the key', () => {
-    expect(steps[at('actions/cache/restore@')]).toContain(
-      "key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}",
-    );
+    const key = 'key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ steps.wda-key.outputs.hash }}';
+    expect(steps[at('actions/cache/restore@')]).toContain(key);
+    expect(steps[at('actions/cache/save@')]).toContain(key);
+  });
+
+  it("hashes that script in a step of its own, as GitHub's hashFiles did not finish within its 120 s on a loaded runner", () => {
+    // Rounds 51905479129 and 51908660317: the iPhone 18 Pro job failed at "hashFiles('research/devices/ci/setup-ios-sim.zsh')
+    // couldn't finish within 120 seconds" before anything of ours ran (shyden-labs/playwright-devices#38).
+    expect(workflow).not.toContain('hashFiles(');
+    const hash = steps[at('- id: wda-key')] ?? '';
+    expect(at('- id: wda-key')).toBeLessThan(at('actions/cache/restore@'));
+    expect(hash).toContain('shasum -a 256 research/devices/ci/setup-ios-sim.zsh');
+    expect(hash).toContain('>> "$GITHUB_OUTPUT"');
+    expect(hash).toMatch(/timeout-minutes: \d+/);
   });
 
   it('builds nothing when the build was restored', () => {

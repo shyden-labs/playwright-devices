@@ -75,6 +75,11 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           kill $monitor
+      # The build's key names the script that pins and signs it. Hashed here: GitHub's own hash expression did not
+      # finish within its 120 s on a loaded runner and failed the job (rounds 51905479129, 51908660317).
+      - id: wda-key
+        timeout-minutes: 1
+        run: echo "hash=$(shasum -a 256 research/devices/ci/setup-ios-sim.zsh | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       # The same WebDriverAgent took 4 to 13 minutes of every job to build (shyden-labs/playwright-devices#38).
       - id: wda-cache
         uses: actions/cache/restore@v6.1.0
@@ -82,7 +87,7 @@ jobs:
           path: |
             ~/Library/Caches/playwright-devices/wda-sim/src
             ~/Library/Caches/playwright-devices/wda-sim/derived-sim
-          key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}
+          key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ steps.wda-key.outputs.hash }}
       # shyden-labs/playwright-devices#46: cancelled twice with no output; the probes below then ran on a device
       # that was never set up. They run only after this step succeeded.
       - id: setup
@@ -94,7 +99,7 @@ jobs:
           path: |
             ~/Library/Caches/playwright-devices/wda-sim/src
             ~/Library/Caches/playwright-devices/wda-sim/derived-sim
-          key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ hashFiles('research/devices/ci/setup-ios-sim.zsh') }}
+          key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ steps.wda-key.outputs.hash }}
       # Each device step stops at its own limit, so the evidence steps below still run: a job cancelled at its
       # limit keeps no log or evidence (round 51808565551, shyden-labs/playwright-devices#38).
       - env:
