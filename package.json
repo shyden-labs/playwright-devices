@@ -53,8 +53,8 @@
     "build": "tsc -p tsconfig.build.json",
     "postbuild": "node scripts/copy-phone-files.ts src/devices/phone-files dist/src/devices/phone-files",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "test:browsers": "playwright test --config playwright.desktop.config.ts --project chromium --project chrome --project firefox --project msedge",
-    "test:browsers:webkit": "playwright test --config playwright.desktop.config.ts --project webkit"
+    "test:browsers": "playwright test --project chromium --project chrome --project firefox --project msedge",
+    "test:browsers:webkit": "playwright test --project webkit"
   },
   "peerDependencies": {
     "@playwright/test": "^1.65.1"

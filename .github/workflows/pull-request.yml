@@ -37,7 +37,7 @@ jobs:
       sonar-organization: shyden-labs
       sonar-project-key: shyden-labs_playwright-devices
       # Every tracked path but the tests is code, so the two sets are disjoint with nothing excluded.
-      sonar-sources: .github,docker,e2e,scripts,src,eslint.config.js,playwright.desktop.config.ts,playwright.devices.config.ts,vitest.integration.config.ts,vitest.unit.config.ts
+      sonar-sources: .github,docker,e2e,scripts,src,eslint.config.js,playwright.config.ts,playwright.devices.config.ts,vitest.integration.config.ts,vitest.unit.config.ts
       sonar-tests: tests
     secrets:
       sonar-token: ${{ secrets.SONAR_TOKEN }}

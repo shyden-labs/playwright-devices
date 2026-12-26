@@ -10,6 +10,9 @@ const read = (path: string) => readFileSync(path, 'utf8');
 const TEMPLATE = '2fa89156a006001d4163cb9b9d2667e08866b3cd # v0.5.0';
 const WORKFLOWS = ['daily.yml', 'pull-request.yml', 'release-library.yml', 'smoke.yml'];
 
+/** `text` as a regular expression that matches it literally (MDN's escapeRegExp). */
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
 /** One `  - package-ecosystem:` entry of dependabot.yml, as its text. */
 const ecosystem = (name: string) =>
   read('.github/dependabot.yml')
@@ -36,7 +39,7 @@ describe('dependabot.yml', () => {
     ['github-actions', 'shyden-labs/*'],
   ])('lets our own %s releases skip the cooldown (shyden-labs/repo-template#413, shyden-labs/repo-template#426)', (name, pattern) => {
     expect(ecosystem(name)).toMatch(
-      new RegExp(`cooldown:\\n {6}default-days: 7\\n(?: {6}#.*\\n)*? {6}exclude:\\n {8}- '${pattern.replace(/[*/]/g, '\\$&')}'\\n`),
+      new RegExp(`cooldown:\\n {6}default-days: 7\\n(?: {6}#.*\\n)*? {6}exclude:\\n {8}- '${escapeRegExp(pattern)}'\\n`),
     );
   });
 
@@ -79,13 +82,20 @@ describe('package.json', () => {
   const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> }).scripts;
 
   it.each([
-    [
-      'test:browsers',
-      'playwright test --config playwright.desktop.config.ts --project chromium --project chrome --project firefox --project msedge',
-    ],
-    ['test:browsers:webkit', 'playwright test --config playwright.desktop.config.ts --project webkit'],
+    ['test:browsers', 'playwright test --project chromium --project chrome --project firefox --project msedge'],
+    ['test:browsers:webkit', 'playwright test --project webkit'],
   ])('%s runs the desktop suite', (name, command) => {
     expect(scripts[name]).toBe(command);
+  });
+});
+
+describe('playwright.config.ts', () => {
+  it('is the desktop suite, under the name browsers.yml reads its channels from', () => {
+    // Round 51869282621: browsers.yml failed with "No playwright.config.{ts,mts,js,mjs,cjs}"; the desktop suite was
+    // playwright.desktop.config.ts.
+    const config = read('playwright.config.ts');
+    expect(config).toContain("testMatch: ['e2e/desktop/**/*.spec.ts', 'research/devices/journey.spec.ts']");
+    expect(config).toContain('projects: desktopProjects()');
   });
 });
 
