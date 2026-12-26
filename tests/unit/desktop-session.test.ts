@@ -221,6 +221,23 @@ describe('landingAt', () => {
     expect(point.points).toEqual(['640,400']);
   });
 
+  it("uses the page's own elementFromPoint and window size when run in the page with none given", () => {
+    const target = element();
+    self = target;
+    const points: string[] = [];
+    vi.stubGlobal('window', { innerWidth: 60, innerHeight: 30 });
+    vi.stubGlobal('document', {
+      elementFromPoint: (x: number, y: number) => (points.push(`${String(x)},${String(y)}`), target),
+    });
+    try {
+      expect(landingAt(target).hit).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    // The visible part of the 10-90 by 0-40 box in a 60 by 30 window.
+    expect(points).toEqual(['35,15']);
+  });
+
   it('names nothing when no element is at the point', () => {
     const target = element();
     self = target;
