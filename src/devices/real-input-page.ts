@@ -9,7 +9,7 @@
  * method: it never falls back to Playwright's synthetic events.
  */
 import type { JSHandle, Locator, Page } from '@playwright/test';
-import type { Box } from './screen-map.ts';
+import type { Box, ScreenMapUse } from './screen-map.ts';
 import type { ScreenPoint, WdaClock } from './wda-client.ts';
 import { realClock } from './clock.ts';
 
@@ -150,12 +150,14 @@ const DRAG_NEAR = 0.25;
 const DRAG_FAR = 0.75;
 
 export interface RealInputPageOptions {
+  /** The phone, as a refusal names it: `the iPhone`, `the Android phone`. */
+  phone: string;
   input: RealInput;
   /**
    * Reads where the page sits on the screen once, giving the screen point at the centre of any page box: one read
    * serves every point of one action, as a read can take seconds (shyden-labs/playwright-devices#161).
    */
-  readScreenMap: () => Promise<(box: Box) => ScreenPoint>;
+  readScreenMap: (use?: ScreenMapUse) => Promise<(box: Box) => ScreenPoint>;
   /**
    * Runs once at the start of each input action, before anything of it is read: on the iPhone it clears Safari's
    * banners, which can slide over the page (shyden-labs/playwright-devices#170). Once per action, not per read or
@@ -212,7 +214,15 @@ function refuse(method: string): () => never {
 
 export function realInputPage(
   page: Page,
-  { input, readScreenMap, beforeInput = () => Promise.resolve(), underStatusBar = 0, baseURL, clock = realClock }: RealInputPageOptions,
+  {
+    phone,
+    input,
+    readScreenMap,
+    beforeInput = () => Promise.resolve(),
+    underStatusBar = 0,
+    baseURL,
+    clock = realClock,
+  }: RealInputPageOptions,
 ): Page {
   /** One input action, after `beforeInput`. */
   const action =
@@ -335,7 +345,7 @@ export function realInputPage(
     const far = view.height * DRAG_FAR;
     // Below what shows: the finger pushes the page up; above: down.
     const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
-    const toScreen = await readScreenMap();
+    const toScreen = await readScreenMap('drag');
     // Never a flick: it coasted past a near target and the next one back, up to 11 times (real iPhone,
     // shyden-labs/playwright-devices#194), and takes longer than the drags that cover the same way
     // (shyden-labs/playwright-devices#161).
@@ -457,9 +467,22 @@ export function realInputPage(
   // Playwright's touchscreen has only tap.
   const touchscreen = { tap: action(tapPoint) };
 
+  /**
+   * A real phone keeps its own width: another would be a desktop pose (Shyden, 2026-11-13), which Playwright's call ignored
+   * on one Android route and faked on the other. So it fails at once, naming the width that shows (Shyden, 2026-12-26:
+   * "Fail, naming width"; shyden-labs/playwright-devices#121).
+   */
+  async function setViewportSize(size: { width: number; height: number }): Promise<never> {
+    const { width } = await page.evaluate(readView);
+    throw new Error(
+      `page.setViewportSize(${JSON.stringify(size)}) cannot run on ${phone}: a real phone keeps its own width, ${width} CSS pixels here`,
+    );
+  }
+
   return new Proxy(page, {
     get(target, prop, receiver) {
       if (prop === 'goto') return (url: string, options?: object) => target.goto(new URL(url, baseURL).href, options);
+      if (prop === 'setViewportSize') return setViewportSize;
       if (prop === 'keyboard') return keyboard;
       if (prop === 'mouse') return mouse;
       if (prop === 'touchscreen') return touchscreen;

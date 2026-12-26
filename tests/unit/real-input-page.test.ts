@@ -119,6 +119,10 @@ function fakePage(
     keyboard: { type: () => Promise.resolve(), press: () => Promise.resolve() },
     mouse: { click: () => Promise.resolve() },
     touchscreen: { tap: () => Promise.resolve() },
+    setViewportSize: (size: { width: number; height: number }) => {
+      calls.push(`playwright setViewportSize ${String(size.width)}x${String(size.height)}`);
+      return Promise.resolve();
+    },
     evaluate: () => Promise.resolve(typeof view === 'function' ? view() : view),
   };
   return page as unknown as Page;
@@ -155,9 +159,10 @@ function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?:
   const screenReads: string[] = [];
   const clock = fakeClock();
   const page = realInputPage(fakePage(calls, box, view, state), {
+    phone: 'the iPhone',
     input: fakeInput(calls, state),
-    readScreenMap: () => (
-      screenReads.push('read'),
+    readScreenMap: (use?: 'drag') => (
+      screenReads.push(use ?? 'aim'),
       Promise.resolve((at: Box) => ({ ...centreOnScreen(at), y: centreOnScreen(at).y - 100 + pageTop }))
     ),
     underStatusBar,
@@ -176,6 +181,7 @@ const SHOWING = { x: 16, y: 151, width: 873, height: 43 };
 function buildClearing(box?: Box | null | (() => Box | null), view = WHOLE_VIEW) {
   const calls: string[] = [];
   const page = realInputPage(fakePage(calls, box, view), {
+    phone: 'the iPhone',
     input: fakeInput(calls),
     readScreenMap: () => Promise.resolve(centreOnScreen),
     beforeInput: () => Promise.resolve(void calls.push('clear banners')),
@@ -381,6 +387,7 @@ describe('realInputPage', () => {
       pressKey: () => Promise.resolve(),
     };
     const page = realInputPage({ locator: () => bare } as unknown as Page, {
+      phone: 'the iPhone',
       input,
       readScreenMap: () => Promise.resolve(() => ({ x: 0, y: 0 })),
       baseURL: 'http://127.0.0.1:4321',
@@ -417,7 +424,8 @@ describe('realInputPage', () => {
     await page.getByLabel('Colour').tap();
 
     expect(calls).toEqual(['finger drag 640,334 to 640,178', 'wda tap 452.5,272.5']);
-    expect(screenReads).toHaveLength(2);
+    // The drag asks for a map that may be kept past a toolbar move; the tap, for where the page sits now.
+    expect(screenReads).toEqual(['drag', 'aim']);
   });
 
   it('drags the page down by finger when the target is above what shows', async () => {
@@ -667,6 +675,7 @@ describe('realInputPage', () => {
     // Each drag brings the target 100 px up: from page y 2000 its centre shows after 17 drags (y 300, centre 310 of 312).
     const box = () => ({ x: 0, y: 2000 - 100 * calls.filter((c) => c.startsWith('finger drag')).length, width: 40, height: 20 });
     const page = realInputPage(fakePage(calls, box, TABLET_VIEW), {
+      phone: 'the iPhone',
       input: fakeInput(calls),
       readScreenMap: () => Promise.resolve(centreOnScreen),
       baseURL: 'http://127.0.0.1:4173/',
@@ -687,6 +696,7 @@ describe('realInputPage', () => {
     const page = realInputPage(
       fakePage(calls, { x: 16, y: 714, width: 897, height: 43 }, () => ({ ...TABLET_VIEW, top: 172 * drags() })),
       {
+        phone: 'the iPhone',
         input: fakeInput(calls),
         readScreenMap: () => Promise.resolve(centreOnScreen),
         baseURL: 'http://127.0.0.1:4173/',
@@ -719,7 +729,13 @@ describe('realInputPage', () => {
         () => (calls.some((c) => c.startsWith('finger drag')) ? SHOWING : UNDER_KEYBOARD),
         () => ({ ...TABLET_VIEW, height }),
       ),
-      { input, readScreenMap: () => Promise.resolve(centreOnScreen), baseURL: 'http://127.0.0.1:4173/', clock: fakeClock() },
+      {
+        phone: 'the iPhone',
+        input,
+        readScreenMap: () => Promise.resolve(centreOnScreen),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      },
     );
 
     await page.getByLabel('Email').tap();
@@ -739,6 +755,7 @@ describe('realInputPage', () => {
       clearAt: (point) => Promise.resolve(void calls.push(`clear ${point.x},${point.y}`)),
     };
     const page = realInputPage(fakePage(calls), {
+      phone: 'the iPhone',
       input,
       readScreenMap: () => Promise.resolve(centreOnScreen),
       baseURL: 'http://127.0.0.1:4173/',
@@ -768,6 +785,7 @@ describe('realInputPage', () => {
     const clock = fakeClock();
     const view = () => ({ ...TABLET_VIEW, top: Math.min(117, Math.floor(clock.now() / 100) * 20) });
     const page = realInputPage(fakePage(calls, SHOWING, view), {
+      phone: 'the iPhone',
       input: fakeInput(calls),
       readScreenMap: () => Promise.resolve(centreOnScreen),
       baseURL: 'http://127.0.0.1:4173/',
@@ -794,6 +812,7 @@ describe('realInputPage', () => {
         () => ({ ...TABLET_VIEW, height: keyboardUp ? 312 : 600 }),
       ),
       {
+        phone: 'the iPhone',
         input: { ...input, swipe: (from, to, options) => ((dragged = true), input.swipe(from, to, options)) },
         readScreenMap: () => ((keyboardUp = true), Promise.resolve(centreOnScreen)),
         baseURL: 'http://127.0.0.1:4173/',
@@ -812,6 +831,7 @@ describe('realInputPage', () => {
     const page = realInputPage(
       fakePage(calls, SHOWING, () => ({ ...TABLET_VIEW, height })),
       {
+        phone: 'the iPhone',
         input: fakeInput(calls),
         readScreenMap: () => ((height += 1), Promise.resolve(centreOnScreen)),
         baseURL: 'http://127.0.0.1:4173/',
@@ -896,6 +916,21 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
   });
 });
 
+describe('realInputPage page size (shyden-labs/playwright-devices#121)', () => {
+  // Shyden, 2026-12-26 (AC2): "Fail, naming width". A real phone has its own width; emulating another is a desktop pose
+  // (his rule of 2026-11-13), and on the emulators Playwright's call was ignored on one route and faked on the other.
+  it('refuses setViewportSize at once, naming the phone and the width it shows, and sizes nothing', async () => {
+    const { calls, page } = build();
+
+    await expect(page.setViewportSize({ width: 375, height: 667 })).rejects.toThrow(
+      new Error(
+        'page.setViewportSize({"width":375,"height":667}) cannot run on the iPhone: a real phone keeps its own width, 400 CSS pixels here',
+      ),
+    );
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('realInputPage after typing put the keyboard away (shyden-labs/playwright-devices#194)', () => {
   // Real iPhone Air, 2026-12-19: typing grew what shows from 424 to 744, and the next touch brought the keyboard back
   // over the journey's tick box 195 to 310 ms after the tap was sent, which then never reached the page (9 of 12).
@@ -915,6 +950,7 @@ describe('realInputPage after typing put the keyboard away (shyden-labs/playwrig
     );
     Object.assign(raw, { evaluate: (read: unknown) => Promise.resolve(read === isEditing ? editing : view) });
     const page = realInputPage(raw, {
+      phone: 'the iPhone',
       input: {
         ...input,
         typeText: (text) => ((view = TYPED), input.typeText(text)),
@@ -983,6 +1019,7 @@ describe('realInputPage how a drag ends (shyden-labs/playwright-devices#194)', (
     const page = realInputPage(
       fakePage(calls, () => ({ ...box })),
       {
+        phone: 'the iPhone',
         input: { ...fakeInput(calls), swipe: (_from, _to, options) => (ends.push(options), (box.y = 300), Promise.resolve()) },
         readScreenMap: () => Promise.resolve(centreOnScreen),
         baseURL: 'http://127.0.0.1:4173/',

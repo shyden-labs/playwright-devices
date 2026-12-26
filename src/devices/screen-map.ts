@@ -48,3 +48,9 @@ export function screenMap(place: MarkerPlace, onScreen: Box) {
     },
   };
 }
+
+/**
+ * What a screen map is read for: `drag` takes a kept map whose offset may be stale, as long as it still moves the
+ * page the same distance; with none given it is where the page sits now, for a tap (shyden-labs/playwright-devices#161).
+ */
+export type ScreenMapUse = 'drag';
