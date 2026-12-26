@@ -481,6 +481,80 @@ describe('windowSize', () => {
   });
 });
 
+describe("coverAt: Safari's floating bottom bar over a screen point (shyden-labs/playwright-devices#229)", () => {
+  /**
+   * Safari 27 on the iPhone Duo simulator (round 51914540230): the tab button's top stayed at y 596 while the address
+   * capsule beside it grew from y 609 to y 596, and the failed tap at (138.5, 603.3) lay under the capsule.
+   */
+  const TAB_BUTTON = { ELEMENT: 't1', rect: { x: 394, y: 596, width: 48, height: 48 } };
+  const screen = (listed: object[] = [TAB_BUTTON]) =>
+    fakeWda({
+      ...session,
+      'POST /session/s1/elements': (call) => {
+        const body = call.body as { using: string; value: string };
+        return body.using === 'accessibility id' && body.value === 'TabOverviewButton' ? listed : [];
+      },
+    });
+
+  it('looks once for the tab button by accessibility id, with its rectangle, then goes back to compact answers', async () => {
+    // A predicate look for every control took 1.7 to 3.6 s a tap on the long page, against 0.3 to 0.5 s by
+    // accessibility id (round 51954346415), and pushed the journey past its 300 s.
+    const wda = screen();
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.coverAt({ x: 10, y: 10 });
+
+    expect(wda.calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body])).toEqual([
+      ['/appium/settings', { settings: { shouldUseCompactResponses: false, elementResponseAttributes: 'rect' } }],
+      ['/elements', { using: 'accessibility id', value: 'TabOverviewButton' }],
+      ['/appium/settings', { settings: { shouldUseCompactResponses: true } }],
+    ]);
+  });
+
+  it("names the bottom bar for the Duo's failed tap at (138.5, 603.3) and for a point on the bar's top edge", async () => {
+    const wda = screen();
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 138.5, y: 603.3 })).toBe("Safari's bottom bar (from screen y 596, the top of its tab button)");
+    expect(await client.coverAt({ x: 0, y: 596 })).toBe("Safari's bottom bar (from screen y 596, the top of its tab button)");
+  });
+
+  it('answers undefined above the bar', async () => {
+    const wda = screen();
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 138.5, y: 595.9 })).toBeUndefined();
+  });
+
+  it('answers undefined at once when the tab button is not listed, without waiting for it', async () => {
+    const wda = screen([]);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 138.5, y: 620 })).toBeUndefined();
+    expect(wda.calls.filter((c) => c.path === '/session/s1/elements')).toHaveLength(1);
+  });
+
+  it('answers undefined when the tab button comes with no rectangle', async () => {
+    const wda = screen([{ ELEMENT: 't1' }]);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 138.5, y: 620 })).toBeUndefined();
+  });
+
+  it('goes back to compact answers when the look fails', async () => {
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': () => {
+        throw new Error('WebDriverAgent is gone');
+      },
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.coverAt({ x: 10, y: 10 })).rejects.toThrow('WebDriverAgent is gone');
+    expect(wda.calls.at(-1)?.body).toEqual({ settings: { shouldUseCompactResponses: true } });
+  });
+});
+
 describe('tapTopLeftOf', () => {
   const grid = "type == 'XCUIElementTypeImage' AND name == 'PXGGridLayout-Info'";
   /** Three grid images; listed from the `shownFromLook`th look on. */
@@ -753,6 +827,45 @@ describe('tapCellIcon', () => {
     expect(wda.calls.find((c) => c.path === '/session/s1/actions')?.body).toEqual(touchTap(346, 244));
   });
 
+  it('taps only once the cell has stopped moving: a view sliding in moves its cells (CI, 2026-11-21)', async () => {
+    // On a fast runner the folder cell was found 0.4 s after On My iPhone opened, still sliding in, and
+    // the tap at its first position opened nothing (devices-sim run 44882233599, shyden-labs/playwright-devices#38).
+    const positions = [{ x: 700 }, { x: 420 }, { x: 282 }, { x: 282 }];
+    let reads = 0;
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': () => [{ ELEMENT: 'cell-1' }],
+      'GET /session/s1/element/cell-1/rect': () => ({
+        ...positions[Math.min(reads++, positions.length - 1)],
+        y: 200,
+        width: 128,
+        height: 176,
+      }),
+      'POST /session/s1/actions': () => null,
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.tapCellIcon('WebDriverAgentRunner-Runner');
+
+    const taps = wda.calls.filter((c) => c.path === '/session/s1/actions');
+    expect(taps.map((c) => c.body)).toEqual([touchTap(346, 244)]);
+  });
+
+  it('fails naming the cell when it never stops moving within 10 s, tapping nothing', async () => {
+    let reads = 0;
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': () => [{ ELEMENT: 'cell-1' }],
+      'GET /session/s1/element/cell-1/rect': () => ({ x: (reads += 1), y: 200, width: 128, height: 176 }),
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.tapCellIcon('device-journey')).rejects.toThrow(
+      'the cell named "device-journey" was still moving after 10000 ms; nothing was tapped',
+    );
+    expect(wda.calls.some((c) => c.path.endsWith('/actions'))).toBe(false);
+  });
+
   it('waits while the folder lists, and fails at 60 s naming the cell, tapping nothing', async () => {
     const slow = filesGrid(50);
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: slow.fetchFn, clock: fakeClock() });
@@ -819,6 +932,15 @@ describe('screenshot', () => {
   });
 });
 
+describe('source', () => {
+  it("answers WebDriverAgent's description of the whole screen", async () => {
+    const wda = fakeWda({ ...session, 'GET /session/s1/source': () => '<XCUIElementTypeApplication/>' });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.source()).toBe('<XCUIElementTypeApplication/>');
+  });
+});
+
 describe('waitGone', () => {
   it('waits until nothing matches the predicate: a picker still closing swallows the next swipe', async () => {
     let looks = 0;
@@ -845,6 +967,16 @@ describe('waitGone', () => {
 
     await expect(client.waitGone('label == "Done"')).rejects.toThrow('label == "Done" was still on the screen after 60000 ms');
     expect(clock.now()).toBe(60_000);
+  });
+});
+
+describe('an element listed with no id', () => {
+  it('fails naming what WebDriverAgent listed, and taps nothing', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{ rect: 'no id here' }] });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.tapFirstShown(['Browse'])).rejects.toThrow('WebDriverAgent listed an element with no id: {"rect":"no id here"}');
+    expect(wda.calls.filter((c) => c.path.endsWith('/click'))).toEqual([]);
   });
 });
 
@@ -886,5 +1018,44 @@ describe("WebDriverAgent's answers in their other shapes", () => {
     const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{}] });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
     await expect(client.typeText('a')).rejects.toThrow('WebDriverAgent listed an element with no id: {}');
+  });
+});
+
+describe('call log (shyden-labs/playwright-devices#55)', () => {
+  // Round 51885507603's Duo paused 63 s mid far tap with nothing in WebDriverAgent's log or the page's touches to
+  // say which side held it. Each call's time, kept in the round, says whether WebDriverAgent did.
+  /** A clock that moves `ms` forward while each `elements` call is out. */
+  function slowElements(ms: number) {
+    let t = 0;
+    const clock: WdaClock = { now: () => t, sleep: (wait: number) => Promise.resolve(void (t += wait)) };
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': () => ((t += ms), [{ ELEMENT: 'kb' }]),
+      'POST /session/s1/wda/keys': () => null,
+    });
+    return { clock, wda };
+  }
+
+  it('writes each call with how long WebDriverAgent took to answer it', async () => {
+    const { clock, wda } = slowElements(1200);
+    const lines: string[] = [];
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock, log: (line) => lines.push(line) });
+
+    await client.pressKey('Enter');
+
+    expect(lines).toContain('POST /session/s1/elements answered 200 after 1200 ms');
+    expect(lines).toContain('POST /session/s1/wda/keys answered 200 after 0 ms');
+  });
+
+  it('writes a call that got no answer, naming it and how long it waited', async () => {
+    const lines: string[] = [];
+    const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{ ELEMENT: 'kb' }] });
+    const fetchFn: typeof fetch = (input, init) =>
+      input instanceof URL && input.pathname.endsWith('/wda/keys') ? Promise.reject(new Error('socket hang up')) : wda.fetchFn(input, init);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn, clock: fakeClock(), log: (line) => lines.push(line) });
+
+    await expect(client.pressKey('Enter')).rejects.toThrow('socket hang up');
+
+    expect(lines).toContain('POST /session/s1/wda/keys got no answer after 0 ms: Error: socket hang up');
   });
 });

@@ -47,6 +47,7 @@ function fakePage(
   const listeners: ((chooser: FileChooser) => void)[] = [];
   const page = {
     title: () => Promise.resolve('Journey'),
+    content: () => Promise.resolve('<html><body>Journey</body></html>'),
     getByRole: (role: string) => fakeLocator(`role=${role}`, calls, landing),
     getByLabel: (label: string) => fakeLocator(`label=${label}`, calls),
     locator: (selector: string) => fakeLocator(selector, calls),
@@ -365,6 +366,13 @@ describe('desktopSession', () => {
     await session.close();
 
     expect(calls).toEqual(['on filechooser', 'off filechooser']);
+  });
+
+  it("describes its screen with the page's own HTML and has no further evidence: a desktop browser has no device log (shyden-labs/playwright-devices#38)", async () => {
+    const session = desktopSession({ page: fakePage([]).page, files });
+
+    expect(await session.screenSource()).toBe('<html><body>Journey</body></html>');
+    expect(await session.moreEvidence()).toEqual([]);
   });
 
   it('hands the page it was given', () => {

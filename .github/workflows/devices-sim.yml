@@ -1,0 +1,269 @@
+# The unchanged journey on the iOS Simulator and the Android emulator, on GitHub-hosted runners
+# (shyden-labs/playwright-devices#38, Shyden's choice 2026-11-21: off the 8 GB laptop, where every
+# simulator run stalled at 7-8 GB swap). Standard runners are free on public repositories. Real phones
+# stay on the laptop. Each action's commit is locked in actions.lock.
+name: devices-sim
+
+on:
+  pull_request:
+    paths:
+      - 'src/devices/**'
+      - 'research/devices/**'
+      - 'playwright.devices.config.ts'
+      - '.github/workflows/devices-sim.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ios-sim:
+    # The only image with Xcode 27.2 and the iOS 27.2 simulators the laptop measured (runner-images
+    # xcode-27-arm64-Readme.md, image 20261104): 3 CPU, 7 GB, nothing else running on it.
+    runs-on: xcode-27
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        # The runtimes the laptop measured each device on (xcrun simctl list, 2026-11-21): iOS 27.0, and
+        # iPhone Duo on 27.1. On this image's iOS 27.2 simulators the Files picker's folder opened by no
+        # press at all (run 44887028405), while 27.1 opened it at the first tap.
+        # No iPads (Shyden, 2026-11-24, shyden-labs/playwright-devices#38): 5 of 22 iPad boots froze as
+        # SimRenderServer reached about 6.3 GB of the runner's 7 GB (shyden-labs/playwright-devices#46); the laptop's simulator runs them.
+        include:
+          - { device: 'iPhone 18 Pro', runtime: 'iOS-27-0' }
+          - { device: 'iPhone Duo', runtime: 'iOS-27-1' }
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - id: node
+        run: |
+          version=$(sed -nE 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' docker/node/Dockerfile)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: 'npm'
+      - run: npm ci --ignore-scripts
+      - run: sudo xcode-select -s /Applications/Xcode_27.2.app
+      - run: brew install ios-webkit-debug-proxy
+      # The build's key names the script that pins and signs it, hashed before the simulator boots: GitHub's own
+      # hash expression did not finish within its 120 s on a loaded runner (rounds 51905479129, 51908660317), and
+      # after the boot shasum alone took 24 s on one runner and over a minute on the other (round 51911189799).
+      - id: wda-key
+        timeout-minutes: 1
+        run: echo "hash=$(shasum -a 256 research/devices/ci/setup-ios-sim.zsh | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      # A boot takes 1.5-3.6 min; run 45054025779's iPad Pro took 9.1 min and the job was then cancelled
+      # with no reason (shyden-labs/playwright-devices#46): a hung boot now fails at 6 min, saying so.
+      - id: sim
+        timeout-minutes: 6
+        env:
+          DEVICE: ${{ matrix.device }}
+          RUNTIME: com.apple.CoreSimulator.SimRuntime.${{ matrix.runtime }}
+        run: |
+          udid=$(xcrun simctl list devices available -j | node -e '
+            let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+              const { devices } = JSON.parse(s);
+              const found = (devices[process.env.RUNTIME] ?? []).find((d) => d.name === process.env.DEVICE);
+              if (!found) {
+                const where = Object.entries(devices).filter(([, list]) => list.some((d) => d.name === process.env.DEVICE)).map(([k]) => k);
+                console.error("no " + process.env.DEVICE + " on " + process.env.RUNTIME + "; it is on: " + (where.join(", ") || "no runtime"));
+                process.exit(1);
+              }
+              console.log(found.udid);
+            });')
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          # Memory and disk every 30 s while it boots, with the five processes holding most memory: run
+          # 45064693169's iPad mini boot hung as free memory fell from 60% to 13% (shyden-labs/playwright-devices#46), with nothing else running.
+          ( while :; do echo "resources: $(memory_pressure -Q | tail -1); $(df -h / | awk 'NR==2 {print $4 " free on /"}'); top: $(top -l 1 -o mem -n 5 -stats command,mem | tail -5 | tr -s ' ' | tr '\n' ',')"; sleep 30; done ) &
+          monitor=$!
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          kill $monitor
+      # The same WebDriverAgent took 4 to 13 minutes of every job to build (shyden-labs/playwright-devices#38).
+      - id: wda-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/playwright-devices/wda-sim/src
+            ~/Library/Caches/playwright-devices/wda-sim/derived-sim
+          key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ steps.wda-key.outputs.hash }}
+      # shyden-labs/playwright-devices#46: cancelled twice with no output; the probes below then ran on a device
+      # that was never set up. They run only after this step succeeded.
+      - id: setup
+        run: zsh research/devices/ci/setup-ios-sim.zsh
+      # Saved here, not at the job's end: the cache action saves only a job that passed.
+      - if: steps.wda-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/playwright-devices/wda-sim/src
+            ~/Library/Caches/playwright-devices/wda-sim/derived-sim
+          key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ steps.wda-key.outputs.hash }}
+      # Each device step stops at its own limit, so the evidence steps below still run: a job cancelled at its
+      # limit keeps no log or evidence (round 51808565551, shyden-labs/playwright-devices#38).
+      - env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          # Each WebDriverAgent call (Node's util.debuglog) and each page call (Playwright's own log) with its time, to
+          # tell which side holds a pause (shyden-labs/playwright-devices#55).
+          NODE_DEBUG: playwright-devices
+          DEBUG: pw:api
+        timeout-minutes: 20
+        # bash's step shell runs with pipefail, so the journey's exit still fails the step through tee.
+        shell: bash
+        run: zsh research/devices/run-journey.zsh ios-sim "$UDID" 2>&1 | tee "research/devices/evidence/ios-sim-$UDID-console.log"
+      # The simulator's own log of Safari, its web pages, the inspector and crashes, which says why a page went away
+      # (round 51828486102); the Android job's logcat does the same there.
+      - if: always()
+        timeout-minutes: 3
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: >-
+          xcrun simctl spawn "$UDID" log show --last 25m --style compact
+          --predicate 'process == "MobileSafari" OR process == "com.apple.WebKit.WebContent" OR process == "webinspectord" OR process == "ReportCrash"'
+          > "research/devices/evidence/ios-sim-$UDID-simulator-log.txt"
+      # The journey's own evidence, kept before the probes run: round 51815627784 was cancelled mid-upload after
+      # them and kept nothing (shyden-labs/playwright-devices#38).
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ios-sim-${{ matrix.device }}-journey
+          path: |
+            research/devices/evidence/ios-sim-${{ steps.sim.outputs.udid }}-*
+            test-results/
+            ~/Library/Caches/playwright-devices/wda-sim/logs-sim/
+            ~/Library/Logs/DiagnosticReports/
+          if-no-files-found: warn
+      # Times each WebDriverAgent call of the photo step and the finger scroll after it (shyden-labs/playwright-devices#38).
+      - if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 8
+        env:
+          PROBE: research/devices/probes/probe-photo-timing.ts
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
+      # Where the Colour tap lands after typing (shyden-labs/playwright-devices#38).
+      - if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 4
+        env:
+          DEVICE_SPEC: colour-tap.probe.ts
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: zsh research/devices/run-journey.zsh ios-sim "$UDID"
+      # This run's evidence only (the folder also holds the committed evidence), and the WebDriverAgent
+      # log, which exists only once setup got as far as starting it.
+      - if: always()
+        run: |
+          mkdir -p ci-evidence
+          find research/devices/evidence -type f -newer research/devices/journey.spec.ts | while read -r f; do cp "$f" ci-evidence/; done
+          logs=~/Library/Caches/playwright-devices/wda-sim/logs-sim
+          if [ -d "$logs" ]; then for f in "$logs"/*.log; do cp "$f" "ci-evidence/wda-$(basename "$f")"; done; fi
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ios-sim-${{ matrix.device }}
+          path: ci-evidence/
+          if-no-files-found: warn
+
+  android-emulator:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ['pixel_9', 'pixel_tablet']
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - id: node
+        run: |
+          version=$(sed -nE 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' docker/node/Dockerfile)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: 'npm'
+      - run: npm ci --ignore-scripts
+      - run: sudo apt-get install -y zsh
+      # The emulator needs KVM (android-emulator-runner's README).
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # shyden-labs/playwright-devices#52: the emulator action downloads the system image and emulator from
+      # Google on every run, and round 42 lost a job to "Premature EOF". Restored here, sdkmanager finds them
+      # installed. With no cache, a failed download fails the action's step at once (one attempt, no retry).
+      - id: sdk-cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
+            /usr/local/lib/android/sdk/emulator
+          key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
+      # shyden-labs/playwright-devices#56 (Shyden, 2026-12-26: "Saved updated emulator"): the emulator is kept saved
+      # with Google Play's updates already in, as android-emulator-runner's README "AVD snapshot caching" does it.
+      # Play updated itself mid-route and took Chrome down (rounds 50513679630, 51823447624). The newest saved
+      # copy is restored; each save has its own key, as a cache key cannot be written twice.
+      - id: avd-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-
+      # Boots it with its snapshot kept, until Play Store and Play services have updated and Play is quiet.
+      # The latest Play services update measured came 13 min 40 s after boot; the script's ceiling is 25 min.
+      - id: prime
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        timeout-minutes: 30
+        with:
+          api-level: 36
+          # The Play Store image carries Chrome, as the phone does.
+          target: playstore
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: zsh research/devices/ci/prime-android-emulator.zsh emulator-5554
+      # Saved before the routes, so a failed route still keeps the updated emulator; only when this boot changed it.
+      - if: steps.prime.outputs.refresh == 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      # Its own limit, so the evidence steps after it still run (see the iOS journey step).
+      - uses: reactivecircus/android-emulator-runner@v2.38.0
+        timeout-minutes: 25
+        with:
+          api-level: 36
+          target: playstore
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: zsh research/devices/ci/run-android-emulator.zsh emulator-5554
+      # shyden-labs/playwright-devices#52 AC1: on a cache hit these keep the cached times, older than this run.
+      - if: always()
+        env:
+          CACHE_HIT: ${{ steps.sdk-cache.outputs.cache-hit }}
+        run: |
+          echo "cache-hit=$CACHE_HIT; now $(date -u +%FT%TZ)"
+          ls -l --time-style=full-iso /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64/package.xml /usr/local/lib/android/sdk/emulator/package.xml
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: android-emulator-${{ matrix.profile }}
+          path: |
+            research/devices/evidence/android-*-emulator-5554-*
+            research/devices/evidence/android-emulator-after-*
+            research/devices/evidence/android-emulator-pickers*.txt
+            research/devices/evidence/android-emulator-play-updates.txt
+            research/devices/evidence/android-emulator-prime*.txt
+            research/devices/evidence/android-emulator-play-jobs.txt
+            research/devices/evidence/android-emulator-packages-*.txt
+            research/devices/evidence/android-emulator-logcat.txt
+          if-no-files-found: warn

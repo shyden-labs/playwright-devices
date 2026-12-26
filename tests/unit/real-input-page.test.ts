@@ -82,7 +82,7 @@ function fakeLocator(
     },
     // The page's record of where the next touch lands.
     evaluateHandle: () =>
-      Promise.resolve({ jsonValue: state.touch ?? (() => Promise.resolve<TouchWatch>({ landed: { hit: true, on: name } })) }),
+      Promise.resolve({ jsonValue: state.touch ?? (() => Promise.resolve<TouchWatch>({ landed: { hit: true, on: name, ...WHERE } })) }),
     textContent: () => Promise.resolve(`text of ${name}`),
     click: () => {
       calls.push(`playwright click ${name}`);
@@ -150,10 +150,13 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
   };
 }
 
+/** Where a fake touch came and where its target was then; a hit does not read them. */
+const WHERE = { at: { x: 0, y: 0 }, target: { x: 0, y: 0, width: 0, height: 0 } };
+
 /** Screen point = page box centre, shifted down by a 100-point toolbar. */
 const centreOnScreen = (box: Box): ScreenPoint => ({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
 
-function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState) {
+function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?: FakeState, { underStatusBar = 0, pageTop = 100 } = {}) {
   const calls: string[] = [];
   /** Each read of where the page sits on the screen: one marker search on the iPhone, ~2 s on a large page. */
   const screenReads: string[] = [];
@@ -161,7 +164,11 @@ function build(box?: Box | null | (() => Box | null), view = WHOLE_VIEW, state?:
   const page = realInputPage(fakePage(calls, box, view, state), {
     phone: 'the iPhone',
     input: fakeInput(calls, state),
-    readScreenMap: (use?: 'drag') => (screenReads.push(use ?? 'aim'), Promise.resolve(centreOnScreen)),
+    readScreenMap: (use?: 'drag') => (
+      screenReads.push(use ?? 'aim'),
+      Promise.resolve((at: Box) => ({ ...centreOnScreen(at), y: centreOnScreen(at).y - 100 + pageTop }))
+    ),
+    underStatusBar,
     baseURL: 'http://127.0.0.1:4173/',
     clock,
   });
@@ -507,8 +514,9 @@ describe('realInputPage', () => {
         },
       };
       vi.stubGlobal('document', page);
-      const element = {};
-      const touch = (...path: unknown[]) => listener?.({ composedPath: () => path });
+      // Where the target sits when the touch comes, in the page's viewport (shyden-labs/playwright-devices#228).
+      const element = { getBoundingClientRect: () => ({ x: 0, y: 10, width: 15, height: 15 }) };
+      const touch = (...path: unknown[]) => listener?.({ composedPath: () => path, touches: [{ clientX: 5, clientY: 30 }] });
       return { element: element as unknown as Element, touch, options };
     }
     const node = (tagName: string, attributes: Record<string, string> = {}, more: object = {}) => ({
@@ -529,7 +537,7 @@ describe('realInputPage', () => {
       const { element, touch } = inDocument();
       const watch = watchTouch(element);
       touch(node('SPAN'), element);
-      expect(watch).toEqual({ landed: { hit: true, on: '<span>' } });
+      expect(watch).toEqual({ landed: { hit: true, on: '<span>', at: { x: 5, y: 30 }, target: { x: 0, y: 10, width: 15, height: 15 } } });
     });
 
     it("records a hit when the touch lands on the element's own label, which passes the tap on", () => {
@@ -539,11 +547,20 @@ describe('realInputPage', () => {
       expect(watch.landed?.hit).toBe(true);
     });
 
-    it('records a miss naming what the touch landed on', () => {
+    it('records a miss naming what the touch landed on, where it came, and where the target was then', () => {
+      // Round 51905479129's iPhone Duo aimed at Day 300 and landed on Day 319, one row lower, and nothing said
+      // whether the page had moved or the aim was off (shyden-labs/playwright-devices#228).
       const { element, touch } = inDocument();
       const watch = watchTouch(element);
       touch(node('DIV', { id: 'banner', 'aria-label': 'Cookies' }), node('BODY'));
-      expect(watch).toEqual({ landed: { hit: false, on: '<div id="banner" aria-label="Cookies">' } });
+      expect(watch).toEqual({
+        landed: {
+          hit: false,
+          on: '<div id="banner" aria-label="Cookies">',
+          at: { x: 5, y: 30 },
+          target: { x: 0, y: 10, width: 15, height: 15 },
+        },
+      });
     });
   });
 
@@ -559,11 +576,16 @@ describe('realInputPage', () => {
     const BUTTON = { x: 0, y: 0, width: 40, height: 20 };
 
     it('fails at once naming what the touch landed on instead', async () => {
-      const touch = () => Promise.resolve<TouchWatch>({ landed: { hit: false, on: '<div id="banner">' } });
+      const touch = () =>
+        Promise.resolve<TouchWatch>({
+          landed: { hit: false, on: '<div id="banner">', at: { x: 20, y: 31 }, target: { x: 0, y: 12, width: 40, height: 20 } },
+        });
       const { page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch });
 
+      // Whether the target moved after it was aimed at, or the aim was off, shows in the two boxes
+      // (shyden-labs/playwright-devices#228).
       await expect(page.getByRole('button').tap()).rejects.toThrow(
-        'the tap on role=button at screen point (20, 110) landed on <div id="banner"> instead',
+        'the tap on role=button at screen point (20, 110) landed on <div id="banner"> instead: the touch came at (20, 31) in the page\'s viewport, where the target\'s box was then {"x":0,"y":12,"width":40,"height":20}; it was aimed at {"x":0,"y":0,"width":40,"height":20}',
       );
       // Only the 100 ms the target was watched for before the tap.
       expect(clock.now()).toBe(100);
@@ -581,7 +603,10 @@ describe('realInputPage', () => {
     });
 
     it('waits for a touch the page reports late', async () => {
-      const touch = inTurn([Promise.resolve<TouchWatch>({}), Promise.resolve<TouchWatch>({ landed: { hit: true, on: 'button' } })]);
+      const touch = inTurn([
+        Promise.resolve<TouchWatch>({}),
+        Promise.resolve<TouchWatch>({ landed: { hit: true, on: 'button', ...WHERE } }),
+      ]);
       const { calls, page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch });
 
       await page.getByRole('button').tap();
@@ -605,6 +630,127 @@ describe('realInputPage', () => {
       const { page } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch: closed });
 
       await expect(page.getByRole('button').tap()).rejects.toThrow('has been closed');
+    });
+  });
+
+  describe("a target under the phone's status bar, where Safari never clicks (shyden-labs/playwright-devices#215)", () => {
+    const view = { left: 0, top: 0, width: 400, height: 300 };
+    /** The iPhone Duo simulator's: the page starts at the top of the screen, and 64 px down pressed nothing while 65 did. */
+    const duo = { underStatusBar: 65, pageTop: 0 };
+    const target = (centreY: number): Box => ({ x: 0, y: centreY - 10, width: 40, height: 20 });
+
+    it('drags the page down by finger until the target is clear, then taps it', async () => {
+      const { calls, page } = build(inTurn([target(11), target(11), target(161)]), view, undefined, duo);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['finger drag 200,75 to 200,225', 'wda tap 20,161']);
+    });
+
+    it('refuses, naming the target and the status bar, when no drag moves it clear, and taps nothing', async () => {
+      const { calls, page } = build(target(64), view, undefined, duo);
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        'cannot tap role=button: its centre stayed at page y 64, under the status bar (the top 65 points of the screen), where the phone presses nothing: a finger drag no longer moves the page',
+      );
+      expect(calls).toEqual(['finger drag 200,75 to 200,225']);
+    });
+
+    it('taps at once just below the bar', async () => {
+      const { calls, page } = build(target(65), view, undefined, duo);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['wda tap 20,65']);
+    });
+
+    it('taps at once at the top of a page that starts below the bar', async () => {
+      const { calls, page } = build(target(1), view, undefined, { ...duo, pageTop: 62 });
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['wda tap 20,63']);
+    });
+  });
+
+  describe("a target under Safari's floating controls, where a touch never reaches the page (shyden-labs/playwright-devices#229)", () => {
+    const view = { left: 0, top: 0, width: 400, height: 300 };
+    const target = (centreY: number): Box => ({ x: 0, y: centreY - 10, width: 40, height: 20 });
+    /** Safari 27's tab button on the iPhone Duo simulator (round 51914540230): screen y 596 to 644 of 678. */
+    const TAB_BUTTON = "Safari's TabOverviewButton";
+
+    /** A page whose input names a Safari control over every screen point from `coveredFrom` down. */
+    function buildCovered(
+      box: Box | (() => Box),
+      coveredFrom: number,
+      cover: (point: ScreenPoint) => string | undefined = () => TAB_BUTTON,
+    ) {
+      const calls: string[] = [];
+      const input: RealInput = {
+        ...fakeInput(calls),
+        coverAt: (point) => {
+          calls.push(`cover? ${point.x},${point.y}`);
+          return Promise.resolve(point.y >= coveredFrom ? cover(point) : undefined);
+        },
+      };
+      const page = realInputPage(fakePage(calls, box, view), {
+        phone: 'the iPhone',
+        input,
+        readScreenMap: () => Promise.resolve((at: Box) => ({ ...centreOnScreen(at), y: centreOnScreen(at).y - 100 })),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      });
+      return { calls, page };
+    }
+
+    it('drags the page up by finger until the target is clear of the control, then taps it', async () => {
+      const { calls, page } = buildCovered(inTurn([target(250), target(250), target(150)]), 240);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['cover? 20,250', 'finger drag 200,225 to 200,75', 'cover? 20,150', 'wda tap 20,150']);
+    });
+
+    it('refuses, naming the target and the control, when no drag moves it clear, and taps nothing', async () => {
+      const { calls, page } = buildCovered(target(250), 240);
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        `cannot tap role=button: its centre stayed at page y 250, under ${TAB_BUTTON} at screen point (20, 250), where a touch never reaches the page: a finger drag no longer moves the page`,
+      );
+      expect(calls.filter((c) => c.startsWith('wda tap'))).toEqual([]);
+    });
+
+    it('taps at once where no control covers the point', async () => {
+      const { calls, page } = buildCovered(target(150), 240);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['cover? 20,150', 'wda tap 20,150']);
+    });
+
+    it('names the control that covers the point when a tap never reached the page', async () => {
+      const calls: string[] = [];
+      let covered = false;
+      const input: RealInput = {
+        ...fakeInput(calls),
+        tapAt: (point) => {
+          calls.push(`wda tap ${point.x},${point.y}`);
+          covered = true;
+          return Promise.resolve();
+        },
+        coverAt: () => Promise.resolve(covered ? TAB_BUTTON : undefined),
+      };
+      const page = realInputPage(fakePage(calls, target(150), view, { ...UNTOUCHED(), touch: () => Promise.resolve<TouchWatch>({}) }), {
+        phone: 'the iPhone',
+        input,
+        readScreenMap: () => Promise.resolve((at: Box) => ({ ...centreOnScreen(at), y: centreOnScreen(at).y - 100 })),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      });
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        `the tap on role=button at screen point (20, 150) never reached the page: it saw no touch within 2000 ms, and ${TAB_BUTTON} covers that point now`,
+      );
     });
   });
 
@@ -642,6 +788,85 @@ describe('realInputPage', () => {
 
     expect(calls.filter((c) => c.startsWith('finger drag'))).toHaveLength(17);
     expect(calls.at(-1)).toBe('wda tap 20,410');
+  });
+
+  it('goes on dragging when a drag only pans what shows, the target staying put on the page', async () => {
+    // pixel_tablet emulator, run 50496926315: with the keyboard up the first drag panned what shows 0 to 172 px while
+    // Colour stayed at page y 735.6, and the tap was refused as if the drag had moved nothing.
+    const calls: string[] = [];
+    const drags = () => calls.filter((c) => c.startsWith('finger drag')).length;
+    const page = realInputPage(
+      fakePage(calls, { x: 16, y: 714, width: 897, height: 43 }, () => ({ ...TABLET_VIEW, top: 172 * drags() })),
+      {
+        phone: 'the iPhone',
+        input: fakeInput(calls),
+        readScreenMap: () => Promise.resolve(centreOnScreen),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      },
+    );
+
+    await page.getByLabel('Colour').tap();
+
+    expect(drags()).toBe(3);
+    expect(calls.at(-1)).toBe('wda tap 464.5,319.5');
+  });
+
+  it('aims again, touching nothing first, when what shows shrinks while the phone clears what covers the point', async () => {
+    // pixel_tablet emulator, run 50496926315: Email was aimed at with 600 CSS px showing; reading what of Chrome's
+    // covers the point took 1 s, the keyboard came up to leave 312, and the finger landed on it.
+    const calls: string[] = [];
+    let height = 600;
+    const input: RealInput = {
+      ...fakeInput(calls),
+      clearAt: (point) => {
+        calls.push(`clear ${point.x},${point.y}`);
+        height = 312;
+        return Promise.resolve();
+      },
+    };
+    const page = realInputPage(
+      fakePage(
+        calls,
+        () => (calls.some((c) => c.startsWith('finger drag')) ? SHOWING : UNDER_KEYBOARD),
+        () => ({ ...TABLET_VIEW, height }),
+      ),
+      {
+        phone: 'the iPhone',
+        input,
+        readScreenMap: () => Promise.resolve(centreOnScreen),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      },
+    );
+
+    await page.getByLabel('Email').tap();
+
+    expect(calls.map((c) => c.split(' ').slice(0, 2).join(' '))).toEqual([
+      'clear 452.5,472.5',
+      'finger drag',
+      'clear 452.5,272.5',
+      'wda tap',
+    ]);
+  });
+
+  it('clears what covers a page point before a mouse click touches it', async () => {
+    const calls: string[] = [];
+    const input: RealInput = {
+      ...fakeInput(calls),
+      clearAt: (point) => Promise.resolve(void calls.push(`clear ${point.x},${point.y}`)),
+    };
+    const page = realInputPage(fakePage(calls), {
+      phone: 'the iPhone',
+      input,
+      readScreenMap: () => Promise.resolve(centreOnScreen),
+      baseURL: 'http://127.0.0.1:4173/',
+      clock: fakeClock(),
+    });
+
+    await page.mouse.click(5, 6);
+
+    expect(calls).toEqual(['clear 5,106', 'wda tap 5,106, the keyboard rising']);
   });
 
   it('refuses, naming the last two reads, when the target never stops moving within 5 s', async () => {

@@ -2,6 +2,7 @@
  * A small WebDriverAgent client: real touches and keys on an iPhone, an iPad
  * or the iOS Simulator (shyden-labs/playwright-devices#7).
  */
+import { debuglog } from 'node:util';
 import { realClock } from './clock.ts';
 
 /** Time, passed in so tests can move it. */
@@ -17,6 +18,11 @@ export interface WdaOptions {
   clock?: WdaClock;
   /** How long one request may go unanswered before it fails naming itself. */
   requestCeilingMs?: number;
+  /**
+   * Where each call and how long it took is written. Off unless `NODE_DEBUG` names `playwright-devices` (Node's
+   * `util.debuglog`), as on the CI simulators (shyden-labs/playwright-devices#55).
+   */
+  log?: (line: string) => void;
 }
 
 /**
@@ -29,6 +35,8 @@ const REQUEST_CEILING_MS = 30_000;
 
 /** How often a wait asks WebDriverAgent again. */
 const POLL_MS = 100;
+/** A cell still moving after this is not sliding in; something keeps moving it. */
+const SETTLE_CEILING_MS = 10_000;
 
 /**
  * The keyboard showed 0.3-1.3 s after the tap on the iPad simulator; a slow
@@ -127,7 +135,13 @@ const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOth
 /** The Done button of the keyboard's own toolbar, which covers Safari's (same phone and day); never a page's own Done. */
 const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
 
-export async function connectWda({ url, fetchFn = fetch, clock = realClock, requestCeilingMs = REQUEST_CEILING_MS }: WdaOptions) {
+export async function connectWda({
+  url,
+  fetchFn = fetch,
+  clock = realClock,
+  requestCeilingMs = REQUEST_CEILING_MS,
+  log = debuglog('playwright-devices'),
+}: WdaOptions) {
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
     const unanswered = new AbortController();
     const timer = setTimeout(() => {
@@ -135,6 +149,7 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     }, requestCeilingMs);
     let parsed: { value: unknown };
     let response: Response;
+    const sent = clock.now();
     try {
       response = await fetchFn(new URL(path, url), {
         method,
@@ -143,9 +158,13 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
         signal: unanswered.signal,
       });
       parsed = (await response.json()) as { value: unknown };
+    } catch (error) {
+      log(`${method} ${path} got no answer after ${clock.now() - sent} ms: ${String(error)}`);
+      throw error;
     } finally {
       clearTimeout(timer);
     }
+    log(`${method} ${path} answered ${response.status} after ${clock.now() - sent} ms`);
     if (!response.ok) {
       const message =
         (parsed.value as { message?: string; error?: string } | null)?.message ?? (parsed.value as { error?: string } | null)?.error;
@@ -291,6 +310,11 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
       return Buffer.from((await call('GET', `${base}/screenshot`)) as string, 'base64');
     },
 
+    /** WebDriverAgent's description of the whole screen: kept with the screenshot when a test fails. */
+    async source(): Promise<string> {
+      return (await call('GET', `${base}/source`)) as string;
+    },
+
     /** Types `text` once the on-screen keyboard is listed: keys sent before it shows are lost. */
     async typeText(text: string): Promise<void> {
       await waitFor(
@@ -349,6 +373,25 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
       const { rect } = element as Listed;
       if (rect === undefined) throw new Error(`WebDriverAgent listed "${accessibilityId}" with no rectangle: ${JSON.stringify(element)}`);
       return rect;
+    },
+
+    /**
+     * Names Safari's floating bottom bar when `point` lies at or below its top, where a touch goes to Safari, not the
+     * page; else undefined. The bar's top is its tab button's: on the iPhone Duo simulator it stayed at y 596 while
+     * the address capsule beside it grew to the same top (round 51914540230). Found by accessibility id, as a
+     * predicate look for every control took 1.7 to 3.6 s a tap on a long page (round 51954346415,
+     * shyden-labs/playwright-devices#229).
+     */
+    async coverAt(point: ScreenPoint): Promise<string | undefined> {
+      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'rect' });
+      let button: Listed | undefined;
+      try {
+        [button] = await look('accessibility id', 'TabOverviewButton');
+      } finally {
+        await set({ shouldUseCompactResponses: true });
+      }
+      const top = button?.rect?.y;
+      return top !== undefined && point.y >= top ? `Safari's bottom bar (from screen y ${top}, the top of its tab button)` : undefined;
     },
 
     /** The screen's size, in points. */
@@ -423,13 +466,27 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
      */
     async tapCellIcon(name: string): Promise<void> {
       const predicate = `type == 'XCUIElementTypeCell' AND label BEGINSWITH '${name}, '`;
-      let ids: string[] = [];
+      let id = '';
       const listed = async (): Promise<boolean> => {
-        ids = await find('predicate string', predicate);
-        return ids.length > 0;
+        const [first] = await find('predicate string', predicate);
+        if (first === undefined) return false;
+        id = first;
+        return true;
       };
       await waitFor(listed, NATIVE_CEILING_MS, `no cell named "${name}" showed within ${NATIVE_CEILING_MS} ms; nothing was tapped`);
-      const cell = (await call('GET', `${base}/element/${encodeURIComponent(ids[0] as string)}/rect`)) as ScreenRect;
+      // A view sliding in moves its cells: tap only once two looks agree (shyden-labs/playwright-devices#38).
+      const rectPath = `${base}/element/${encodeURIComponent(id)}/rect`;
+      let cell = (await call('GET', rectPath)) as ScreenRect;
+      const started = clock.now();
+      for (;;) {
+        await clock.sleep(POLL_MS);
+        const again = (await call('GET', rectPath)) as ScreenRect;
+        if (again.x === cell.x && again.y === cell.y && again.width === cell.width && again.height === cell.height) break;
+        cell = again;
+        if (clock.now() - started >= SETTLE_CEILING_MS) {
+          throw new Error(`the cell named "${name}" was still moving after ${SETTLE_CEILING_MS} ms; nothing was tapped`);
+        }
+      }
       await tapAt({ x: cell.x + cell.width / 2, y: cell.y + cell.height / 4 });
     },
 

@@ -111,7 +111,7 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
   });
 
   await test.step('a tap that lands on something else fails naming it', async () => {
-    await expect.soft(page.getByRole('button', { name: 'Covered' }).tap()).rejects.toThrow(/landed on <div id="cover"> instead$/);
+    await expect.soft(page.getByRole('button', { name: 'Covered' }).tap()).rejects.toThrow(/landed on <div id="cover"> instead(: |$)/);
     await expect.soft(page.getByTestId('covered-result')).toBeEmpty();
   });
 
@@ -144,6 +144,10 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
     await second.close();
     await page.getByRole('button', { name: 'Tap me' }).tap();
     await expect.soft(page.getByTestId('tap-result')).toHaveText('Tapped');
+    // Kept here, as the next step loads the page again: the iPhone Duo simulator's tap reached the page and pressed
+    // nothing (round 50496926315, shyden-labs/playwright-devices#38).
+    const touches = await page.evaluate(() => (window as unknown as { touchesSeen: string[] }).touchesSeen.slice(-30));
+    await test.info().attach('touches seen once the second tab closed', { body: touches.join('\n'), contentType: 'text/plain' });
   });
 
   // Last, as each of these stays with the page until the test ends (shyden-labs/playwright-devices#156).

@@ -158,11 +158,18 @@ export function screenMapOf(
   clock: WdaClock = realClock,
 ): (use?: ScreenMapUse) => Promise<(box: Box) => ScreenPoint> {
   const spec: MarkerSpec = { label: MARKER_LABEL, size: MARKER_CSS_SIZE };
-  let kept: { shows: string; toScreen: (box: Box) => ScreenPoint } | undefined;
+  // `dragged`: the map has served a drag since it was read. Safari can then have moved the page on the screen while
+  // what shows reads the same (iPhone Duo simulator, round 51908660317: 21 px), so the next aim reads it afresh
+  // (shyden-labs/playwright-devices#228).
+  let kept: { shows: string; toScreen: (box: Box) => ScreenPoint; dragged: boolean } | undefined;
   const read = async (use?: ScreenMapUse): Promise<(box: Box) => ScreenPoint> => {
     if (kept !== undefined) {
       const shows = await page.evaluate(whatShows, undefined);
-      if (shows === kept.shows || (use === 'drag' && sameZoomAndWidth(shows, kept.shows))) return kept.toScreen;
+      if (use === 'drag' && (shows === kept.shows || sameZoomAndWidth(shows, kept.shows))) {
+        kept.dragged = true;
+        return kept.toScreen;
+      }
+      if (use !== 'drag' && shows === kept.shows && !kept.dragged) return kept.toScreen;
     }
     const place = await page.evaluate(drawMarker, spec);
     try {
@@ -171,7 +178,7 @@ export function screenMapOf(
       // A page that closed mid-read, as when its test timed out, keeps nothing.
       if (page.isClosed()) return toScreen;
       // Read once the marker has settled, so the map is kept against what shows once the page stopped moving.
-      kept = { shows: await page.evaluate(whatShows, undefined), toScreen };
+      kept = { shows: await page.evaluate(whatShows, undefined), toScreen, dragged: use === 'drag' };
       return toScreen;
     } finally {
       // The marker goes with a closed page: removing it there would only add 'Target closed' to the test's own

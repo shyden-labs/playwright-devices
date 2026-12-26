@@ -186,6 +186,36 @@ describe('screenMapOf', () => {
     expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(1);
   });
 
+  it('measures again to aim after a drag, as Safari can move the page on the screen while what shows reads the same (shyden-labs/playwright-devices#228)', async () => {
+    // Round 51908660317's iPhone Duo: the map kept from before the drags put the page 21 px lower than it sat by then,
+    // with the page's own view unchanged, and the tap on Day 300 landed on Day 319, one row lower.
+    const log: string[] = [];
+    const rects = [
+      { x: 0, y: 68, width: 100, height: 100 },
+      { x: 0, y: 47, width: 100, height: 100 },
+    ];
+    const reader = { rectOf: () => Promise.resolve(rects.shift() as Box) };
+    const readScreenMap = screenMapOf(fakePage(log), reader);
+
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 184 });
+    expect((await readScreenMap('drag'))(box)).toEqual({ x: 64, y: 184 });
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 163 });
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(2);
+  });
+
+  it('measures again to aim after a drag that read the map itself (shyden-labs/playwright-devices#228)', async () => {
+    const log: string[] = [];
+    const rects = [
+      { x: 0, y: 68, width: 100, height: 100 },
+      { x: 0, y: 47, width: 100, height: 100 },
+    ];
+    const reader = { rectOf: () => Promise.resolve(rects.shift() as Box) };
+    const readScreenMap = screenMapOf(fakePage(log), reader);
+
+    expect((await readScreenMap('drag'))(box)).toEqual({ x: 64, y: 184 });
+    expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 163 });
+  });
+
   it('measures again for a drag once the zoom changed, as a drag then moves the page another distance', async () => {
     const log: string[] = [];
     const view: FakeView = { ...UNSCROLLED };
