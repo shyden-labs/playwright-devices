@@ -14,6 +14,10 @@ interface FakeView {
   markerClient: { x: number; y: number };
   /** What shows: Safari's toolbar and the keyboard change it. */
   innerHeight?: number;
+  /** The page's width, which turning the phone changes. */
+  innerWidth?: number;
+  /** The zoom. */
+  scale?: number;
 }
 
 const UNSCROLLED: FakeView = { scrollX: 0, scrollY: 0, markerClient: { x: 0, y: 0 } };
@@ -51,8 +55,8 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
       const innerHeight = view.innerHeight ?? 800;
       const pageGlobals = {
         document,
-        window: { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth: 400, innerHeight },
-        visualViewport: { offsetLeft: 0, offsetTop: 0, width: 400, height: innerHeight, scale: 1 },
+        window: { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth: view.innerWidth ?? 400, innerHeight },
+        visualViewport: { offsetLeft: 0, offsetTop: 0, width: view.innerWidth ?? 400, height: innerHeight, scale: view.scale ?? 1 },
       };
       // Built from its source in a context of the page's own globals, as Playwright sends it: a function that
       // calls a helper of its module fails here as it does in Safari.
@@ -150,6 +154,50 @@ describe('screenMapOf', () => {
     expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 184 });
     view.innerHeight = 848;
     expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 136 });
+  });
+
+  it('keeps the map for a drag after the toolbar moved: that shifts where a drag starts, not how far it moves the page (shyden-labs/playwright-devices#161)', async () => {
+    const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+    const readScreenMap = screenMapOf(fakePage(log, view), reader);
+
+    await readScreenMap();
+    view.innerHeight = 848;
+    expect((await readScreenMap('drag'))(box)).toEqual({ x: 64, y: 184 });
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(1);
+  });
+
+  it('measures again for a drag once the zoom changed, as a drag then moves the page another distance', async () => {
+    const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+    const readScreenMap = screenMapOf(fakePage(log, view), reader);
+
+    await readScreenMap();
+    view.scale = 2;
+    await readScreenMap('drag');
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(2);
+  });
+
+  it('measures again for a drag once the page turned, as its width changed', async () => {
+    const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+    const readScreenMap = screenMapOf(fakePage(log, view), reader);
+
+    await readScreenMap();
+    view.innerWidth = 800;
+    await readScreenMap('drag');
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(2);
+  });
+
+  it('measures for a drag when nothing is kept yet', async () => {
+    const log: string[] = [];
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+
+    expect((await screenMapOf(fakePage(log), reader)('drag'))(box)).toEqual({ x: 64, y: 184 });
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(1);
   });
 
   it('waits for the page to stop moving: a read taken while the keyboard moved it is not used', async () => {
