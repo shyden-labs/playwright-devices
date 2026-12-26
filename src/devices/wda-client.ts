@@ -96,7 +96,6 @@ const W3C_ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 interface Listed {
   [W3C_ELEMENT]?: string;
   ELEMENT?: string;
-  name?: string;
   rect?: ScreenRect;
 }
 
@@ -132,9 +131,6 @@ const TAB_ITEMS = 'name BEGINSWITH "TabOverviewItemView"';
  * shyden-labs/playwright-devices#158). In the full toolbar the same name is a text field, which a tap would edit.
  */
 const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
-/** Safari 27's floating controls over the page, as the iPhone Duo simulator listed them (round 51914540230). */
-const SAFARI_CONTROLS =
-  "name IN {'TabOverviewButton', 'NewTabButton', 'SidebarButton', 'BackButton'} OR name BEGINSWITH 'CapsuleNavigationBar'";
 
 /** The Done button of the keyboard's own toolbar, which covers Safari's (same phone and day); never a page's own Done. */
 const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
@@ -380,21 +376,22 @@ export async function connectWda({
     },
 
     /**
-     * Names the Safari control whose rectangle holds `point`, where a touch goes to Safari, not the page; else
-     * undefined. One look lists every such control with its name and rectangle (shyden-labs/playwright-devices#229).
+     * Names Safari's floating bottom bar when `point` lies at or below its top, where a touch goes to Safari, not the
+     * page; else undefined. The bar's top is its tab button's: on the iPhone Duo simulator it stayed at y 596 while
+     * the address capsule beside it grew to the same top (round 51914540230). Found by accessibility id, as a
+     * predicate look for every control took 1.7 to 3.6 s a tap on a long page (round 51954346415,
+     * shyden-labs/playwright-devices#229).
      */
     async coverAt(point: ScreenPoint): Promise<string | undefined> {
-      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'name,rect' });
-      let controls: Listed[];
+      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'rect' });
+      let button: Listed | undefined;
       try {
-        controls = await look('predicate string', SAFARI_CONTROLS);
+        [button] = await look('accessibility id', 'TabOverviewButton');
       } finally {
         await set({ shouldUseCompactResponses: true });
       }
-      const holds = ({ rect }: Listed): boolean =>
-        rect !== undefined && point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
-      const cover = controls.find(holds);
-      return cover === undefined ? undefined : `Safari's ${(cover.name ?? 'control').replace(/\?.*/, '')}`;
+      const top = button?.rect?.y;
+      return top !== undefined && point.y >= top ? `Safari's bottom bar (from screen y ${top}, the top of its tab button)` : undefined;
     },
 
     /** The screen's size, in points. */

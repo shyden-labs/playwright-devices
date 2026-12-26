@@ -481,66 +481,64 @@ describe('windowSize', () => {
   });
 });
 
-describe("coverAt: Safari's floating controls over a screen point (shyden-labs/playwright-devices#229)", () => {
-  const CONTROLS = "name IN {'TabOverviewButton', 'NewTabButton', 'SidebarButton', 'BackButton'} OR name BEGINSWITH 'CapsuleNavigationBar'";
-  /** Safari 27 on the iPhone Duo simulator as its tap failed (round 51914540230): the address capsule, then grown, and the tab button. */
-  const LISTED = [
-    { ELEMENT: 'c1', name: 'CapsuleNavigationBar?isSelected=true', rect: { x: 24, y: 596, width: 334, height: 48 } },
-    { ELEMENT: 't1', name: 'TabOverviewButton', rect: { x: 394, y: 596, width: 48, height: 48 } },
-  ];
-  const screen = () =>
+describe("coverAt: Safari's floating bottom bar over a screen point (shyden-labs/playwright-devices#229)", () => {
+  /**
+   * Safari 27 on the iPhone Duo simulator (round 51914540230): the tab button's top stayed at y 596 while the address
+   * capsule beside it grew from y 609 to y 596, and the failed tap at (138.5, 603.3) lay under the capsule.
+   */
+  const TAB_BUTTON = { ELEMENT: 't1', rect: { x: 394, y: 596, width: 48, height: 48 } };
+  const screen = (listed: object[] = [TAB_BUTTON]) =>
     fakeWda({
       ...session,
-      'POST /session/s1/elements': (call) => ((call.body as { using: string }).using === 'predicate string' ? LISTED : []),
+      'POST /session/s1/elements': (call) => {
+        const body = call.body as { using: string; value: string };
+        return body.using === 'accessibility id' && body.value === 'TabOverviewButton' ? listed : [];
+      },
     });
 
-  it('looks once for the controls with their rectangles, then goes back to compact answers', async () => {
+  it('looks once for the tab button by accessibility id, with its rectangle, then goes back to compact answers', async () => {
+    // A predicate look for every control took 1.7 to 3.6 s a tap on the long page, against 0.3 to 0.5 s by
+    // accessibility id (round 51954346415), and pushed the journey past its 300 s.
     const wda = screen();
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
     await client.coverAt({ x: 10, y: 10 });
 
     expect(wda.calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body])).toEqual([
-      ['/appium/settings', { settings: { shouldUseCompactResponses: false, elementResponseAttributes: 'name,rect' } }],
-      ['/elements', { using: 'predicate string', value: CONTROLS }],
+      ['/appium/settings', { settings: { shouldUseCompactResponses: false, elementResponseAttributes: 'rect' } }],
+      ['/elements', { using: 'accessibility id', value: 'TabOverviewButton' }],
       ['/appium/settings', { settings: { shouldUseCompactResponses: true } }],
     ]);
   });
 
-  it('names the control whose rectangle holds the point', async () => {
+  it("names the bottom bar for the Duo's failed tap at (138.5, 603.3) and for a point on the bar's top edge", async () => {
     const wda = screen();
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
-    expect(await client.coverAt({ x: 418, y: 620 })).toBe("Safari's TabOverviewButton");
+    expect(await client.coverAt({ x: 138.5, y: 603.3 })).toBe("Safari's bottom bar (from screen y 596, the top of its tab button)");
+    expect(await client.coverAt({ x: 0, y: 596 })).toBe("Safari's bottom bar (from screen y 596, the top of its tab button)");
   });
 
-  it("names the capsule over the Duo's failed tap at (138.5, 603.3), edges included", async () => {
-    const wda = screen();
-    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
-
-    expect(await client.coverAt({ x: 138.5, y: 603.3 })).toBe("Safari's CapsuleNavigationBar");
-    expect(await client.coverAt({ x: 24, y: 596 })).toBe("Safari's CapsuleNavigationBar");
-    expect(await client.coverAt({ x: 358, y: 644 })).toBe("Safari's CapsuleNavigationBar");
-  });
-
-  it('says only "control" for one listed with no name', async () => {
-    const wda = fakeWda({
-      ...session,
-      'POST /session/s1/elements': () => [{ ELEMENT: 'n1', rect: { x: 0, y: 0, width: 50, height: 50 } }],
-    });
-    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
-
-    expect(await client.coverAt({ x: 10, y: 10 })).toBe("Safari's control");
-  });
-
-  it('answers undefined for a point just outside every control', async () => {
+  it('answers undefined above the bar', async () => {
     const wda = screen();
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
     expect(await client.coverAt({ x: 138.5, y: 595.9 })).toBeUndefined();
-    expect(await client.coverAt({ x: 23.9, y: 620 })).toBeUndefined();
-    expect(await client.coverAt({ x: 358.1, y: 620 })).toBeUndefined();
-    expect(await client.coverAt({ x: 138.5, y: 644.1 })).toBeUndefined();
+  });
+
+  it('answers undefined at once when the tab button is not listed, without waiting for it', async () => {
+    const wda = screen([]);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 138.5, y: 620 })).toBeUndefined();
+    expect(wda.calls.filter((c) => c.path === '/session/s1/elements')).toHaveLength(1);
+  });
+
+  it('answers undefined when the tab button comes with no rectangle', async () => {
+    const wda = screen([{ ELEMENT: 't1' }]);
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 138.5, y: 620 })).toBeUndefined();
   });
 
   it('goes back to compact answers when the look fails', async () => {
