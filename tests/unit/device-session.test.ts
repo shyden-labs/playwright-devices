@@ -79,6 +79,15 @@ function fakeSafari(others: string[] = [], steps: string[] = []) {
 const file = { folder: 'WebDriverAgentRunner-Runner', label: 'device-journey' };
 
 describe('iosSession', () => {
+  it('names the iPhone when a test asks it for another page width (shyden-labs/playwright-devices#121)', async () => {
+    const shown = { on: () => shown, evaluate: () => Promise.resolve({ width: 393, height: 700 }) } as unknown as Page;
+    const session = iosSession({ page: shown, wda: fakeWda([]), baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
+
+    await expect(session.page.setViewportSize({ width: 320, height: 640 })).rejects.toThrow(
+      'cannot run on the iPhone: a real phone keeps its own width, 393 CSS pixels here',
+    );
+  });
+
   it('routes each native step through WebDriverAgent', async () => {
     const wda = fakeWda(['Choose File', 'Browse', 'On My iPhone']);
     const session = iosSession({ page, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
@@ -193,6 +202,15 @@ const files = { document: '/repo/fixtures/device-journey.txt', photo: '/repo/fix
 const BROADCAST = 'shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://';
 
 describe('androidSession', () => {
+  it('names the Android phone when a test asks it for another page width (shyden-labs/playwright-devices#121)', async () => {
+    const shown = { on: () => shown, evaluate: () => Promise.resolve({ width: 412, height: 800 }) } as unknown as Page;
+    const session = await androidSession({ page: shown, adb: fakeAdb().adb, baseURL: 'http://127.0.0.1:4321', files });
+
+    await expect(session.page.setViewportSize({ width: 320, height: 640 })).rejects.toThrow(
+      'cannot run on the Android phone: a real phone keeps its own width, 412 CSS pixels here',
+    );
+  });
+
   it('stages the document in Downloads and the photo in Pictures before the test, so the pickers list them', async () => {
     const device = fakeAdb();
     await androidSession({ page, adb: device.adb, baseURL: 'http://127.0.0.1:4321', files });

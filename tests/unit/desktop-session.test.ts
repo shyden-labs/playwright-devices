@@ -35,7 +35,6 @@ function fakeLocator(name: string, calls: string[], landing: Landing = ON_TARGET
 
 interface FakeSelect {
   labels: string[];
-  selected: number;
 }
 
 /** A desktop page stand-in: its file chooser listener, keyboard, mouse and focused select are recorded or set. */
@@ -71,6 +70,10 @@ function fakePage(
     keyboard: {
       press: (key: string) => {
         calls.push(`key ${key}`);
+        return Promise.resolve();
+      },
+      type: (text: string) => {
+        calls.push(`type ${text}`);
         return Promise.resolve();
       },
     },
@@ -308,22 +311,15 @@ describe('desktopSession', () => {
     );
   });
 
-  it('chooses an option in the focused select by arrow keys from the selected one, then Enter, as a person does by keyboard', async () => {
+  it("types the option's label into the focused select, then Enter (shyden-labs/playwright-devices#224)", async () => {
+    // Round 51874333360: typing the label then Enter picked the option in Chromium, Firefox and WebKit on macOS; the arrow
+    // keys used before changed nothing in WebKit on macOS.
     const calls: string[] = [];
-    const session = desktopSession({ page: fakePage(calls, { labels: ['Choose', 'Red', 'Green', 'Blue'], selected: 0 }).page, files });
+    const session = desktopSession({ page: fakePage(calls, { labels: ['Red', 'Green', 'Blue'] }).page, files });
 
     await session.nativeChoose('Green');
 
-    expect(calls).toEqual(['on filechooser', 'key ArrowDown', 'key ArrowDown', 'key Enter']);
-  });
-
-  it('presses ArrowUp to reach an option above the selected one', async () => {
-    const calls: string[] = [];
-    const session = desktopSession({ page: fakePage(calls, { labels: ['Red', 'Green', 'Blue'], selected: 2 }).page, files });
-
-    await session.nativeChoose('Red');
-
-    expect(calls).toEqual(['on filechooser', 'key ArrowUp', 'key ArrowUp', 'key Enter']);
+    expect(calls).toEqual(['on filechooser', 'type Green', 'key Enter']);
   });
 
   it('fails by name when no select has focus, pressing nothing', async () => {
@@ -336,7 +332,7 @@ describe('desktopSession', () => {
 
   it('fails by name when the focused select has no such option, pressing nothing', async () => {
     const calls: string[] = [];
-    const session = desktopSession({ page: fakePage(calls, { labels: ['Red', 'Blue'], selected: 0 }).page, files });
+    const session = desktopSession({ page: fakePage(calls, { labels: ['Red', 'Blue'] }).page, files });
 
     await expect(session.nativeChoose('Green')).rejects.toThrow('the focused select has no option "Green"; it offers: Red, Blue');
     expect(calls).toEqual(['on filechooser']);
@@ -378,11 +374,10 @@ describe('desktopSession', () => {
 });
 
 describe('focusedSelect', () => {
-  it("reads the focused select's option labels and selected index, in the page", () => {
+  it("reads the focused select's option labels, in the page", () => {
     const select = { options: [{ label: 'Red' }, { label: 'Green' }], selectedIndex: 1 };
     expect(focusedSelect({ activeElement: select, isSelect: (element) => element === select })).toEqual({
       labels: ['Red', 'Green'],
-      selected: 1,
     });
   });
 
@@ -394,7 +389,7 @@ describe('focusedSelect', () => {
     vi.stubGlobal('HTMLSelectElement', HTMLSelectElement);
     vi.stubGlobal('document', { activeElement: new HTMLSelectElement() });
 
-    expect(focusedSelect()).toEqual({ labels: ['Red'], selected: 0 });
+    expect(focusedSelect()).toEqual({ labels: ['Red'] });
     vi.unstubAllGlobals();
   });
 

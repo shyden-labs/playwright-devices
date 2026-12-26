@@ -100,16 +100,16 @@ export function desktopPage(page: Page): Page {
   return withPopups(new Proxy(page, { get: (target, prop) => passThrough(target, prop, wrapLocator) }), popups);
 }
 
-/** The focused select's option labels and selected index, null when what has focus is not a select; run in the page. */
+/** The focused select's option labels, null when what has focus is not a select; run in the page. */
 export function focusedSelect(
   view: { activeElement: unknown; isSelect: (element: unknown) => boolean } = {
     activeElement: document.activeElement,
     isSelect: (element) => element instanceof HTMLSelectElement,
   },
-): { labels: string[]; selected: number } | null {
+): { labels: string[] } | null {
   if (!view.isSelect(view.activeElement)) return null;
-  const select = view.activeElement as { options: ArrayLike<{ label: string }>; selectedIndex: number };
-  return { labels: Array.from(select.options, (option) => option.label), selected: select.selectedIndex };
+  const select = view.activeElement as { options: ArrayLike<{ label: string }> };
+  return { labels: Array.from(select.options, (option) => option.label) };
 }
 
 export interface DesktopSessionOptions {
@@ -152,10 +152,11 @@ export function desktopSession({ page, files }: DesktopSessionOptions): DeviceSe
     nativeChoose: async (option) => {
       const select = await page.evaluate(focusedSelect, undefined);
       if (select === null) throw new Error(`no select has focus: click the select before nativeChoose("${option}")`);
-      const target = select.labels.indexOf(option);
-      if (target === -1) throw new Error(`the focused select has no option "${option}"; it offers: ${select.labels.join(', ')}`);
-      const key = target > select.selected ? 'ArrowDown' : 'ArrowUp';
-      for (let moved = 0; moved < Math.abs(target - select.selected); moved++) await page.keyboard.press(key);
+      if (!select.labels.includes(option))
+        throw new Error(`the focused select has no option "${option}"; it offers: ${select.labels.join(', ')}`);
+      // Its label typed, then Enter: the one keyboard way that picked it in Chromium, Firefox and WebKit on macOS, where
+      // arrow keys changed nothing (round 51874333360, shyden-labs/playwright-devices#224).
+      await page.keyboard.type(option);
       await page.keyboard.press('Enter');
     },
     fingerScroll: async () => {
