@@ -117,6 +117,12 @@ describe('devices-sim.yml WebDriverAgent build', () => {
     expect(hash).toMatch(/timeout-minutes: \d+/);
   });
 
+  it('hashes it before the simulator boots, while the runner is still idle', () => {
+    // Round 51911189799: once the simulator had booted, shasum of that one script took 24 s on the Duo's runner and
+    // ran past its minute on the Pro's (shyden-labs/playwright-devices#38: load 200 to 550 on 3 CPUs after boot).
+    expect(at('- id: wda-key')).toBeLessThan(at('xcrun simctl boot'));
+  });
+
   it('builds nothing when the build was restored', () => {
     const script = readFileSync('research/devices/ci/setup-ios-sim.zsh', 'utf8');
     expect(script).toMatch(/^if \[\[ -n \$\{runner\[1\]:-\} \]\]; then\n {2}print "[^"]*restored[^"]*"\nelse\n {2}build_wda\nfi$/m);
