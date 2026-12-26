@@ -82,7 +82,7 @@ function fakeLocator(
     },
     // The page's record of where the next touch lands.
     evaluateHandle: () =>
-      Promise.resolve({ jsonValue: state.touch ?? (() => Promise.resolve<TouchWatch>({ landed: { hit: true, on: name } })) }),
+      Promise.resolve({ jsonValue: state.touch ?? (() => Promise.resolve<TouchWatch>({ landed: { hit: true, on: name, ...WHERE } })) }),
     textContent: () => Promise.resolve(`text of ${name}`),
     click: () => {
       calls.push(`playwright click ${name}`);
@@ -149,6 +149,9 @@ function fakeInput(calls: string[], state?: FakeState): RealInput {
     },
   };
 }
+
+/** Where a fake touch came and where its target was then; a hit does not read them. */
+const WHERE = { at: { x: 0, y: 0 }, target: { x: 0, y: 0, width: 0, height: 0 } };
 
 /** Screen point = page box centre, shifted down by a 100-point toolbar. */
 const centreOnScreen = (box: Box): ScreenPoint => ({ x: box.x + box.width / 2, y: 100 + box.y + box.height / 2 });
@@ -511,8 +514,9 @@ describe('realInputPage', () => {
         },
       };
       vi.stubGlobal('document', page);
-      const element = {};
-      const touch = (...path: unknown[]) => listener?.({ composedPath: () => path });
+      // Where the target sits when the touch comes, in the page's viewport (shyden-labs/playwright-devices#228).
+      const element = { getBoundingClientRect: () => ({ x: 0, y: 10, width: 15, height: 15 }) };
+      const touch = (...path: unknown[]) => listener?.({ composedPath: () => path, touches: [{ clientX: 5, clientY: 30 }] });
       return { element: element as unknown as Element, touch, options };
     }
     const node = (tagName: string, attributes: Record<string, string> = {}, more: object = {}) => ({
@@ -533,7 +537,7 @@ describe('realInputPage', () => {
       const { element, touch } = inDocument();
       const watch = watchTouch(element);
       touch(node('SPAN'), element);
-      expect(watch).toEqual({ landed: { hit: true, on: '<span>' } });
+      expect(watch).toEqual({ landed: { hit: true, on: '<span>', at: { x: 5, y: 30 }, target: { x: 0, y: 10, width: 15, height: 15 } } });
     });
 
     it("records a hit when the touch lands on the element's own label, which passes the tap on", () => {
@@ -543,11 +547,20 @@ describe('realInputPage', () => {
       expect(watch.landed?.hit).toBe(true);
     });
 
-    it('records a miss naming what the touch landed on', () => {
+    it('records a miss naming what the touch landed on, where it came, and where the target was then', () => {
+      // Round 51905479129's iPhone Duo aimed at Day 300 and landed on Day 319, one row lower, and nothing said
+      // whether the page had moved or the aim was off (shyden-labs/playwright-devices#228).
       const { element, touch } = inDocument();
       const watch = watchTouch(element);
       touch(node('DIV', { id: 'banner', 'aria-label': 'Cookies' }), node('BODY'));
-      expect(watch).toEqual({ landed: { hit: false, on: '<div id="banner" aria-label="Cookies">' } });
+      expect(watch).toEqual({
+        landed: {
+          hit: false,
+          on: '<div id="banner" aria-label="Cookies">',
+          at: { x: 5, y: 30 },
+          target: { x: 0, y: 10, width: 15, height: 15 },
+        },
+      });
     });
   });
 
@@ -563,11 +576,16 @@ describe('realInputPage', () => {
     const BUTTON = { x: 0, y: 0, width: 40, height: 20 };
 
     it('fails at once naming what the touch landed on instead', async () => {
-      const touch = () => Promise.resolve<TouchWatch>({ landed: { hit: false, on: '<div id="banner">' } });
+      const touch = () =>
+        Promise.resolve<TouchWatch>({
+          landed: { hit: false, on: '<div id="banner">', at: { x: 20, y: 31 }, target: { x: 0, y: 12, width: 40, height: 20 } },
+        });
       const { page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch });
 
+      // Whether the target moved after it was aimed at, or the aim was off, shows in the two boxes
+      // (shyden-labs/playwright-devices#228).
       await expect(page.getByRole('button').tap()).rejects.toThrow(
-        'the tap on role=button at screen point (20, 110) landed on <div id="banner"> instead',
+        'the tap on role=button at screen point (20, 110) landed on <div id="banner"> instead: the touch came at (20, 31) in the page\'s viewport, where the target\'s box was then {"x":0,"y":12,"width":40,"height":20}; it was aimed at {"x":0,"y":0,"width":40,"height":20}',
       );
       // Only the 100 ms the target was watched for before the tap.
       expect(clock.now()).toBe(100);
@@ -585,7 +603,10 @@ describe('realInputPage', () => {
     });
 
     it('waits for a touch the page reports late', async () => {
-      const touch = inTurn([Promise.resolve<TouchWatch>({}), Promise.resolve<TouchWatch>({ landed: { hit: true, on: 'button' } })]);
+      const touch = inTurn([
+        Promise.resolve<TouchWatch>({}),
+        Promise.resolve<TouchWatch>({ landed: { hit: true, on: 'button', ...WHERE } }),
+      ]);
       const { calls, page, clock } = build(BUTTON, WHOLE_VIEW, { ...UNTOUCHED(), touch });
 
       await page.getByRole('button').tap();

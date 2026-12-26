@@ -93,7 +93,11 @@ export function raisesKeyboard(element: Element): boolean {
 
 /** The page's record of the next touch: unset until one lands, then whether it hit the target and what it was on. */
 export interface TouchWatch {
-  landed?: { hit: boolean; on: string };
+  /**
+   * What the touch landed on, where it came in the page's viewport, and where the target's box was then: a miss
+   * shows whether the target moved after it was aimed at or the aim was off (shyden-labs/playwright-devices#228).
+   */
+  landed?: { hit: boolean; on: string; at: { x: number; y: number }; target: { x: number; y: number; width: number; height: number } };
 }
 
 /**
@@ -114,9 +118,14 @@ export function watchTouch(element: Element): TouchWatch {
         const value = on.getAttribute(name);
         return value ? ` ${name}="${value}"` : '';
       };
+      // A touchstart always carries the finger that started it.
+      const { clientX, clientY } = event.touches[0] as Touch;
+      const { x, y, width, height } = element.getBoundingClientRect();
       watch.landed = {
         hit: path.some((node) => node === element || ('control' in node && node.control === element)),
         on: `<${on.tagName.toLowerCase()}${named('id')}${named('aria-label')}>`,
+        at: { x: clientX, y: clientY },
+        target: { x, y, width, height },
       };
     },
     { capture: true, once: true, passive: true },
@@ -307,7 +316,7 @@ export function realInputPage(
     if (JSON.stringify(await placeOf(locator)) === JSON.stringify(place)) {
       const watch = await locator.evaluateHandle(watchTouch);
       await input.tapAt(point, { raisesKeyboard: keyboard });
-      return touchLanded(locator, watch, point);
+      return touchLanded(locator, watch, point, place.box);
     }
     if (aims + 1 === MAX_AIMS) {
       throw new Error(`cannot tap ${locator.toString()}: what shows moved while each of ${MAX_AIMS} taps was aimed`);
@@ -357,7 +366,7 @@ export function realInputPage(
    * Fails naming why when a tap's touch did not reach its target, rather than pass in silence
    * (shyden-labs/playwright-devices#162). The tap is never made again: the test's page may have acted on it.
    */
-  async function touchLanded(locator: Locator, watch: JSHandle<TouchWatch>, point: ScreenPoint): Promise<void> {
+  async function touchLanded(locator: Locator, watch: JSHandle<TouchWatch>, point: ScreenPoint, aimed: Box): Promise<void> {
     const tapped = `the tap on ${locator.toString()} at screen point (${point.x}, ${point.y})`;
     const deadline = clock.now() + TOUCH_CEILING_MS;
     const read = async (): Promise<void> => {
@@ -369,7 +378,12 @@ export function realInputPage(
         throw error;
       }
       if (landed?.hit) return;
-      if (landed !== undefined) throw new Error(`${tapped} landed on ${landed.on} instead`);
+      if (landed !== undefined) {
+        const { on, at, target } = landed;
+        throw new Error(
+          `${tapped} landed on ${on} instead: the touch came at (${at.x}, ${at.y}) in the page's viewport, where the target's box was then ${JSON.stringify(target)}; it was aimed at ${JSON.stringify(aimed)}`,
+        );
+      }
       if (clock.now() >= deadline) {
         throw new Error(
           `${tapped} never reached the page: it saw no touch within ${TOUCH_CEILING_MS} ms, so something of the phone or its browser covers that point`,
