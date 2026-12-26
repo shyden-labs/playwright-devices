@@ -247,7 +247,12 @@ describe('the device page option (shyden-labs/playwright-devices#157)', () => {
 
   it("is a new page of Playwright's own context on a desktop project, a tap there being a real click", async () => {
     const calls: string[] = [];
-    const button = { click: () => Promise.resolve(void calls.push('click')) };
+    // Its centre holds the button itself, so the tap clicks (shyden-labs/playwright-devices#218).
+    const button = {
+      scrollIntoViewIfNeeded: () => Promise.resolve(),
+      evaluate: () => Promise.resolve({ hit: true, on: '<button>' }),
+      click: () => Promise.resolve(void calls.push('click')),
+    };
     const context = { newPage: () => Promise.resolve({ getByRole: () => button }) };
     const page = (await handedBy('devicePage', { context }, 'chromium')) as {
       getByRole: (role: string) => { tap: () => Promise<void> };
