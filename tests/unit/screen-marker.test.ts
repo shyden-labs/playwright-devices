@@ -103,8 +103,7 @@ describe('screenMapOf', () => {
         pointerEvents: 'none',
         background: 'rgb(255, 0, 255)',
       })} role=img`,
-      // Read twice: two agreeing reads mean the page has stopped moving.
-      `read ${MARKER_LABEL}`,
+      // Read once: the page held still across the read, so the read is where it rests.
       `read ${MARKER_LABEL}`,
       `removed ${MARKER_LABEL}`,
     ]);
@@ -170,13 +169,55 @@ describe('screenMapOf', () => {
     expect(await pointOf(screenMapOf(fakePage([]), reader, fakeClock()), box)).toEqual({ x: 64, y: 184 });
   });
 
+  it('reads until two reads agree when the page scrolled during the read, as a page still coasting after a drag does (shyden-labs/playwright-devices#161)', async () => {
+    const view: FakeView = { ...UNSCROLLED };
+    const rects = [
+      { x: 0, y: 90, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+    ];
+    let reads = 0;
+    const reader = {
+      rectOf: () => {
+        reads += 1;
+        if (reads === 1) view.scrollY = 22;
+        return Promise.resolve(rects.shift() as Box);
+      },
+    };
+
+    expect(await pointOf(screenMapOf(fakePage([], view), reader, fakeClock()), box)).toEqual({ x: 64, y: 184 });
+    expect(reads).toBe(3);
+  });
+
+  it('reads until two reads agree when what shows changed during the read, as the keyboard and the toolbar change it', async () => {
+    const view: FakeView = { ...UNSCROLLED };
+    const rects = [
+      { x: 0, y: 20, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+    ];
+    let reads = 0;
+    const reader = {
+      rectOf: () => {
+        reads += 1;
+        if (reads === 1) view.innerHeight = 848;
+        return Promise.resolve(rects.shift() as Box);
+      },
+    };
+
+    expect(await pointOf(screenMapOf(fakePage([], view), reader, fakeClock()), box)).toEqual({ x: 64, y: 184 });
+    expect(reads).toBe(3);
+  });
+
   it('fails at 5 s when the marker never reads the same twice, naming the last two reads, and removes it', async () => {
     const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
     let y = 0;
-    const reader = { rectOf: () => Promise.resolve({ x: 0, y: (y += 1), width: 100, height: 100 }) };
+    // The page keeps scrolling, so no single read can be trusted.
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: (view.scrollY = y += 1), width: 100, height: 100 }) };
     const clock = fakeClock();
 
-    await expect(pointOf(screenMapOf(fakePage(log), reader, clock), box)).rejects.toThrow(
+    await expect(pointOf(screenMapOf(fakePage(log, view), reader, clock), box)).rejects.toThrow(
       /^the marker did not settle within 5000 ms; last two reads: \{"x":0,"y":\d+,"width":100,"height":100\} then \{/,
     );
     expect(clock.now()).toBe(5_000);
