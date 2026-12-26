@@ -145,6 +145,8 @@ const DRAG_NEAR = 0.25;
 const DRAG_FAR = 0.75;
 
 export interface RealInputPageOptions {
+  /** The phone, as a refusal names it: `the iPhone`, `the Android phone`. */
+  phone: string;
   input: RealInput;
   /**
    * Reads where the page sits on the screen once, giving the screen point at the centre of any page box: one read
@@ -202,7 +204,7 @@ function refuse(method: string): () => never {
 
 export function realInputPage(
   page: Page,
-  { input, readScreenMap, beforeInput = () => Promise.resolve(), baseURL, clock = realClock }: RealInputPageOptions,
+  { phone, input, readScreenMap, beforeInput = () => Promise.resolve(), baseURL, clock = realClock }: RealInputPageOptions,
 ): Page {
   /** One input action, after `beforeInput`. */
   const action =
@@ -428,9 +430,22 @@ export function realInputPage(
   // Playwright's touchscreen has only tap.
   const touchscreen = { tap: action(tapPoint) };
 
+  /**
+   * A real phone keeps its own width: another would be a desktop pose (Shyden, 2026-11-13), which Playwright's call ignored
+   * on one Android route and faked on the other. So it fails at once, naming the width that shows (Shyden, 2026-12-26:
+   * "Fail, naming width"; shyden-labs/playwright-devices#121).
+   */
+  async function setViewportSize(size: { width: number; height: number }): Promise<never> {
+    const { width } = await page.evaluate(readView);
+    throw new Error(
+      `page.setViewportSize(${JSON.stringify(size)}) cannot run on ${phone}: a real phone keeps its own width, ${width} CSS pixels here`,
+    );
+  }
+
   return new Proxy(page, {
     get(target, prop, receiver) {
       if (prop === 'goto') return (url: string, options?: object) => target.goto(new URL(url, baseURL).href, options);
+      if (prop === 'setViewportSize') return setViewportSize;
       if (prop === 'keyboard') return keyboard;
       if (prop === 'mouse') return mouse;
       if (prop === 'touchscreen') return touchscreen;

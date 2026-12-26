@@ -79,7 +79,7 @@ export function iosSession({ page, tab, safari, wda, baseURL, file }: IosSession
         await requireFront();
         await wda.dismissSafariBanners();
       };
-      return realInputPage(raw, { input: wda, readScreenMap: screenMapOf(raw, wda), beforeInput, baseURL });
+      return realInputPage(raw, { phone: 'the iPhone', input: wda, readScreenMap: screenMapOf(raw, wda), beforeInput, baseURL });
     },
   });
   return {
@@ -125,7 +125,7 @@ export async function androidSession({ page, adb, baseURL, files, recordStaged }
         await requireFront();
         await readScreenAfresh();
       };
-      return realInputPage(raw, { input: screen, readScreenMap, beforeInput, baseURL });
+      return realInputPage(raw, { phone: 'the Android phone', input: screen, readScreenMap, beforeInput, baseURL });
     },
   });
   return {
