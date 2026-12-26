@@ -42,6 +42,27 @@ interface Script {
   abortAtMs?: number;
   /** When set, devicectl's uninstall exits 1 printing this. */
   uninstallFails?: string;
+  /** What devicectl's device list says of the iPhone U; null leaves it out (default: ready to drive). */
+  listedIphone?: { tunnelState: string; ddiServicesAvailable: boolean } | null;
+  /** The file devicectl writes its device list to, when not a list at all. */
+  deviceList?: string;
+  /** When set, devicectl's device list exits 1 printing this. */
+  listFails?: string;
+}
+
+const DEVICE_LIST = '/logs/devices-2026-11-26-0100-42.json';
+const LIST_DEVICES = `run xcrun devicectl list devices --json-output ${DEVICE_LIST}`;
+
+/** The fields devicectl wrote for the iPhone on 2026-11-18, beside another phone (shyden-labs/playwright-devices#27). */
+function deviceList(iphone: Script['listedIphone'] = { tunnelState: 'connected', ddiServicesAvailable: true }): string {
+  const listed = (udid: string, tunnelState: string, ddiServicesAvailable: boolean) => ({
+    hardwareProperties: { udid },
+    connectionProperties: { pairingState: 'paired', tunnelState },
+    deviceProperties: { ddiServicesAvailable },
+  });
+  const devices = [listed('another', 'connected', false)];
+  if (iphone !== null) devices.push(listed('U', iphone.tunnelState, iphone.ddiServicesAvailable));
+  return JSON.stringify({ result: { devices } });
 }
 
 /** A Spawner that records every call in order and answers from `script`; its clock moves only when start sleeps. */
@@ -49,6 +70,8 @@ function fakeSpawner(script: Script) {
   const calls: string[] = [];
   /** The ceiling each request named, by its call line; absent for the default. */
   const ceilings = new Map<string, number>();
+  /** The ceiling each command run to its end named, by its call line; absent for none. */
+  const runCeilings = new Map<string, number>();
   const printed: string[] = [];
   const killed: string[] = [];
   const controller = new AbortController();
@@ -94,8 +117,10 @@ function fakeSpawner(script: Script) {
       };
       return handle;
     },
-    run(command, args) {
-      calls.push(`run ${[command, ...args].join(' ')}`);
+    run(command, args, ceilingMs) {
+      const line = `run ${[command, ...args].join(' ')}`;
+      calls.push(line);
+      if (ceilingMs !== undefined) runCeilings.set(line, ceilingMs);
       if (command === 'lsof') {
         const port = Number(/-iTCP:(\d+)/.exec(args.join(' '))?.[1]);
         const holder = script.held?.[port];
@@ -107,7 +132,9 @@ function fakeSpawner(script: Script) {
       }
       if (command === 'launchctl')
         return Promise.resolve({ code: 0, stdout: script.launchctl ?? 'state = running\nlast exit code = 0\n', stderr: '' });
-      if (command === 'xcrun' && script.uninstallFails !== undefined)
+      if (args.includes('list') && script.listFails !== undefined)
+        return Promise.resolve({ code: 1, stdout: '', stderr: script.listFails });
+      if (args.includes('uninstall') && script.uninstallFails !== undefined)
         return Promise.resolve({ code: 1, stdout: '', stderr: script.uninstallFails });
       if (command === 'adb' && script.adbFailsOn !== undefined && args.join(' ').includes(script.adbFailsOn))
         return Promise.resolve({ code: 1, stdout: '', stderr: 'error: device offline' });
@@ -163,6 +190,7 @@ function fakeSpawner(script: Script) {
           script.setupJson === undefined ? '{"team":"T","profile":"P","bundle":"org.example.Runner","builtAt":"x"}' : script.setupJson;
         return json === null ? Promise.reject(new Error('ENOENT')) : Promise.resolve(json);
       }
+      if (path === DEVICE_LIST) return Promise.resolve(script.deviceList ?? deviceList(script.listedIphone));
       return Promise.resolve(script.wdaLog ?? '');
     },
     writeFile: () => Promise.resolve(),
@@ -180,7 +208,7 @@ function fakeSpawner(script: Script) {
       printed.push(line);
     },
   };
-  return { spawner, calls, ceilings, printed, killed, signals, signal: controller.signal, clock: () => now };
+  return { spawner, calls, ceilings, runCeilings, printed, killed, signals, signal: controller.signal, clock: () => now };
 }
 
 /** devicectl's uninstall of the runner the default setup.json names, on the default phone U. */
@@ -231,6 +259,7 @@ describe('start iphone', () => {
       'run lsof -nP -iTCP:8100 -sTCP:LISTEN',
       'run lsof -nP -iTCP:9222 -sTCP:LISTEN',
       'run launchctl print system/uk.co.shyden.pf',
+      LIST_DEVICES,
       'spawn iproxy 8100 8100 -u U > /logs/iproxy-2026-11-26-0100-42.log',
       'spawn xcodebuild test-without-building -project /wda/src/WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner -destination id=U -derivedDataPath /wda/derived > /logs/wda-2026-11-26-0100-42.log',
       'GET http://127.0.0.1:8100/status',
@@ -435,6 +464,52 @@ describe('start iphone', () => {
     const fake = fakeSpawner({ setupJson: null });
     expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
     expect(fake.printed).toEqual(['playwright-devices: no WebDriverAgent build in /wda; run `playwright-devices setup iphone` first']);
+  });
+
+  it.each([
+    {
+      state: 'has no developer disk image',
+      script: { listedIphone: { tunnelState: 'connected', ddiServicesAvailable: false } },
+      why: "the iPhone U has no developer disk image mounted (devicectl: connected, ddiServicesAvailable false), so nothing can drive it: unlock the phone and open Xcode's Devices and Simulators window until it shows the phone ready, then run again",
+    },
+    {
+      state: 'is not listed',
+      script: { listedIphone: null },
+      why: 'devicectl does not list the iPhone U: plug it in, unlock it and tap Trust if it asks, then run again',
+    },
+    {
+      state: 'cannot be read from a list in another form',
+      script: { deviceList: '{"result":{}}' },
+      why: `devicectl wrote no device list to ${DEVICE_LIST}, so the state of the iPhone U is unknown`,
+    },
+    {
+      state: 'cannot be read from a file that is not JSON',
+      script: { deviceList: '' },
+      why: `devicectl wrote no device list to ${DEVICE_LIST}, so the state of the iPhone U is unknown`,
+    },
+    {
+      state: 'cannot be read as devicectl fails',
+      script: { listFails: 'ERROR: no CoreDevice service\n' },
+      why: 'could not read the state of the iPhone U: ERROR: no CoreDevice service',
+    },
+  ])('starts nothing, naming why, when the iPhone $state (shyden-labs/playwright-devices#27)', async ({ script, why }) => {
+    const fake = fakeSpawner(script);
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+    expect(fake.printed).toEqual([`playwright-devices: ${why}`]);
+    expect(fake.calls.filter((call) => call.startsWith('spawn') || call.includes('uninstall'))).toEqual([]);
+  });
+
+  it('leaves a phone whose tunnel is not up to WebDriverAgent, as devicectl brings it up when asked (shyden-labs/playwright-devices#27)', async () => {
+    const fake = fakeSpawner({ listedIphone: { tunnelState: 'disconnected', ddiServicesAvailable: false } });
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(0);
+  });
+
+  it('gives each devicectl call 30 s (shyden-labs/playwright-devices#27)', async () => {
+    const fake = fakeSpawner({});
+    await start(options({}, fake.signal), fake.spawner);
+    const devicectl = fake.calls.filter((call) => call.includes('devicectl'));
+    expect(devicectl).toEqual([LIST_DEVICES, UNINSTALL_RUNNER]);
+    expect(devicectl.map((call) => fake.runCeilings.get(call))).toEqual([30_000, 30_000]);
   });
 
   it("fails within 5 s of xcodebuild exiting, printing WebDriverAgent's reason and its log", async () => {

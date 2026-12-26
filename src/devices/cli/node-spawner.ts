@@ -13,6 +13,8 @@ import type { Spawner } from './spawner.ts';
 const REQUEST_CEILING_MS = 2_000;
 /** The shell's exit code for a command it could not start. */
 const NOT_FOUND = 127;
+/** The exit code `timeout` gives a command it stopped at its ceiling. */
+const TIMED_OUT = 124;
 
 export const NODE_SPAWNER: Spawner = {
   spawn(command, args, { logFile, env = process.env, inherit = false }) {
@@ -39,11 +41,14 @@ export const NODE_SPAWNER: Spawner = {
       },
     };
   },
-  run: (command, args) =>
+  run: (command, args, ceilingMs) =>
     new Promise((resolve) => {
-      execFile(command, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      execFile(command, args, { maxBuffer: 16 * 1024 * 1024, timeout: ceilingMs }, (error, stdout, stderr) => {
         if (error === null) resolve({ code: 0, stdout, stderr });
-        else resolve({ code: typeof error.code === 'number' ? error.code : NOT_FOUND, stdout, stderr });
+        else if (ceilingMs !== undefined && error.killed === true) {
+          const why = `${[command, ...args].join(' ')} gave no answer within ${ceilingMs / 1_000} s`;
+          resolve({ code: TIMED_OUT, stdout, stderr: why });
+        } else resolve({ code: typeof error.code === 'number' ? error.code : NOT_FOUND, stdout, stderr });
       });
     }),
   async request(method, url, body, ceilingMs = REQUEST_CEILING_MS) {
