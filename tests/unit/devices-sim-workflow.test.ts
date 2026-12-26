@@ -196,3 +196,53 @@ describe('devices-sim.yml journey evidence', () => {
     expect(upload).toContain(`            ${path}\n`);
   });
 });
+
+describe('devices-sim.yml saved emulator', () => {
+  // Shyden, 2026-12-26 (shyden-labs/playwright-devices#56): the CI emulator is kept saved with Google Play's updates
+  // already in, and refreshed when they change. Play updated itself mid-route and took Chrome down in rounds
+  // 50513679630 and 51823447624; the 300-second quiet wait missed updates that came 13 to 14 minutes after boot.
+  // The way to save one is android-emulator-runner's README, "AVD snapshot caching" (v2.38.0).
+  const steps = stepsOf(workflow.split(/\n(?= {2}android-emulator:\n)/)[1] ?? '');
+  const runnerAt = steps
+    .map((step, index) => (step.includes('reactivecircus/android-emulator-runner@') ? index : -1))
+    .filter((index) => index > -1);
+  const [primeAt = -1, routesAt = -1] = runnerAt;
+  const restoreAt = steps.findIndex((step) => /- id: avd-cache\n\s+uses: actions\/cache\/restore@v\d/.test(step));
+  const saveAt = steps.findIndex((step) => /uses: actions\/cache\/save@v\d/.test(step) && step.includes('.android/avd'));
+  const KEY = 'avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-';
+  const pathsOf = (step: string) => /path: \|\n((?: {12}.+\n)+)/.exec(step)?.[1]?.trim().split(/\n\s+/);
+
+  it('restores the newest saved emulator of its profile before any emulator starts', () => {
+    expect(restoreAt).toBeGreaterThan(-1);
+    expect(restoreAt).toBeLessThan(primeAt);
+    const restore = steps[restoreAt] ?? '';
+    expect(pathsOf(restore)).toEqual(['~/.android/avd/*', '~/.android/adb*']);
+    expect(restore).toContain(`key: ${KEY}\${{ github.run_id }}-\${{ github.run_attempt }}`);
+    expect(restore).toMatch(new RegExp(`restore-keys: \\|?\\s*${KEY.replace(/[$.{}*]/g, '\\$&')}\\n`));
+  });
+
+  it('boots it first with snapshots kept, waiting for Play Store and Play services to update', () => {
+    expect(runnerAt).toHaveLength(2);
+    const prime = steps[primeAt] ?? '';
+    expect(prime).toContain('id: prime');
+    expect(prime).toContain('script: zsh research/devices/ci/prime-android-emulator.zsh emulator-5554');
+    expect(prime).toContain('force-avd-creation: false');
+    expect(prime).toContain('emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim\n');
+  });
+
+  it('saves a new copy, under the restored paths, only when that boot found something to update', () => {
+    expect(saveAt).toBeGreaterThan(primeAt);
+    expect(saveAt).toBeLessThan(routesAt);
+    const save = steps[saveAt] ?? '';
+    expect(save).toContain("if: steps.prime.outputs.refresh == 'true'");
+    expect(pathsOf(save)).toEqual(['~/.android/avd/*', '~/.android/adb*']);
+    expect(save).toContain(`key: ${KEY}\${{ github.run_id }}-\${{ github.run_attempt }}`);
+  });
+
+  it('runs the routes on the saved emulator, keeping nothing they change', () => {
+    const routes = steps[routesAt] ?? '';
+    expect(routes).toContain('script: zsh research/devices/ci/run-android-emulator.zsh emulator-5554');
+    expect(routes).toContain('force-avd-creation: false');
+    expect(routes).toContain('emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim\n');
+  });
+});

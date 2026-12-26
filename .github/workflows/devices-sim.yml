@@ -156,7 +156,7 @@ jobs:
 
   android-emulator:
     runs-on: ubuntu-26.04
-    timeout-minutes: 40
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -191,15 +191,50 @@ jobs:
             /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
             /usr/local/lib/android/sdk/emulator
           key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
-      # Its own limit, so the evidence steps after it still run (see the iOS journey step).
-      - uses: reactivecircus/android-emulator-runner@v2.38.0
-        timeout-minutes: 25
+      # shyden-labs/playwright-devices#56 (Shyden, 2026-12-26: "Saved updated emulator"): the emulator is kept saved
+      # with Google Play's updates already in, as android-emulator-runner's README "AVD snapshot caching" does it.
+      # Play updated itself mid-route and took Chrome down (rounds 50513679630, 51823447624). The newest saved
+      # copy is restored; each save has its own key, as a cache key cannot be written twice.
+      - id: avd-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-
+      # Boots it with its snapshot kept, until Play Store and Play services have updated and Play is quiet.
+      # The latest Play services update measured came 13 min 40 s after boot; the script's ceiling is 25 min.
+      - id: prime
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        timeout-minutes: 30
         with:
           api-level: 36
           # The Play Store image carries Chrome, as the phone does.
           target: playstore
           arch: x86_64
           profile: ${{ matrix.profile }}
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: zsh research/devices/ci/prime-android-emulator.zsh emulator-5554
+      # Saved before the routes, so a failed route still keeps the updated emulator; only when this boot changed it.
+      - if: steps.prime.outputs.refresh == 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      # Its own limit, so the evidence steps after it still run (see the iOS journey step).
+      - uses: reactivecircus/android-emulator-runner@v2.38.0
+        timeout-minutes: 25
+        with:
+          api-level: 36
+          target: playstore
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: zsh research/devices/ci/run-android-emulator.zsh emulator-5554
       # shyden-labs/playwright-devices#52 AC1: on a cache hit these keep the cached times, older than this run.
       - if: always()
@@ -217,6 +252,7 @@ jobs:
             research/devices/evidence/android-emulator-after-*
             research/devices/evidence/android-emulator-pickers*.txt
             research/devices/evidence/android-emulator-play-updates.txt
+            research/devices/evidence/android-emulator-prime*.txt
             research/devices/evidence/android-emulator-play-jobs.txt
             research/devices/evidence/android-emulator-packages-*.txt
             research/devices/evidence/android-emulator-logcat.txt
