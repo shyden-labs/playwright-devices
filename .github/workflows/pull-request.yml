@@ -11,12 +11,17 @@ on:
 permissions: {}
 
 jobs:
+  # A push cancels the checks on the pull request's older commits; a title edit, which starts a run on the same commit,
+  # cancels none (shyden-labs/repo-template#432). Set on this job alone: no job here deploys.
   checks:
+    concurrency:
+      group: checks-${{ github.event.pull_request.number }}
+      cancel-in-progress: ${{ github.event.action == 'synchronize' }}
     permissions:
       contents: read
       pull-requests: read
       id-token: write
-    uses: shyden-labs/repo-template/.github/workflows/checks.yml@892bd9e2015e871368263fc0d5718189d58faafe # v0.4.3
+    uses: shyden-labs/repo-template/.github/workflows/checks.yml@2fa89156a006001d4163cb9b9d2667e08866b3cd # v0.5.0
     secrets:
       codecov-token: ${{ secrets.CODECOV_TOKEN }}
 
@@ -27,7 +32,7 @@ jobs:
       actions: read # the called workflow downloads this run's artifact
       contents: read
       pull-requests: read
-    uses: shyden-labs/repo-template/.github/workflows/sonarcloud.yml@892bd9e2015e871368263fc0d5718189d58faafe # v0.4.3
+    uses: shyden-labs/repo-template/.github/workflows/sonarcloud.yml@2fa89156a006001d4163cb9b9d2667e08866b3cd # v0.5.0
     with:
       sonar-organization: shyden-labs
       sonar-project-key: shyden-labs_playwright-devices
@@ -37,16 +42,36 @@ jobs:
     secrets:
       sonar-token: ${{ secrets.SONAR_TOKEN }}
 
+  # The desktop suite (e2e/desktop and the phones' journey) on Chromium, Chrome, Firefox and Edge, with cached
+  # browsers (shyden-labs/repo-template#379); it had no job from 2026-12-18 (shyden-labs/playwright-devices#216).
+  browsers:
+    permissions:
+      contents: read
+    uses: shyden-labs/repo-template/.github/workflows/browsers.yml@2fa89156a006001d4163cb9b9d2667e08866b3cd # v0.5.0
+    with:
+      script: test:browsers
+      browsers: chromium chrome firefox msedge
+
+  # WebKit on Apple's own system, as the template's second call (shyden-labs/repo-template#442).
+  browsers-webkit:
+    permissions:
+      contents: read
+    uses: shyden-labs/repo-template/.github/workflows/browsers.yml@2fa89156a006001d4163cb9b9d2667e08866b3cd # v0.5.0
+    with:
+      runner: macos-26-intel
+      script: test:browsers:webkit
+      browsers: webkit
+
   # GitHub's checker and shellcheck, zizmor and the lockfile check, on every workflow and action.
   workflow-lint:
     permissions:
       contents: read
-    uses: shyden-labs/repo-template/.github/workflows/workflow-lint.yml@892bd9e2015e871368263fc0d5718189d58faafe # v0.4.3
+    uses: shyden-labs/repo-template/.github/workflows/workflow-lint.yml@2fa89156a006001d4163cb9b9d2667e08866b3cd # v0.5.0
 
   # Dependabot's patch and minor updates merge themselves once every required check passes.
   dependabot-automerge:
     permissions:
       contents: write # the squash merge, when auto-merge fires
       pull-requests: write # turning auto-merge on
-    uses: shyden-labs/repo-template/.github/workflows/dependabot-automerge.yml@892bd9e2015e871368263fc0d5718189d58faafe # v0.4.3
+    uses: shyden-labs/repo-template/.github/workflows/dependabot-automerge.yml@2fa89156a006001d4163cb9b9d2667e08866b3cd # v0.5.0
 
