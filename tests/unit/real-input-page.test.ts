@@ -673,6 +673,87 @@ describe('realInputPage', () => {
     });
   });
 
+  describe("a target under Safari's floating controls, where a touch never reaches the page (shyden-labs/playwright-devices#229)", () => {
+    const view = { left: 0, top: 0, width: 400, height: 300 };
+    const target = (centreY: number): Box => ({ x: 0, y: centreY - 10, width: 40, height: 20 });
+    /** Safari 27's tab button on the iPhone Duo simulator (round 51914540230): screen y 596 to 644 of 678. */
+    const TAB_BUTTON = "Safari's TabOverviewButton";
+
+    /** A page whose input names a Safari control over every screen point from `coveredFrom` down. */
+    function buildCovered(
+      box: Box | (() => Box),
+      coveredFrom: number,
+      cover: (point: ScreenPoint) => string | undefined = () => TAB_BUTTON,
+    ) {
+      const calls: string[] = [];
+      const input: RealInput = {
+        ...fakeInput(calls),
+        coverAt: (point) => {
+          calls.push(`cover? ${point.x},${point.y}`);
+          return Promise.resolve(point.y >= coveredFrom ? cover(point) : undefined);
+        },
+      };
+      const page = realInputPage(fakePage(calls, box, view), {
+        phone: 'the iPhone',
+        input,
+        readScreenMap: () => Promise.resolve((at: Box) => ({ ...centreOnScreen(at), y: centreOnScreen(at).y - 100 })),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      });
+      return { calls, page };
+    }
+
+    it('drags the page up by finger until the target is clear of the control, then taps it', async () => {
+      const { calls, page } = buildCovered(inTurn([target(250), target(250), target(150)]), 240);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['cover? 20,250', 'finger drag 200,225 to 200,75', 'cover? 20,150', 'wda tap 20,150']);
+    });
+
+    it('refuses, naming the target and the control, when no drag moves it clear, and taps nothing', async () => {
+      const { calls, page } = buildCovered(target(250), 240);
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        `cannot tap role=button: its centre stayed at page y 250, under ${TAB_BUTTON} at screen point (20, 250), where a touch never reaches the page: a finger drag no longer moves the page`,
+      );
+      expect(calls.filter((c) => c.startsWith('wda tap'))).toEqual([]);
+    });
+
+    it('taps at once where no control covers the point', async () => {
+      const { calls, page } = buildCovered(target(150), 240);
+
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual(['cover? 20,150', 'wda tap 20,150']);
+    });
+
+    it('names the control that covers the point when a tap never reached the page', async () => {
+      const calls: string[] = [];
+      let covered = false;
+      const input: RealInput = {
+        ...fakeInput(calls),
+        tapAt: (point) => {
+          calls.push(`wda tap ${point.x},${point.y}`);
+          covered = true;
+          return Promise.resolve();
+        },
+        coverAt: () => Promise.resolve(covered ? TAB_BUTTON : undefined),
+      };
+      const page = realInputPage(fakePage(calls, target(150), view, { ...UNTOUCHED(), touch: () => Promise.resolve<TouchWatch>({}) }), {
+        phone: 'the iPhone',
+        input,
+        readScreenMap: () => Promise.resolve((at: Box) => ({ ...centreOnScreen(at), y: centreOnScreen(at).y - 100 })),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      });
+
+      await expect(page.getByRole('button').tap()).rejects.toThrow(
+        `the tap on role=button at screen point (20, 150) never reached the page: it saw no touch within 2000 ms, and ${TAB_BUTTON} covers that point now`,
+      );
+    });
+  });
+
   it('taps a target whose centre sits on the edge of what shows without dragging', async () => {
     const { calls, page } = build({ x: 0, y: 292, width: 40, height: 40 }, TABLET_VIEW);
 

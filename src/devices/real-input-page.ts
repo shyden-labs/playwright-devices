@@ -22,6 +22,11 @@ export interface RealInput {
    * a second in which the page moves: what shows is checked after it, just before the touch.
    */
   clearAt?(point: ScreenPoint): Promise<void>;
+  /**
+   * Names what of the browser's own covers `point`, where a touch never reaches the page, or undefined: Safari 27's
+   * floating controls took the iPhone Duo's tap (round 51914540230, shyden-labs/playwright-devices#229).
+   */
+  coverAt?(point: ScreenPoint): Promise<string | undefined>;
   typeText(text: string): Promise<void>;
   /** One real finger drag; `hold` stops the page where the finger lifts, where the phone can, rather than let it coast on. */
   swipe(from: ScreenPoint, to: ScreenPoint, options: { hold: boolean }): Promise<void>;
@@ -338,8 +343,13 @@ export function realInputPage(
       const toScreen = await readScreenMap();
       const point = toScreen({ ...box, x: box.x - view.left, y: box.y - view.top });
       const underBar = toScreen(pointBox(0, 0)).y < 1 && point.y < underStatusBar;
-      if (!underBar) return tapShown(locator, place, point, aims, draggedFrom);
-      hidden = `under the status bar (the top ${underStatusBar} points of the screen), where the phone presses nothing`;
+      if (underBar) {
+        hidden = `under the status bar (the top ${underStatusBar} points of the screen), where the phone presses nothing`;
+      } else {
+        const cover = await input.coverAt?.(point);
+        if (cover === undefined) return tapShown(locator, place, point, aims, draggedFrom);
+        hidden = `under ${cover} at screen point (${point.x}, ${point.y}), where a touch never reaches the page`;
+      }
     }
     const inView = centreY - view.top;
     if (draggedFrom === inView) {
@@ -352,8 +362,9 @@ export function realInputPage(
     const x = view.width / 2;
     const near = view.height * DRAG_NEAR;
     const far = view.height * DRAG_FAR;
-    // Below what shows: the finger pushes the page up; above: down.
-    const [fromY, toY] = centreY > bottom ? [far, near] : [near, far];
+    // Below the middle of what shows (under it, or under the browser's bottom controls): the finger pushes the page
+    // up; above (over it, or under the status bar): down.
+    const [fromY, toY] = centreY > view.top + view.height / 2 ? [far, near] : [near, far];
     const toScreen = await readScreenMap('drag');
     // Never a flick: it coasted past a near target and the next one back, up to 11 times (real iPhone,
     // shyden-labs/playwright-devices#194), and takes longer than the drags that cover the same way
@@ -385,9 +396,10 @@ export function realInputPage(
         );
       }
       if (clock.now() >= deadline) {
-        throw new Error(
-          `${tapped} never reached the page: it saw no touch within ${TOUCH_CEILING_MS} ms, so something of the phone or its browser covers that point`,
-        );
+        const cover = await input.coverAt?.(point);
+        const why =
+          cover === undefined ? 'so something of the phone or its browser covers that point' : `and ${cover} covers that point now`;
+        throw new Error(`${tapped} never reached the page: it saw no touch within ${TOUCH_CEILING_MS} ms, ${why}`);
       }
       await clock.sleep(TOUCH_POLL_MS);
       return read();

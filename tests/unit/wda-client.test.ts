@@ -481,6 +481,82 @@ describe('windowSize', () => {
   });
 });
 
+describe("coverAt: Safari's floating controls over a screen point (shyden-labs/playwright-devices#229)", () => {
+  const CONTROLS = "name IN {'TabOverviewButton', 'NewTabButton', 'SidebarButton', 'BackButton'} OR name BEGINSWITH 'CapsuleNavigationBar'";
+  /** Safari 27 on the iPhone Duo simulator as its tap failed (round 51914540230): the address capsule, then grown, and the tab button. */
+  const LISTED = [
+    { ELEMENT: 'c1', name: 'CapsuleNavigationBar?isSelected=true', rect: { x: 24, y: 596, width: 334, height: 48 } },
+    { ELEMENT: 't1', name: 'TabOverviewButton', rect: { x: 394, y: 596, width: 48, height: 48 } },
+  ];
+  const screen = () =>
+    fakeWda({
+      ...session,
+      'POST /session/s1/elements': (call) => ((call.body as { using: string }).using === 'predicate string' ? LISTED : []),
+    });
+
+  it('looks once for the controls with their rectangles, then goes back to compact answers', async () => {
+    const wda = screen();
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.coverAt({ x: 10, y: 10 });
+
+    expect(wda.calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body])).toEqual([
+      ['/appium/settings', { settings: { shouldUseCompactResponses: false, elementResponseAttributes: 'name,rect' } }],
+      ['/elements', { using: 'predicate string', value: CONTROLS }],
+      ['/appium/settings', { settings: { shouldUseCompactResponses: true } }],
+    ]);
+  });
+
+  it('names the control whose rectangle holds the point', async () => {
+    const wda = screen();
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 418, y: 620 })).toBe("Safari's TabOverviewButton");
+  });
+
+  it("names the capsule over the Duo's failed tap at (138.5, 603.3), edges included", async () => {
+    const wda = screen();
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 138.5, y: 603.3 })).toBe("Safari's CapsuleNavigationBar");
+    expect(await client.coverAt({ x: 24, y: 596 })).toBe("Safari's CapsuleNavigationBar");
+    expect(await client.coverAt({ x: 358, y: 644 })).toBe("Safari's CapsuleNavigationBar");
+  });
+
+  it('says only "control" for one listed with no name', async () => {
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': () => [{ ELEMENT: 'n1', rect: { x: 0, y: 0, width: 50, height: 50 } }],
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 10, y: 10 })).toBe("Safari's control");
+  });
+
+  it('answers undefined for a point just outside every control', async () => {
+    const wda = screen();
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 138.5, y: 595.9 })).toBeUndefined();
+    expect(await client.coverAt({ x: 23.9, y: 620 })).toBeUndefined();
+    expect(await client.coverAt({ x: 358.1, y: 620 })).toBeUndefined();
+    expect(await client.coverAt({ x: 138.5, y: 644.1 })).toBeUndefined();
+  });
+
+  it('goes back to compact answers when the look fails', async () => {
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': () => {
+        throw new Error('WebDriverAgent is gone');
+      },
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.coverAt({ x: 10, y: 10 })).rejects.toThrow('WebDriverAgent is gone');
+    expect(wda.calls.at(-1)?.body).toEqual({ settings: { shouldUseCompactResponses: true } });
+  });
+});
+
 describe('tapTopLeftOf', () => {
   const grid = "type == 'XCUIElementTypeImage' AND name == 'PXGGridLayout-Info'";
   /** Three grid images; listed from the `shownFromLook`th look on. */
