@@ -2,7 +2,7 @@
  * The phone session's desktop equivalents (shyden-labs/playwright-devices#68), so one spec runs on the
  * phones and on every desktop browser. A desktop browser's own input is real, so the page is Playwright's
  * own; each native step becomes what a person does there:
- * - a tap is a click (a desktop browser has no touch);
+ * - a tap is a click (a desktop browser has no touch), failing at once, naming the cover, when one covers its target;
  * - the file and photo steps set the shipped file in the file chooser the previous click opened;
  * - a native choice moves through the focused select by arrow keys, then Enter;
  * - a finger scroll is the mouse wheel.
@@ -46,11 +46,51 @@ function passThrough(target: object, prop: string | symbol, wrap: (locator: Loca
   return (value as (...a: unknown[]) => unknown).bind(target);
 }
 
+/**
+ * The element a click on `element` would land on, at the centre of what shows of it, and whether that is a hit: the
+ * element, something inside it, or a label of it, whose click the browser hands to it. Runs in the page through
+ * `locator.evaluate`, where `at` and `view` default to the page's own `document.elementFromPoint` and window.
+ */
+export function landingAt(
+  element: Element,
+  at: (x: number, y: number) => Element | null = (x, y) => document.elementFromPoint(x, y),
+  view: { width: number; height: number } = { width: window.innerWidth, height: window.innerHeight },
+): { hit: boolean; on: string } {
+  // A target larger than the window has its own centre out of sight; a click lands in the part that shows.
+  const rect = element.getBoundingClientRect();
+  const x = (Math.max(rect.left, 0) + Math.min(rect.left + rect.width, view.width)) / 2;
+  const y = (Math.max(rect.top, 0) + Math.min(rect.top + rect.height, view.height)) / 2;
+  const on = at(x, y);
+  if (on === null) return { hit: false, on: 'nothing' };
+  const attribute = (name: string): string => {
+    const value = on.getAttribute(name);
+    return value ? ` ${name}="${value}"` : '';
+  };
+  return {
+    hit: element.contains(on) || ('control' in on && on.control === element),
+    on: `<${on.tagName.toLowerCase()}${attribute('id')}${attribute('aria-label')}>`,
+  };
+}
+
+/**
+ * A tap at a desktop browser: a click, unless something else covers the target, when it fails at once naming it, as a
+ * phone's tap does (shyden-labs/playwright-devices#162). Playwright's own click would wait while the cover takes the
+ * pointer, to the test's timeout (shyden-labs/playwright-devices#218).
+ */
+async function desktopTap(locator: Locator): Promise<void> {
+  await locator.scrollIntoViewIfNeeded();
+  // Handed over as itself, so it runs in the page with the page's own defaults.
+  const inPage: (element: Element) => ReturnType<typeof landingAt> = landingAt;
+  const landed = await locator.evaluate(inPage);
+  if (!landed.hit) throw new Error(`the tap on ${locator.toString()} landed on ${landed.on} instead`);
+  await locator.click();
+}
+
 /** Playwright's own desktop page, with a locator's tap made a click, on each popup too (shyden-labs/playwright-devices#158). */
 export function desktopPage(page: Page): Page {
   const wrapLocator = (locator: Locator): Locator =>
     new Proxy(locator, {
-      get: (target, prop) => (prop === 'tap' ? () => target.click() : passThrough(target, prop, wrapLocator)),
+      get: (target, prop) => (prop === 'tap' ? () => desktopTap(target) : passThrough(target, prop, wrapLocator)),
     });
   const popups = createPopups(() => {
     page.on('popup', (popup) => {
