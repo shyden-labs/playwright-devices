@@ -159,7 +159,7 @@ export async function connectWda({
       });
       parsed = (await response.json()) as { value: unknown };
     } catch (error) {
-      log(`${method} ${path} got no answer after ${clock.now() - sent} ms: ${error instanceof Error ? error.message : String(error)}`);
+      log(`${method} ${path} got no answer after ${clock.now() - sent} ms: ${String(error)}`);
       throw error;
     } finally {
       clearTimeout(timer);

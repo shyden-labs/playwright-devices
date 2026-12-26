@@ -982,6 +982,6 @@ describe('call log (shyden-labs/playwright-devices#55)', () => {
 
     await expect(client.pressKey('Enter')).rejects.toThrow('socket hang up');
 
-    expect(lines).toContain('POST /session/s1/wda/keys got no answer after 0 ms: socket hang up');
+    expect(lines).toContain('POST /session/s1/wda/keys got no answer after 0 ms: Error: socket hang up');
   });
 });
