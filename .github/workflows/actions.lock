@@ -6,3 +6,4 @@ workflows:
     '.github/workflows/daily.yml': []
     '.github/workflows/pull-request.yml': []
     '.github/workflows/release-library.yml': []
+    '.github/workflows/smoke.yml': []
