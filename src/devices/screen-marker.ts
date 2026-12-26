@@ -65,6 +65,25 @@ function whatShows(): string {
   return JSON.stringify([window.innerWidth, window.innerHeight, view?.offsetLeft, view?.offsetTop, view?.width, view?.height, view?.scale]);
 }
 
+/**
+ * Where the page is scrolled, and what shows of it: unchanged across a read means the page held still. It runs in
+ * the page, sent as its source, so it repeats `whatShows` rather than calling it.
+ */
+function pageAt(): string {
+  const view = visualViewport;
+  return JSON.stringify([
+    window.scrollX,
+    window.scrollY,
+    window.innerWidth,
+    window.innerHeight,
+    view?.offsetLeft,
+    view?.offsetTop,
+    view?.width,
+    view?.height,
+    view?.scale,
+  ]);
+}
+
 function removeMarker({ label }: MarkerSpec): void {
   for (const marker of document.querySelectorAll(`[aria-label="${label}"]`)) marker.remove();
 }
@@ -78,8 +97,23 @@ const SETTLE_CEILING_MS = 5_000;
 /** Pause between reads while the page settles. */
 const SETTLE_POLL_MS = 100;
 
+/**
+ * Where the marker rests. One read is enough when the page held still across it: its scroll and what shows were
+ * the same before and after, and the marker read back square, as a read taken while the page moves did not
+ * (100 by 102 on the iPhone Air, 2026-11-20). Each read searches the page's accessibility tree, about 0.45 s on
+ * the iPhone Air, and a far tap took four (shyden-labs/playwright-devices#161). Otherwise the marker is read
+ * until two reads in a row agree.
+ */
+async function restingRect(page: MarkerPage, reader: MarkerReader, clock: WdaClock): Promise<Box> {
+  const before = await page.evaluate(pageAt, undefined);
+  const first = await reader.rectOf(MARKER_LABEL);
+  // A page that closed mid-read has nothing left to move, and asking it would only fail.
+  if (first.width === first.height && (page.isClosed() || (await page.evaluate(pageAt, undefined)) === before)) return first;
+  return settledRect(reader, clock, first);
+}
+
 /** Reads the marker until two reads in a row agree, failing at the ceiling naming the last two. */
-async function settledRect(reader: MarkerReader, clock: WdaClock): Promise<Box> {
+async function settledRect(reader: MarkerReader, clock: WdaClock, first: Box): Promise<Box> {
   const deadline = clock.now() + SETTLE_CEILING_MS;
   // Each read waits for the one before: a recursive wait, not a loop.
   const settle = async (previous: Box): Promise<Box> => {
@@ -93,14 +127,14 @@ async function settledRect(reader: MarkerReader, clock: WdaClock): Promise<Box> 
     await clock.sleep(SETTLE_POLL_MS);
     return settle(current);
   };
-  return settle(await reader.rectOf(MARKER_LABEL));
+  return settle(first);
 }
 
 /**
  * A `readScreenMap` for the page stand-in: reads where the page sits on the
  * screen, then maps any number of page boxes to screen points. The marker
- * is read until two reads agree: right after typing on the iPhone Air it read
- * back 100 by 102 points while the keyboard moved the page (2026-11-20). Each
+ * is read where it rests (`restingRect`): right after typing on the iPhone Air it
+ * read back 100 by 102 points while the keyboard moved the page (2026-11-20). Each
  * read is a search of the page's accessibility tree, 1.95 s on a large page
  * (shyden-labs/playwright-devices#161), so the map is kept, and read again only
  * once what shows has changed.
@@ -112,7 +146,7 @@ export function screenMapOf(page: MarkerPage, reader: MarkerReader, clock: WdaCl
     if (kept !== undefined && (await page.evaluate(whatShows, undefined)) === kept.shows) return kept.toScreen;
     const place = await page.evaluate(drawMarker, spec);
     try {
-      const map = screenMap(place, await settledRect(reader, clock));
+      const map = screenMap(place, await restingRect(page, reader, clock));
       const toScreen = (box: Box) => map.centreOf(box);
       // A page that closed mid-read, as when its test timed out, keeps nothing.
       if (page.isClosed()) return toScreen;
