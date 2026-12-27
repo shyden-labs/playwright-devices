@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { leaks, parseGroups } from './dependabot-groups.ts';
 
 /**
- * This repository's CI as repo-template v0.5.0 asks a library to take it (shyden-labs/playwright-devices#216;
- * the release's "Do this when you take it": https://github.com/shyden-labs/repo-template/releases/tag/v0.5.0).
+ * This repository's CI as repo-template v0.5.1 asks a library to take it (shyden-labs/playwright-devices#216, shyden-labs/playwright-devices#231;
+ * the release's "Do this when you take it": https://github.com/shyden-labs/repo-template/releases/tag/v0.5.1).
  */
 const read = (path: string) => readFileSync(path, 'utf8');
-const TEMPLATE = '2fa89156a006001d4163cb9b9d2667e08866b3cd # v0.5.0';
+const TEMPLATE = '5f138e80ec05af82beceb428f5a1f3bcee5d3d62 # v0.5.1';
 const WORKFLOWS = ['daily.yml', 'pull-request.yml', 'release-library.yml', 'smoke.yml'];
 
 /** `text` as a regular expression that matches it literally (MDN's escapeRegExp). */
@@ -26,7 +26,7 @@ const job = (name: string) =>
     .find((text) => text.startsWith(`  ${name}:\n`)) ?? '';
 
 describe('repo-template release', () => {
-  it.each(WORKFLOWS)('%s calls every template workflow at v0.5.0', (file) => {
+  it.each(WORKFLOWS)('%s calls every template workflow at v0.5.1', (file) => {
     const calls = [...read(`.github/workflows/${file}`).matchAll(/uses: shyden-labs\/repo-template\/\S+@(.+)/g)];
     expect(calls.length).toBeGreaterThan(0);
     for (const call of calls) expect(call[1]).toBe(TEMPLATE);
