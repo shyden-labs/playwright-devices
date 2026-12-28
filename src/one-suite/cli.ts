@@ -9,7 +9,7 @@
  *
  * `--list` takes `playwright test --list --reporter=json` output and `--report` a JSON report; a
  * `=target` suffix names a file whose project has no name (a device run). Prints one total per
- * target, then every problem, and exits 1 on any problem.
+ * target, then every problem, and exits 1 on any problem. `--help` prints the usage.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
@@ -133,6 +133,11 @@ function targetsOf(io: Io, files: NamedFile[]): Map<string, TargetTests> {
 }
 
 export function main(argv: string[], io: Io = defaultIo): number {
+  // The GNU Coding Standards' `--help`: on standard output, successfully, whatever else is given.
+  if (argv.includes('--help')) {
+    io.log(USAGE);
+    return 0;
+  }
   try {
     const args = parseArgs(argv);
     const listed = targetsOf(io, args.lists);

@@ -18,6 +18,7 @@ import type { StartOptions } from '../../src/devices/cli/start.ts';
 /** Deps whose start and setup record what they were given; the spawner records runs and prints. */
 function fakeDeps(env: NodeJS.ProcessEnv = { HOME: '/Users/x' }) {
   const printed: string[] = [];
+  const logged: string[] = [];
   const ran: string[] = [];
   const started: StartOptions[] = [];
   const setUp: SetupOptions[] = [];
@@ -37,6 +38,9 @@ function fakeDeps(env: NodeJS.ProcessEnv = { HOME: '/Users/x' }) {
     env,
     now: () => new Date(2026, 10, 26, 1, 5),
     pid: 4242,
+    log: (line) => {
+      logged.push(line);
+    },
     start: (options) => {
       started.push(options);
       return Promise.resolve(7);
@@ -46,7 +50,7 @@ function fakeDeps(env: NodeJS.ProcessEnv = { HOME: '/Users/x' }) {
       return Promise.resolve(0);
     },
   };
-  return { deps, printed, ran, started, setUp, signal };
+  return { deps, printed, logged, ran, started, setUp, signal };
 }
 
 describe('playwright-devices start', () => {
@@ -114,6 +118,28 @@ describe('playwright-devices setup', () => {
   it('refuses setup for anything but the iPhone', async () => {
     const fake = fakeDeps();
     expect(await main(['setup', 'android', 'S', ...flags], fake.deps)).toBe(2);
+  });
+});
+
+// The GNU Coding Standards' `--help`: on standard output, successfully, whatever else is given (shyden-labs/playwright-devices#209).
+describe('playwright-devices --help', () => {
+  it.each([[['--help']], [['start', '--help']], [['setup', 'iphone', 'U', '--help']], [['start', 'iphone', 'U', '--help', '--', 'npx']]])(
+    'prints the usage on standard output and answers 0 for %j',
+    async (argv) => {
+      const fake = fakeDeps();
+      expect(await main(argv, fake.deps)).toBe(0);
+      expect(fake.logged).toEqual([USAGE]);
+      expect(fake.printed).toEqual([]);
+      expect(fake.started).toEqual([]);
+      expect(fake.setUp).toEqual([]);
+    },
+  );
+
+  it("leaves a --help after -- to the person's own command", async () => {
+    const fake = fakeDeps();
+    expect(await main(['start', 'android', 'S', '--', 'npx', 'playwright', '--help'], fake.deps)).toBe(7);
+    expect(fake.started[0]?.command).toEqual(['npx', 'playwright', '--help']);
+    expect(fake.logged).toEqual([]);
   });
 });
 

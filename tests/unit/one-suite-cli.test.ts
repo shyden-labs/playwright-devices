@@ -84,6 +84,15 @@ describe('main', () => {
   };
   const args = ['--list', 'list.json', '--report', 'run.json', '--group', 'desktop=chromium,firefox'];
 
+  // The GNU Coding Standards' `--help`: on standard output, successfully, whatever else is given (shyden-labs/playwright-devices#209).
+  it.each([[['--help']], [['--list', '--help']], [['--colour', 'red', '--help']]])('prints how to use it and passes for %j', (argv) => {
+    expect(run(argv, files)).toEqual({
+      code: 0,
+      out: ['usage: one-suite --group <name>=<target>,... --list <file>[=<target>] --report <file>[=<target>] [--assertions <file>]'],
+      err: [],
+    });
+  });
+
   it('prints one total per target and passes when every check holds', () => {
     expect(run(args, files)).toEqual({ code: 0, out: ['one-suite: chromium: 2 tests', 'one-suite: firefox: 2 tests'], err: [] });
   });

@@ -10,7 +10,7 @@ import { test as base, type Page } from '@playwright/test';
 import { withNamedSteps, type DeviceSession } from './device-session.ts';
 import { desktopPage, desktopSession } from './desktop-session.ts';
 import { connectPhone, type PhoneFiles } from './phone-connect.ts';
-import { refusingContext } from './phone-context.ts';
+import { refusingBrowser, refusingContext } from './phone-context.ts';
 import { REAL_EFFECTS } from './phone-effects.ts';
 import { isPhoneProject } from './phone-projects.ts';
 
@@ -78,7 +78,14 @@ export const test = base.extend<PhoneFixtures>({
     },
     { option: true },
   ],
-  // Only a phone test that asks for `context` still launches a desktop browser: Playwright makes its own first, and
+  // For the whole worker, as Playwright's own is; its `context` is made from this one (shyden-labs/playwright-devices#207).
+  browser: [
+    async ({ browser }, use, workerInfo) => {
+      await use(isPhoneProject(workerInfo.project.name) ? refusingBrowser(browser) : browser);
+    },
+    { scope: 'worker' },
+  ],
+  // Only a phone test that asks for `context` or `browser` still launches a desktop browser: Playwright makes its own first, and
   // will not let a project's `use` replace it as it does `devicePage` (shyden-labs/playwright-devices#132).
   context: async ({ context }, use, testInfo) => {
     await use(isPhoneProject(testInfo.project.name) ? refusingContext(context) : context);
