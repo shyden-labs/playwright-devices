@@ -15,6 +15,8 @@ const shyden = vi.fn(() => [SHARED]);
 vi.mock('@shyden-labs/eslint-config', () => ({ default: shyden }));
 
 const { default: config } = await import('../../eslint.config.js');
+// Read at import, where the config calls the package: read inside a test, the list was measured empty.
+const sharedCalls = [...shyden.mock.calls];
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
   prettier?: unknown;
@@ -23,7 +25,7 @@ const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as
 
 describe('eslint.config.js', () => {
   it("takes the shared package's rules, its types read from this repository's own folder", () => {
-    expect(shyden.mock.calls).toEqual([[{ tsconfigRootDir: ROOT }]]);
+    expect(sharedCalls).toEqual([[{ tsconfigRootDir: ROOT }]]);
   });
 
   it("adds only this repository's ignores to the shared rules, and nothing else", () => {
