@@ -92,6 +92,20 @@ describe('prime-android-emulator.zsh lets go of the keyboard while Play installs
     expect(release).toBeLessThan(announced);
   });
 
+  // Round 52353855882 (93c1074): with the keyboard disabled, Gboard still never installed on either emulator, and
+  // Play's install queue never took it. A disabled input method's process can keep running, so the prime also stops
+  // it, and records whether it runs before and after, so the next round shows whether that was the hold.
+  it('stops the keyboard package after disabling it, recording its process before and after, before the wait', () => {
+    const disable = script.indexOf('adb -s $serial shell ime disable $keyboard');
+    const before = script.indexOf('print "keyboard process before stop: $(adb -s $serial shell pidof ${keyboard%%/*})" >>$log');
+    const stop = script.indexOf('adb -s $serial shell am force-stop ${keyboard%%/*}');
+    const after = script.indexOf('print "keyboard process after stop: $(adb -s $serial shell pidof ${keyboard%%/*})" >>$log');
+    expect(before).toBeGreaterThan(disable);
+    expect(stop).toBeGreaterThan(before);
+    expect(after).toBeGreaterThan(stop);
+    expect(after).toBeLessThan(announced);
+  });
+
   it('enables and sets the same input method again when the script ends, pass or fail', () => {
     const restore = script.match(/restore_keyboard\(\) \{([^}]*)\}/);
     expect(restore?.[1]).toContain('adb -s $serial shell ime enable $keyboard');
