@@ -44,7 +44,7 @@ describe('prime-android-emulator.zsh measures what Play does on the boot it prim
  */
 describe('prime-android-emulator.zsh waits for every update Play announced', () => {
   const finsky = script.indexOf('adb -s $serial logcat -s Finsky >$play_log &');
-  const announcedWait = script.indexOf('while behind=$(behind_announced $keyboard_package); [[ -n $behind ]]; do');
+  const announcedWait = script.indexOf('while behind=$(behind_announced $ANNOUNCED_WAITED_ON); [[ -n $behind ]]; do');
 
   it("records Play Store's log to a file from the start, since the phone's own buffer rolls over", () => {
     expect(finsky).toBeGreaterThanOrEqual(0);
@@ -70,31 +70,35 @@ describe('prime-android-emulator.zsh waits for every update Play announced', () 
 });
 
 /**
- * shyden-labs/playwright-devices#241 AC3: Gboard, the input method in use, is the one announced update Play never
- * installed, on both emulators in three rounds: 52343772156 (keyboard in use), 52353855882 (keyboard disabled) and
- * 52360619762 (disabled and its process stopped: "keyboard process after stop:" empty). Play's log treats it as it
- * treats Chrome, which it does install. So the wait leaves the input method in use out, names it and its versions in
- * the log, and no longer disables or stops the keyboard.
+ * shyden-labs/playwright-devices#241 AC3: which announced updates Play installs in 25 minutes varies by round. Gboard
+ * never came in rounds 52343772156, 52353855882 and 52360619762; with Gboard left out, round 52367722212 failed on
+ * YouTube instead (1545868784 < 1561325216 on both emulators), which those three rounds had installed. Chrome, WebView,
+ * Play Store and Play services reached their announced versions in all four rounds, on both emulators, and they are
+ * what a route runs. So the wait is for those four alone; every other update still behind is named in the log.
  */
-describe('prime-android-emulator.zsh leaves the input method in use out of the wait for announced updates', () => {
-  const announced = script.indexOf('while behind=$(behind_announced $keyboard_package); [[ -n $behind ]]; do');
+describe('prime-android-emulator.zsh waits for the announced updates of the apps a route runs', () => {
+  const announced = script.indexOf('while behind=$(behind_announced $ANNOUNCED_WAITED_ON); [[ -n $behind ]]; do');
 
-  it("waits for every announced update but the input method's, read from the phone before the wait", () => {
-    const read = script.indexOf('keyboard_package=$(adb -s $serial shell settings get secure default_input_method)');
-    expect(read).toBeGreaterThanOrEqual(0);
-    expect(announced).toBeGreaterThan(read);
-    expect(script).toMatch(/behind_announced\(\) \{\s+local left_out=\$\{1:-\}[\s\S]*?\[\[ \$package == \$left_out \]\] && continue/);
+  it('names Chrome, WebView, Play Store and Play services as the packages it waits on', () => {
+    expect(script).toContain(
+      'ANNOUNCED_WAITED_ON=(com.android.chrome com.google.android.webview com.android.vending com.google.android.gms)',
+    );
+    expect(announced).toBeGreaterThan(loop);
   });
 
-  it('names the package left out, with its installed and announced versionCode, once the others are in', () => {
-    const named = script.indexOf(
-      'print "left out of the wait, the input method in use: ${keyboard_package:-none}; still behind: ${$(behind_announced)//$\'\\n\'/; }" >>$log',
-    );
+  it('checks only the packages it is given, and every announced package when given none', () => {
+    expect(script).toMatch(/behind_announced\(\) \{\s+local -a waited_on=\("\$@"\)/);
+    expect(script).toContain('(( ${#waited_on} )) && (( ! ${waited_on[(Ie)$package]} )) && continue');
+  });
+
+  it('names every other announced update still behind, once the four are in', () => {
+    const named = script.indexOf('print "not waited on, still behind: ${$(behind_announced)//$\'\\n\'/; }" >>$log');
     expect(named).toBeGreaterThan(announced);
     expect(named).toBeLessThan(script.indexOf('wait-for-play-updates.zsh $serial'));
   });
 
-  it('no longer disables, stops or restores the keyboard', () => {
+  it('no longer reads, disables, stops or restores the keyboard', () => {
+    expect(script).not.toContain('default_input_method');
     expect(script).not.toContain('ime disable');
     expect(script).not.toContain('am force-stop');
     expect(script).not.toContain('restore_keyboard');
