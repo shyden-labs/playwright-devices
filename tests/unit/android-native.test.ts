@@ -219,13 +219,28 @@ describe('real input on Android', () => {
     const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383' })]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
     // The accessory view above the bar's contents (1314) takes touches there, as on the pixel_tablet emulator.
-    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1215, coveredFrom: 1314 });
+    expect(await screen.pageArea()).toEqual({
+      x: 0,
+      y: 120,
+      width: 1080,
+      height: 1215,
+      coveredFrom: 1314,
+      bar: { x: 0, y: 1335, width: 1080, height: 168 },
+    });
+  });
+
+  it("pageArea answers the keyboard bar's own box beside the page area, so each aim's notes show where it was (shyden-labs/playwright-devices#240)", async () => {
+    // pixel_tablet emulator, Chrome 159, round 52314748189: with the keyboard up the page's viewport ended 64 px
+    // below the bar's top, where Chrome 133 had ended it; the notes held only the area, not the bar.
+    const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383' })]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    expect((await screen.pageArea()).bar).toEqual({ x: 0, y: 1335, width: 1080, height: 168 });
   });
 
   it("pageArea says nothing covers the page above the bar when the bar's view starts where its contents do", async () => {
     const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', barInset: 0 })]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1194 });
+    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1194, bar: { x: 0, y: 1314, width: 1080, height: 189 } });
   });
 
   it('pageArea does not count the bar Chrome keeps listed, inside a hidden box, once the keyboard has closed (shyden-labs/playwright-devices#161)', async () => {

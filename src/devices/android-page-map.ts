@@ -43,6 +43,8 @@ export function androidPagePoint(box: Box, viewport: PageViewport, area: PageAre
 /** Where Chrome draws the page, and where on the screen its keyboard accessory view starts covering it, if it does. */
 export interface PageArea extends ScreenRect {
   coveredFrom?: number;
+  /** Chrome's bar above the keyboard, when it shows: kept for the notes, not used to aim. */
+  bar?: ScreenRect;
 }
 
 /** The part of Playwright's `Page` the map needs. */

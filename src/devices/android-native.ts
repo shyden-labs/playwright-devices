@@ -70,7 +70,8 @@ function pageAreaOf(listing: string): PageArea | undefined {
   const whole = views.get(PAGE_AREA_ID);
   const bar = views.get(KEYBOARD_BAR_ID);
   if (whole === undefined || bar === undefined || bar.y <= whole.y || bar.y >= whole.y + whole.height) return whole;
-  const area = { ...whole, height: bar.y - whole.y };
+  // The bar's own box rides along, so each aim's notes show it (shyden-labs/playwright-devices#240).
+  const area = { ...whole, height: bar.y - whole.y, bar };
   const view = views.get(KEYBOARD_VIEW_ID);
   return view === undefined || view.y >= bar.y ? area : { ...area, coveredFrom: view.y };
 }
