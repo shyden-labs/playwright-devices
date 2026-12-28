@@ -728,6 +728,39 @@ describe('realInputPage', () => {
       expect(calls).toEqual(['cover? 20,150', 'wda tap 20,150']);
     });
 
+    it("tells the cover check when the aim's screen map is the one kept since the last aim, and not for a map read afresh (shyden-labs/playwright-devices#228)", async () => {
+      const calls: string[] = [];
+      const kept = (at: Box) => ({ ...centreOnScreen(at), y: centreOnScreen(at).y - 100 });
+      const maps = inTurn([kept, kept, (at: Box) => kept(at)]);
+      const input: RealInput = {
+        ...fakeInput(calls),
+        coverAt: (point, { mapKept } = { mapKept: false }) => {
+          calls.push(`cover? ${point.x},${point.y} ${mapKept ? 'kept' : 'fresh'}`);
+          return Promise.resolve(undefined);
+        },
+      };
+      const page = realInputPage(fakePage(calls, target(150), view), {
+        phone: 'the iPhone',
+        input,
+        readScreenMap: () => Promise.resolve(maps()),
+        baseURL: 'http://127.0.0.1:4173/',
+        clock: fakeClock(),
+      });
+
+      await page.getByRole('button').tap();
+      await page.getByRole('button').tap();
+      await page.getByRole('button').tap();
+
+      expect(calls).toEqual([
+        'cover? 20,150 fresh',
+        'wda tap 20,150',
+        'cover? 20,150 kept',
+        'wda tap 20,150',
+        'cover? 20,150 fresh',
+        'wda tap 20,150',
+      ]);
+    });
+
     it('names the control that covers the point when a tap never reached the page', async () => {
       const calls: string[] = [];
       let covered = false;

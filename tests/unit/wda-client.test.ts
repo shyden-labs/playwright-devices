@@ -623,6 +623,40 @@ describe("coverAt: Safari's floating bottom bar over a screen point (shyden-labs
       'accessibility id',
     ]);
   });
+
+  it("takes the bar from the marker's look, with no look of its own, after an input when the aim's map is the one kept since, as what shows has not moved (shyden-labs/playwright-devices#228)", async () => {
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/actions': () => null,
+      'POST /session/s1/elements': () => [
+        TAB_BUTTON_LISTED,
+        { ELEMENT: 'm1', label: 'marker', rect: { x: 0, y: 68, width: 100, height: 100 } },
+      ],
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.rectOf('marker');
+    await client.tapAt({ x: 10, y: 10 });
+
+    expect(await client.coverAt({ x: 138.5, y: 620 }, { mapKept: true })).toBe(
+      "Safari's bottom bar (from screen y 596, the top of its tab button)",
+    );
+    expect(wda.calls.filter((c) => c.path === '/session/s1/elements').map((c) => (c.body as { using: string }).using)).toEqual([
+      'predicate string',
+    ]);
+  });
+
+  it('looks for the tab button when the map is kept but no marker look has listed the bar yet', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [TAB_BUTTON_LISTED] });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    expect(await client.coverAt({ x: 138.5, y: 620 }, { mapKept: true })).toBe(
+      "Safari's bottom bar (from screen y 596, the top of its tab button)",
+    );
+    expect(wda.calls.filter((c) => c.path === '/session/s1/elements').map((c) => (c.body as { using: string }).using)).toEqual([
+      'accessibility id',
+    ]);
+  });
 });
 
 describe('tapTopLeftOf', () => {
