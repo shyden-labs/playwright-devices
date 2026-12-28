@@ -110,6 +110,20 @@ for package in $PACKAGES; do print "$package updated: $(times_of $package) $(ver
 # round 52367722212; Chrome, WebView, Play Store and Play services came in all four, on both emulators. Every other
 # update still behind is named in the log; the quiet wait below still waits out any update Play makes meanwhile.
 ANNOUNCED_WAITED_ON=(com.android.chrome com.google.android.webview com.android.vending com.google.android.gms)
+
+# Play Store's restart after updating itself reschedules its work, some jobs only for an idle device, which an emulator in
+# CI never becomes: in round 52376685885 WebView's announced update never installed in the 25 minutes after. So each of
+# Play Store's scheduled jobs runs once now, by Android's own command for running a job at once (developer.android.com,
+# "Test a job"), and the job list is kept (shyden-labs/playwright-devices#241 AC3).
+run_play_jobs() {
+  local id
+  adb -s $serial shell dumpsys jobscheduler com.android.vending >$evidence/android-emulator-prime-play-jobs.txt
+  for id in $(sed -n -E 's/.*JOB #u[0-9a-z]+\/([0-9]+): .*/\1/p' $evidence/android-emulator-prime-play-jobs.txt | sort -un); do
+    print "ran Play Store job $id: $(adb -s $serial shell cmd jobscheduler run -f com.android.vending $id)" >>$log
+  done
+  return 0
+}
+run_play_jobs
 while behind=$(behind_announced $ANNOUNCED_WAITED_ON); [[ -n $behind ]]; do
   if (( SECONDS - start >= CEILING_S )); then
     print "Play's announced updates not installed after ${CEILING_S} s: ${behind//$'\n'/; }" | tee -a $log >&2
