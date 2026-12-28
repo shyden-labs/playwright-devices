@@ -226,6 +226,7 @@ describe('real input on Android', () => {
       height: 1215,
       coveredFrom: 1314,
       bar: { x: 0, y: 1335, width: 1080, height: 168 },
+      whole: { x: 0, y: 120, width: 1080, height: 1383 },
     });
   });
 
@@ -237,10 +238,25 @@ describe('real input on Android', () => {
     expect((await screen.pageArea()).bar).toEqual({ x: 0, y: 1335, width: 1080, height: 168 });
   });
 
+  it("pageArea answers Chrome's whole page view beside the area cut at the bar, so each aim's notes show where Chrome's own view ends (shyden-labs/playwright-devices#240)", async () => {
+    // Round 52383540334, pixel_tablet, Chrome 159: with the bar up the page's viewport ran 64 px below the bar's top,
+    // which the area cut at the bar cannot show; the OnePlus (shyden-labs/playwright-devices#77) ended it at the bar.
+    const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383' })]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    expect((await screen.pageArea()).whole).toEqual({ x: 0, y: 120, width: 1080, height: 1383 });
+  });
+
   it("pageArea says nothing covers the page above the bar when the bar's view starts where its contents do", async () => {
     const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', barInset: 0 })]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-    expect(await screen.pageArea()).toEqual({ x: 0, y: 120, width: 1080, height: 1194, bar: { x: 0, y: 1314, width: 1080, height: 189 } });
+    expect(await screen.pageArea()).toEqual({
+      x: 0,
+      y: 120,
+      width: 1080,
+      height: 1194,
+      bar: { x: 0, y: 1314, width: 1080, height: 189 },
+      whole: { x: 0, y: 120, width: 1080, height: 1383 },
+    });
   });
 
   it('pageArea does not count the bar Chrome keeps listed, inside a hidden box, once the keyboard has closed (shyden-labs/playwright-devices#161)', async () => {
