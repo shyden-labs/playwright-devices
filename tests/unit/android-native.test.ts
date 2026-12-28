@@ -156,7 +156,10 @@ function chromeScreen({
   barInset = 21,
   focused = true,
   message,
+  toolbar,
 }: {
+  /** Chrome's toolbar view (control_container), as its box inside the frame. */
+  toolbar?: string;
   holder?: string;
   bar?: string;
   barShown?: boolean;
@@ -175,6 +178,11 @@ function chromeScreen({
     '        android.view.ViewStub{568ec6f G.E...... ......I. 0,0-0,0 #10201ff android:id/action_mode_bar_stub alpha=1.0 viewInfo = }',
     '        android.widget.FrameLayout{f92568 V.E...... ........ 0,120-1080,2260 alpha=1.0 viewInfo = }',
   ];
+  if (toolbar !== undefined) {
+    lines.push(
+      `          android.widget.FrameLayout{7a1c2e0 V.E...... ........ ${toolbar} #7f0102b1 app:id/control_container alpha=1.0 viewInfo = }`,
+    );
+  }
   if (holder !== undefined) {
     lines.push(
       `          org.chromium.CompositorViewHolder{ff52056 V.E...... ........ ${holder} #7f010336 app:id/compositor_view_holder aid=1073741825 alpha=1.0 viewInfo = }`,
@@ -244,6 +252,26 @@ describe('real input on Android', () => {
     const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383' })]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
     expect((await screen.pageArea()).whole).toEqual({ x: 0, y: 120, width: 1080, height: 1383 });
+  });
+
+  it("pageArea answers Chrome's toolbar box beside the area cut at the bar, so each aim's notes show where the toolbar ends (shyden-labs/playwright-devices#240)", async () => {
+    // Round 52394956351, pixel_tablet, Chrome 159: the whole page view's bottom (864) did not explain the 64 px miss;
+    // the toolbar's bottom is the next lead, and the notes did not hold it.
+    const device = fakeScreens([chromeScreen({ toolbar: '0,0-1080,240', holder: '0,0-1080,1383', bar: '0,1194-1080,1383' })]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    expect((await screen.pageArea()).toolbar).toEqual({ x: 0, y: 120, width: 1080, height: 240 });
+  });
+
+  it("pageArea answers Chrome's toolbar box when no keyboard bar shows, so the no-keyboard aims can be compared (shyden-labs/playwright-devices#240)", async () => {
+    const device = fakeScreens([chromeScreen({ toolbar: '0,0-1080,240', holder: '0,240-1080,2140' })]);
+    const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+    expect(await screen.pageArea()).toEqual({
+      x: 0,
+      y: 360,
+      width: 1080,
+      height: 1900,
+      toolbar: { x: 0, y: 120, width: 1080, height: 240 },
+    });
   });
 
   it("pageArea says nothing covers the page above the bar when the bar's view starts where its contents do", async () => {
