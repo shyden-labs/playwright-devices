@@ -20,7 +20,7 @@ jobs:
     # The only image with Xcode 27.2 and the iOS 27.2 simulators the laptop measured (runner-images
     # xcode-27-arm64-Readme.md, image 20261104): 3 CPU, 7 GB, nothing else running on it.
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 62
     strategy:
       fail-fast: false
       matrix:
@@ -154,6 +154,8 @@ jobs:
       # This run's evidence only (the folder also holds the committed evidence), and the WebDriverAgent
       # log, which exists only once setup got as far as starting it.
       - if: always()
+        # It hung on the iPhone 18 Pro in round 52394956351; it takes 1 to 2 s (shyden-labs/playwright-devices#38).
+        timeout-minutes: 2
         run: |
           mkdir -p ci-evidence
           find research/devices/evidence -type f -newer research/devices/journey.spec.ts | while read -r f; do cp "$f" ci-evidence/; done
