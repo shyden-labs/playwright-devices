@@ -119,6 +119,10 @@ for package in $PACKAGES; do print "$package updated: $(times_of $package) $(ver
 keyboard=$(adb -s $serial shell settings get secure default_input_method)
 print "input method: $keyboard; all: $(adb -s $serial shell ime list -a -s | tr '\n' ' ')" >>$log
 adb -s $serial shell ime disable $keyboard >>$log
+# Round 52353855882: disabled, Gboard still never installed; its process may keep running, so it is stopped too.
+print "keyboard process before stop: $(adb -s $serial shell pidof ${keyboard%%/*})" >>$log
+adb -s $serial shell am force-stop ${keyboard%%/*}
+print "keyboard process after stop: $(adb -s $serial shell pidof ${keyboard%%/*})" >>$log
 while behind=$(behind_announced); [[ -n $behind ]]; do
   if (( SECONDS - start >= CEILING_S )); then
     print "Play's announced updates not installed after ${CEILING_S} s: ${behind//$'\n'/; }" | tee -a $log >&2
