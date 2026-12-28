@@ -1,6 +1,6 @@
 {
   "name": "@shyden-labs/playwright-devices",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Shared Playwright checks that one test suite ran unchanged on every phone, tablet and desktop browser, and the shared desktop browser projects.",
   "license": "Apache-2.0",
   "repository": {
@@ -52,7 +52,9 @@
     "prepare": "husky",
     "build": "tsc -p tsconfig.build.json",
     "postbuild": "node scripts/copy-phone-files.ts src/devices/phone-files dist/src/devices/phone-files",
-    "test:integration": "vitest run --config vitest.integration.config.ts"
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:browsers": "playwright test --project chromium --project chrome --project firefox --project msedge",
+    "test:browsers:webkit": "playwright test --project webkit"
   },
   "peerDependencies": {
     "@playwright/test": "^1.65.1"

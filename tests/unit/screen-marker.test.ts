@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import type { ScreenPoint, WdaClock } from '../../src/devices/wda-client.ts';
 import { MARKER_LABEL, screenMapOf, type MarkerPage } from '../../src/devices/screen-marker.ts';
@@ -13,12 +14,16 @@ interface FakeView {
   markerClient: { x: number; y: number };
   /** What shows: Safari's toolbar and the keyboard change it. */
   innerHeight?: number;
+  /** The page's width, which turning the phone changes. */
+  innerWidth?: number;
+  /** The zoom. */
+  scale?: number;
 }
 
 const UNSCROLLED: FakeView = { scrollX: 0, scrollY: 0, markerClient: { x: 0, y: 0 } };
 
-/** A page stand-in: runs each evaluated function against a tiny fake DOM and records what it did. */
-function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
+/** A tiny fake DOM holding what is drawn, recording each draw and removal in `log`. */
+function fakeDocument(log: string[], view: FakeView) {
   const body = {
     children: [] as Record<string, unknown>[],
     append(el: Record<string, unknown>) {
@@ -26,7 +31,7 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
       log.push(`drawn ${String(el.ariaLabel)} ${JSON.stringify(el.style)} role=${String(el.role)}`);
     },
   };
-  const document = {
+  return {
     body,
     createElement: () => {
       const el: Record<string, unknown> = {
@@ -44,21 +49,36 @@ function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
     },
     querySelectorAll: () => body.children,
   };
+}
+
+/** The page's globals as the view stands now, around a document. */
+function pageGlobals(document: ReturnType<typeof fakeDocument>, view: FakeView) {
+  const innerHeight = view.innerHeight ?? 800;
+  const innerWidth = view.innerWidth ?? 400;
+  return {
+    document,
+    window: { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth, innerHeight },
+    visualViewport: { offsetLeft: 0, offsetTop: 0, width: innerWidth, height: innerHeight, scale: view.scale ?? 1 },
+  };
+}
+
+/** A page stand-in: runs each evaluated function against a tiny fake DOM and records what it did. */
+function fakePage(log: string[], view: FakeView = UNSCROLLED): MarkerPage {
+  const document = fakeDocument(log, view);
   return {
     isClosed: () => false,
     evaluate: <R, A>(fn: (arg: A) => R, arg: A) => {
+      // First built from its source against a scratch copy of the page, as Playwright sends it: a function that
+      // calls a helper of its module fails here as it did in Safari (shyden-labs/playwright-devices#161).
+      (runInNewContext(`(${fn.toString()})`, pageGlobals(fakeDocument([], view), view)) as (arg: A) => R)(arg);
+      // Then run here, against the page itself, so what it did is recorded.
       const g = globalThis as Record<string, unknown>;
       const before = { document: g.document, window: g.window, visualViewport: g.visualViewport };
-      g.document = document;
-      const innerHeight = view.innerHeight ?? 800;
-      g.window = { scrollX: view.scrollX, scrollY: view.scrollY, innerWidth: 400, innerHeight };
-      g.visualViewport = { offsetLeft: 0, offsetTop: 0, width: 400, height: innerHeight, scale: 1 };
+      Object.assign(g, pageGlobals(document, view));
       try {
         return Promise.resolve(fn(arg));
       } finally {
-        g.document = before.document;
-        g.window = before.window;
-        g.visualViewport = before.visualViewport;
+        Object.assign(g, before);
       }
     },
   };
@@ -103,8 +123,7 @@ describe('screenMapOf', () => {
         pointerEvents: 'none',
         background: 'rgb(255, 0, 255)',
       })} role=img`,
-      // Read twice: two agreeing reads mean the page has stopped moving.
-      `read ${MARKER_LABEL}`,
+      // Read once: the page held still across the read, so the read is where it rests.
       `read ${MARKER_LABEL}`,
       `removed ${MARKER_LABEL}`,
     ]);
@@ -145,8 +164,6 @@ describe('screenMapOf', () => {
     const view: FakeView = { ...UNSCROLLED };
     const rects = [
       { x: 0, y: 68, width: 100, height: 100 },
-      { x: 0, y: 68, width: 100, height: 100 },
-      { x: 0, y: 20, width: 100, height: 100 },
       { x: 0, y: 20, width: 100, height: 100 },
     ];
     const reader = { rectOf: () => Promise.resolve(rects.shift() as Box) };
@@ -155,6 +172,50 @@ describe('screenMapOf', () => {
     expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 184 });
     view.innerHeight = 848;
     expect(await pointOf(readScreenMap, box)).toEqual({ x: 64, y: 136 });
+  });
+
+  it('keeps the map for a drag after the toolbar moved: that shifts where a drag starts, not how far it moves the page (shyden-labs/playwright-devices#161)', async () => {
+    const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+    const readScreenMap = screenMapOf(fakePage(log, view), reader);
+
+    await readScreenMap();
+    view.innerHeight = 848;
+    expect((await readScreenMap('drag'))(box)).toEqual({ x: 64, y: 184 });
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(1);
+  });
+
+  it('measures again for a drag once the zoom changed, as a drag then moves the page another distance', async () => {
+    const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+    const readScreenMap = screenMapOf(fakePage(log, view), reader);
+
+    await readScreenMap();
+    view.scale = 2;
+    await readScreenMap('drag');
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(2);
+  });
+
+  it('measures again for a drag once the page turned, as its width changed', async () => {
+    const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+    const readScreenMap = screenMapOf(fakePage(log, view), reader);
+
+    await readScreenMap();
+    view.innerWidth = 800;
+    await readScreenMap('drag');
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(2);
+  });
+
+  it('measures for a drag when nothing is kept yet', async () => {
+    const log: string[] = [];
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: 68, width: 100, height: 100 }) };
+
+    expect((await screenMapOf(fakePage(log), reader)('drag'))(box)).toEqual({ x: 64, y: 184 });
+    expect(log.filter((entry) => entry.startsWith('drawn'))).toHaveLength(1);
   });
 
   it('waits for the page to stop moving: a read taken while the keyboard moved it is not used', async () => {
@@ -170,13 +231,55 @@ describe('screenMapOf', () => {
     expect(await pointOf(screenMapOf(fakePage([]), reader, fakeClock()), box)).toEqual({ x: 64, y: 184 });
   });
 
+  it('reads until two reads agree when the page scrolled during the read, as a page still coasting after a drag does (shyden-labs/playwright-devices#161)', async () => {
+    const view: FakeView = { ...UNSCROLLED };
+    const rects = [
+      { x: 0, y: 90, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+    ];
+    let reads = 0;
+    const reader = {
+      rectOf: () => {
+        reads += 1;
+        if (reads === 1) view.scrollY = 22;
+        return Promise.resolve(rects.shift() as Box);
+      },
+    };
+
+    expect(await pointOf(screenMapOf(fakePage([], view), reader, fakeClock()), box)).toEqual({ x: 64, y: 184 });
+    expect(reads).toBe(3);
+  });
+
+  it('reads until two reads agree when what shows changed during the read, as the keyboard and the toolbar change it', async () => {
+    const view: FakeView = { ...UNSCROLLED };
+    const rects = [
+      { x: 0, y: 20, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+      { x: 0, y: 68, width: 100, height: 100 },
+    ];
+    let reads = 0;
+    const reader = {
+      rectOf: () => {
+        reads += 1;
+        if (reads === 1) view.innerHeight = 848;
+        return Promise.resolve(rects.shift() as Box);
+      },
+    };
+
+    expect(await pointOf(screenMapOf(fakePage([], view), reader, fakeClock()), box)).toEqual({ x: 64, y: 184 });
+    expect(reads).toBe(3);
+  });
+
   it('fails at 5 s when the marker never reads the same twice, naming the last two reads, and removes it', async () => {
     const log: string[] = [];
+    const view: FakeView = { ...UNSCROLLED };
     let y = 0;
-    const reader = { rectOf: () => Promise.resolve({ x: 0, y: (y += 1), width: 100, height: 100 }) };
+    // The page keeps scrolling, so no single read can be trusted.
+    const reader = { rectOf: () => Promise.resolve({ x: 0, y: (view.scrollY = y += 1), width: 100, height: 100 }) };
     const clock = fakeClock();
 
-    await expect(pointOf(screenMapOf(fakePage(log), reader, clock), box)).rejects.toThrow(
+    await expect(pointOf(screenMapOf(fakePage(log, view), reader, clock), box)).rejects.toThrow(
       /^the marker did not settle within 5000 ms; last two reads: \{"x":0,"y":\d+,"width":100,"height":100\} then \{/,
     );
     expect(clock.now()).toBe(5_000);

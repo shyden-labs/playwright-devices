@@ -1,0 +1,20 @@
+# Checks a release as npm serves it, once Shyden has approved the staged version on npmjs.com: npm tells GitHub
+# nothing about the approval, so a session starts this by hand with the version (shyden-labs/repo-template#440;
+# repo-template's docs/release-process.md, "A library").
+name: smoke
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version Shyden approved, such as 1.2.3.
+        type: string
+        required: true
+permissions: {}
+jobs:
+  smoke:
+    permissions:
+      contents: read
+    uses: shyden-labs/repo-template/.github/workflows/smoke-library.yml@cd050cce1f3906d9792c67333297e4f148b51768 # v0.5.2
+    with:
+      package: '@shyden-labs/playwright-devices'
+      version: ${{ inputs.version }}
