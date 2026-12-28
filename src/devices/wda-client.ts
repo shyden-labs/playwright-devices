@@ -154,6 +154,8 @@ export async function connectWda({
    * any input has gone in since, as a touch can move the bar (shyden-labs/playwright-devices#228).
    */
   let barSeen: { top: number | undefined } | undefined;
+  /** The bar as the marker's last look listed it, kept through inputs, for an aim whose map was kept since. */
+  let barWithMap: { top: number | undefined } | undefined;
 
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
     const unanswered = new AbortController();
@@ -401,6 +403,7 @@ export async function connectWda({
       const { rect } = element as Listed;
       if (rect === undefined) throw new Error(`WebDriverAgent listed "${name}" with no rectangle: ${JSON.stringify(element)}`);
       barSeen = { top: tabButton?.rect?.y };
+      barWithMap = barSeen;
       return rect;
     },
 
@@ -409,10 +412,13 @@ export async function connectWda({
      * page; else undefined. The bar's top is its tab button's: on the iPhone Duo simulator it stayed at y 596 while
      * the address capsule beside it grew to the same top (round 51914540230). Taken from the marker's look when no
      * input went in since; else found by accessibility id, as a predicate look for every control took 1.7 to 3.6 s
-     * a tap on a long page (round 51954346415, shyden-labs/playwright-devices#229).
+     * a tap on a long page (round 51954346415, shyden-labs/playwright-devices#229). After an input, an aim whose screen
+     * map was kept takes the bar from the marker's look too, as what shows has not moved: its own look took 232 ms
+     * before such a tap on the real iPhone Air (2026-12-29, shyden-labs/playwright-devices#228).
      */
-    async coverAt(point: ScreenPoint): Promise<string | undefined> {
-      const top = barSeen === undefined ? await tabButtonTop() : barSeen.top;
+    async coverAt(point: ScreenPoint, { mapKept } = { mapKept: false }): Promise<string | undefined> {
+      const seen = barSeen ?? (mapKept ? barWithMap : undefined);
+      const top = seen === undefined ? await tabButtonTop() : seen.top;
       return top !== undefined && point.y >= top ? `Safari's bottom bar (from screen y ${top}, the top of its tab button)` : undefined;
     },
 

@@ -24,9 +24,11 @@ export interface RealInput {
   clearAt?(point: ScreenPoint): Promise<void>;
   /**
    * Names what of the browser's own covers `point`, where a touch never reaches the page, or undefined: Safari 27's
-   * floating controls took the iPhone Duo's tap (round 51914540230, shyden-labs/playwright-devices#229).
+   * floating controls took the iPhone Duo's tap (round 51914540230, shyden-labs/playwright-devices#229). `mapKept`:
+   * the aim's screen map is the one kept since the last aim, so what shows has not moved since it was read
+   * (shyden-labs/playwright-devices#228).
    */
-  coverAt?(point: ScreenPoint): Promise<string | undefined>;
+  coverAt?(point: ScreenPoint, aim?: { mapKept: boolean }): Promise<string | undefined>;
   typeText(text: string): Promise<void>;
   /** One real finger drag; `hold` stops the page where the finger lifts, where the phone can, rather than let it coast on. */
   swipe(from: ScreenPoint, to: ScreenPoint, options: { hold: boolean }): Promise<void>;
@@ -248,6 +250,11 @@ export function realInputPage(
 
   /** How much showed with the keyboard up, once typing has put it away. */
   let keyboardUpHeight = Infinity;
+  /**
+   * The screen map the last tap was aimed with: the same map again is the one kept since, as what shows has not
+   * moved, so the cover check can use what it read with it (shyden-labs/playwright-devices#228).
+   */
+  let lastAimMap: ((box: Box) => ScreenPoint) | undefined;
 
   /**
    * Sends keys, and notes whether they put the on-screen keyboard away: on the iPhone typing does, and the next touch
@@ -341,12 +348,14 @@ export function realInputPage(
     if (centreY >= view.top && centreY <= bottom) {
       // The screen map takes boxes relative to what shows, which a keyboard can pan below the page's own top.
       const toScreen = await readScreenMap();
+      const mapKept = toScreen === lastAimMap;
+      lastAimMap = toScreen;
       const point = toScreen({ ...box, x: box.x - view.left, y: box.y - view.top });
       const underBar = toScreen(pointBox(0, 0)).y < 1 && point.y < underStatusBar;
       if (underBar) {
         hidden = `under the status bar (the top ${underStatusBar} points of the screen), where the phone presses nothing`;
       } else {
-        const cover = await input.coverAt?.(point);
+        const cover = await input.coverAt?.(point, { mapKept });
         if (cover === undefined) return tapShown(locator, place, point, aims, draggedFrom);
         hidden = `under ${cover} at screen point (${point.x}, ${point.y}), where a touch never reaches the page`;
       }
