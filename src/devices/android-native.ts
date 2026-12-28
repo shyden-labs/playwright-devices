@@ -71,7 +71,9 @@ function pageAreaOf(listing: string): PageArea | undefined {
   const bar = views.get(KEYBOARD_BAR_ID);
   if (whole === undefined || bar === undefined || bar.y <= whole.y || bar.y >= whole.y + whole.height) return whole;
   // The bar's own box rides along, so each aim's notes show it (shyden-labs/playwright-devices#240).
-  const area = { ...whole, height: bar.y - whole.y, bar };
+  // Chrome's whole page view rides along too: with the bar up, Chrome 159 ran the page's viewport 64 px below the bar's
+  // top (pixel_tablet, round 52383540334), which the cut area cannot show (shyden-labs/playwright-devices#240).
+  const area = { ...whole, height: bar.y - whole.y, bar, whole };
   const view = views.get(KEYBOARD_VIEW_ID);
   return view === undefined || view.y >= bar.y ? area : { ...area, coveredFrom: view.y };
 }
