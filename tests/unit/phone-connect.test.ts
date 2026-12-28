@@ -42,6 +42,10 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
   const context = { newPage: () => Promise.resolve(newPage), close: closes.context } as unknown as BrowserContext;
   const device = { serial: () => 'S', launchBrowser: () => Promise.resolve(context), close: closes.device };
   const effects: ConnectEffects = {
+    awaitLateAnswers: (url) => {
+      calls.push(`late answers ${url}`);
+      return Promise.resolve();
+    },
     webkitOverCDP: (url) => {
       calls.push(`webkit ${url}`);
       return Promise.resolve(safari);
@@ -130,6 +134,7 @@ describe('connectPhone on the iPhone', () => {
 
     expect(calls).toEqual([
       'copy /project/files/brief.txt to U org.example.WebDriverAgentRunner.xctrunner',
+      'late answers http://127.0.0.1:9222',
       'webkit http://127.0.0.1:9222',
       'tabs http://127.0.0.1:9222',
       'wda http://127.0.0.1:8100',
@@ -137,14 +142,19 @@ describe('connectPhone on the iPhone', () => {
     await connection.disconnect();
     expect(closes.safari).toHaveBeenCalledOnce();
     // Uninstalling the runner at the end of the run removes the document on a real iPhone.
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
   });
 
   it('uses the addresses and the Files folder the environment names', async () => {
     const calls: string[] = [];
     const { effects } = fakeEffects(calls);
     await connectPhone('iphone', { ...env, IWDP_URL: 'http://127.0.0.1:9300', WDA_URL: 'http://127.0.0.1:8101' }, BASE, files, effects);
-    expect(calls.slice(1)).toEqual(['webkit http://127.0.0.1:9300', 'tabs http://127.0.0.1:9300', 'wda http://127.0.0.1:8101']);
+    expect(calls.slice(1)).toEqual([
+      'late answers http://127.0.0.1:9300',
+      'webkit http://127.0.0.1:9300',
+      'tabs http://127.0.0.1:9300',
+      'wda http://127.0.0.1:8101',
+    ]);
   });
 
   it('refuses Safari with more than one tab, naming the count, and lets go of Safari', async () => {
