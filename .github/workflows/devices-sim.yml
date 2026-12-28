@@ -20,7 +20,7 @@ jobs:
     # The only image with Xcode 27.2 and the iOS 27.2 simulators the laptop measured (runner-images
     # xcode-27-arm64-Readme.md, image 20261104): 3 CPU, 7 GB, nothing else running on it.
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -126,6 +126,8 @@ jobs:
       # The journey's own evidence, kept before the probes run: round 51815627784 was cancelled mid-upload after
       # them and kept nothing (shyden-labs/playwright-devices#38).
       - if: always()
+        # A hung upload kept nothing in round 52383540334 (shyden-labs/playwright-devices#38).
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7.0.2
         with:
           name: ios-sim-${{ matrix.device }}-journey
@@ -158,6 +160,8 @@ jobs:
           logs=~/Library/Caches/playwright-devices/wda-sim/logs-sim
           if [ -d "$logs" ]; then for f in "$logs"/*.log; do cp "$f" "ci-evidence/wda-$(basename "$f")"; done; fi
       - if: always()
+        # A hung upload kept nothing in round 52383540334 (shyden-labs/playwright-devices#38).
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7.0.2
         with:
           name: ios-sim-${{ matrix.device }}
