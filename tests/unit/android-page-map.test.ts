@@ -76,6 +76,53 @@ describe('androidPagePoint', () => {
     );
     expect(point.y).toBeCloseTo(240 + 196.25 * 2, 6);
   });
+
+  it("never starts the page above Chrome's toolbar while the keyboard bar shows: Chrome 159 runs the viewport below the bar's top (shyden-labs/playwright-devices#240)", () => {
+    // pixel_tablet emulator, Chrome 159, round 52405167678: the bar's top was 736 and the viewport 280 CSS px, so
+    // counting up from the bar put the page's top at 176; the touches the page saw put it at 240, under the toolbar
+    // ending at 242, the same as with no keyboard. Agree (visual y 216 to 232) took the touch at 192, on <output>.
+    const point = androidPagePoint(
+      { x: 16, y: 216.0625, width: 873.59375, height: 16 },
+      { devicePixelRatio: 2, offsetLeft: 0, offsetTop: 255, scale: 1, height: 280 },
+      {
+        x: 0,
+        y: 48,
+        width: 2560,
+        height: 688,
+        toolbar: { x: 0, y: 48, width: 2560, height: 194 },
+        bar: { x: 0, y: 736, width: 2560, height: 128 },
+        coveredFrom: 720,
+      },
+    );
+    expect(point.y).toBeCloseTo(242 + (216.0625 + 8) * 2, 6);
+  });
+
+  it('keeps counting up from the bar when that already starts the page under the toolbar, as on Chrome 133', () => {
+    // pixel_tablet emulator, Chrome 133, run 45040015654's geometry with the toolbar listed: 768 - 264 * 2 = 240.
+    const point = androidPagePoint(
+      { x: 16, y: 100, width: 200, height: 40 },
+      { devicePixelRatio: 2, offsetLeft: 0, offsetTop: 0, scale: 1, height: 264 },
+      {
+        x: 0,
+        y: 48,
+        width: 2560,
+        height: 720,
+        toolbar: { x: 0, y: 48, width: 2560, height: 192 },
+        bar: { x: 0, y: 768, width: 2560, height: 128 },
+      },
+    );
+    expect(point.y).toBeCloseTo(240 + 120 * 2, 6);
+  });
+
+  it('leaves the toolbar out of the aim with no keyboard bar, as it hides when the page scrolls', () => {
+    // The toolbar's listed box need not follow it as it slides away, so only the bar case uses it.
+    const point = androidPagePoint(
+      { x: 0, y: 0, width: 0, height: 0 },
+      { ...VIEWPORT, height: 815.43 },
+      { ...AREA, toolbar: { x: 0, y: 160, width: 1440, height: 200 } },
+    );
+    expect(point.y).toBeCloseTo(3014 - 815.43 * 3.5, 6);
+  });
 });
 
 /** A clock that only moves when the code sleeps; past 5 s means a wait without its ceiling. */
