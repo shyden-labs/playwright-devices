@@ -49,6 +49,9 @@ export function dumpCacheRemover(adb: Adb): Promise<() => Promise<void>> {
 /** Chrome's page area, under its toolbar (measured on the OnePlus CPH2653, Chrome 157, 2026-11-20). */
 const PAGE_AREA_ID = 'compositor_view_holder';
 
+/** Chrome's toolbar, above the page area (listed on the OnePlus CPH2653, 2026-11-28 evidence keyboard-bar-*.txt). */
+const TOOLBAR_ID = 'control_container';
+
 /**
  * Chrome's keyboard accessory bar: with the keyboard up it is drawn over the page area's bottom, so the
  * page ends at its top (pixel_9 emulator, run 44991089861: 126 px over the area's bottom).
@@ -66,14 +69,18 @@ const KEYBOARD_VIEW_ID = 'keyboard_accessory';
  * the bar's view starts taking the touches.
  */
 function pageAreaOf(listing: string): PageArea | undefined {
-  const views = chromeViews(listing, [PAGE_AREA_ID, KEYBOARD_BAR_ID, KEYBOARD_VIEW_ID]);
-  const whole = views.get(PAGE_AREA_ID);
+  const views = chromeViews(listing, [PAGE_AREA_ID, KEYBOARD_BAR_ID, KEYBOARD_VIEW_ID, TOOLBAR_ID]);
+  const holder = views.get(PAGE_AREA_ID);
+  if (holder === undefined) return undefined;
+  // Chrome's toolbar box rides along, so each aim's notes show where it ends (shyden-labs/playwright-devices#240).
+  const toolbar = views.get(TOOLBAR_ID);
+  const whole = toolbar === undefined ? holder : { ...holder, toolbar };
   const bar = views.get(KEYBOARD_BAR_ID);
-  if (whole === undefined || bar === undefined || bar.y <= whole.y || bar.y >= whole.y + whole.height) return whole;
+  if (bar === undefined || bar.y <= whole.y || bar.y >= whole.y + whole.height) return whole;
   // The bar's own box rides along, so each aim's notes show it (shyden-labs/playwright-devices#240).
   // Chrome's whole page view rides along too: with the bar up, Chrome 159 ran the page's viewport 64 px below the bar's
   // top (pixel_tablet, round 52383540334), which the cut area cannot show (shyden-labs/playwright-devices#240).
-  const area = { ...whole, height: bar.y - whole.y, bar, whole };
+  const area = { ...whole, height: bar.y - whole.y, bar, whole: holder };
   const view = views.get(KEYBOARD_VIEW_ID);
   return view === undefined || view.y >= bar.y ? area : { ...area, coveredFrom: view.y };
 }

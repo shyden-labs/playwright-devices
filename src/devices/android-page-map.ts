@@ -47,6 +47,8 @@ export interface PageArea extends ScreenRect {
   bar?: ScreenRect;
   /** Chrome's whole page view, before the cut at the bar, when the bar shows: kept for the notes, not used to aim. */
   whole?: ScreenRect;
+  /** Chrome's toolbar above the page, when listed: kept for the notes, not used to aim. */
+  toolbar?: ScreenRect;
 }
 
 /** The part of Playwright's `Page` the map needs. */
