@@ -176,6 +176,14 @@ describe('devices-sim.yml journey evidence', () => {
     expect(upload).toContain('name: ios-sim-${{ matrix.device }}-journey');
   });
 
+  it('gives every evidence upload of the iPhone job its own limit, so a hung upload leaves the rest of the job its time', () => {
+    // Round 52383540334 (dc18076): the iPhone 18 Pro's journey upload started at 21:36:42 and never finished; the job
+    // was cancelled at its 50-minute limit 18 minutes later, and nothing of the iPhone was kept.
+    const uploads = steps.filter((step) => step.includes('actions/upload-artifact@'));
+    expect(uploads.length).toBe(2);
+    for (const step of uploads) expect(minutesOf(step), step).toBe(5);
+  });
+
   it('gives the iPhone journey room for the slowest start measured, plus the journey itself', () => {
     // Round 51823447624: on the Duo, bootstatus and addmedia took 11.7 min, WebDriverAgent 68 s, and the step's
     // 14-minute limit stopped the journey 33 s in (addmedia up to 12.5 min on shyden-labs/playwright-devices#38; the journey 1.8 min).
