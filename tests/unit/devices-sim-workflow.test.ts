@@ -276,3 +276,20 @@ describe('devices-sim.yml call timing', () => {
     expect(journey).toMatch(/\n\s+DEBUG: pw:api\n/);
   });
 });
+
+describe('devices-sim.yml emulator prime limit', () => {
+  // shyden-labs/playwright-devices#241: the prime waits up to its own ceiling for Play's updates, then up to the quiet
+  // wait's ceiling; a step limit below the two together would cancel the job in silence instead of failing it by name.
+  const ceilingOf = (path: string) => Number(/^CEILING_S=(\d+)$/m.exec(readFileSync(path, 'utf8'))?.[1]);
+  const prime = stepsOf(workflow).find((step) => step.includes('id: prime')) ?? '';
+  const job = workflow.split(/\n(?= {2}android-emulator:\n)/)[1] ?? '';
+
+  it("gives the prime step more time than its two waits' ceilings together, and the job more than its steps", () => {
+    const waits = ceilingOf('research/devices/ci/prime-android-emulator.zsh') + ceilingOf('research/devices/ci/wait-for-play-updates.zsh');
+    expect(waits).toBe(2400);
+    const primeMinutes = Number(/\btimeout-minutes: (\d+)/.exec(prime)?.[1]);
+    expect(primeMinutes * 60).toBeGreaterThan(waits);
+    const stepMinutes = [...job.matchAll(/\n {8}timeout-minutes: (\d+)/g)].reduce((sum, match) => sum + Number(match[1]), 0);
+    expect(Number(/\n {4}timeout-minutes: (\d+)/.exec(job)?.[1])).toBeGreaterThan(stepMinutes);
+  });
+});

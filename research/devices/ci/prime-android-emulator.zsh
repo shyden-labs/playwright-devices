@@ -42,7 +42,26 @@ version_of() {
 # Play Store's, Play services' and the installer's log, saved however the script ends, to see what Play did on
 # this boot (shyden-labs/playwright-devices#241 AC2: on a fresh boot neither updated in 1500 s).
 save_play_log() {
+  kill $play_log_pid 2>/dev/null
   adb -s $serial logcat -d -s Finsky Finsky-background GmsCore PackageInstaller >$evidence/android-emulator-prime-logcat.txt
+}
+
+# The installed versionCode of a package, the first entry dumpsys prints.
+version_code_of() {
+  adb -s $serial shell dumpsys package $1 | awk '/versionCode=/ { sub(/^ *versionCode=/, ""); sub(/ .*/, ""); print; exit }'
+}
+
+# "<package> <installed> < <announced>" for each update Play announced and has not installed yet, the latest
+# announcement per package (shyden-labs/playwright-devices#241 AC3).
+behind_announced() {
+  local package code installed
+  sed -n -E 's/.*UCtl: Package ([a-z0-9_.]+) .*available version changed from [0-9]+ to ([0-9]+).*/\1 \2/p' $play_log |
+    awk '{ code[$1] = $2 } END { for (p in code) print p, code[p] }' |
+    while read -r package code; do
+      installed=$(version_code_of $package)
+      if [[ ${installed:-0} -lt $code ]]; then print "$package ${installed:-none} < $code"; fi
+    done
+  return 0
 }
 
 # The packages not yet updated since they were installed.
@@ -55,6 +74,10 @@ not_updated() {
   return 0
 }
 
+# Play Store's log from the start, to a file: the phone's own buffer rolls over during a long wait.
+play_log=$evidence/android-emulator-prime-finsky.txt
+adb -s $serial logcat -s Finsky >$play_log &
+play_log_pid=$!
 trap save_play_log EXIT
 before=$(zsh $repo/research/devices/ci/wait-for-play-updates.zsh --list $serial)
 start=$SECONDS
@@ -79,6 +102,16 @@ while waiting=$(not_updated); [[ -n $waiting ]]; do
   sleep $POLL_S
 done
 for package in $PACKAGES; do print "$package updated: $(times_of $package) $(version_of $package) (+$(( SECONDS - start )) s)" >>$log; done
+
+# Then every update Play announced, Chrome's among them: installed about 6 min after boot in round 52314748189.
+while behind=$(behind_announced); [[ -n $behind ]]; do
+  if (( SECONDS - start >= CEILING_S )); then
+    print "Play's announced updates not installed after ${CEILING_S} s: ${behind//$'\n'/; }" | tee -a $log >&2
+    exit 1
+  fi
+  sleep $POLL_S
+done
+print "every announced update installed (+$(( SECONDS - start )) s)" >>$log
 
 zsh $repo/research/devices/ci/wait-for-play-updates.zsh $serial $evidence/android-emulator-prime-quiet.txt || exit 1
 

@@ -35,3 +35,36 @@ describe('prime-android-emulator.zsh measures what Play does on the boot it prim
     );
   });
 });
+
+/**
+ * shyden-labs/playwright-devices#241 AC3: the wait ends on a condition a fresh boot reaches. Play states each update
+ * it will make ("UCtl: Package <name> ... available version changed from <old> to <code>", round 52338661410), and
+ * installed Chrome's about 6 minutes after boot in round 52314748189; so the prime waits for every update Play
+ * announced, which also brings Chrome current, as shyden-labs/playwright-devices#56's ruling asks.
+ */
+describe('prime-android-emulator.zsh waits for every update Play announced', () => {
+  const finsky = script.indexOf('adb -s $serial logcat -s Finsky >$play_log &');
+  const announcedWait = script.indexOf('while behind=$(behind_announced); [[ -n $behind ]]; do');
+
+  it("records Play Store's log to a file from the start, since the phone's own buffer rolls over", () => {
+    expect(finsky).toBeGreaterThanOrEqual(0);
+    expect(finsky).toBeLessThan(loop);
+    expect(script).toMatch(/save_play_log\(\) \{[^}]*kill \$play_log_pid/);
+  });
+
+  it("reads each announced update's package and versionCode from Play Store's log, the latest per package", () => {
+    expect(script).toContain('UCtl: Package ([a-z0-9_.]+) .*available version changed from [0-9]+ to ([0-9]+)');
+  });
+
+  it('waits, after Play Store and Play services, until each announced package is installed at that version or later', () => {
+    expect(announcedWait).toBeGreaterThan(loop);
+    expect(announcedWait).toBeLessThan(script.indexOf('wait-for-play-updates.zsh $serial $evidence/android-emulator-prime-quiet.txt'));
+    expect(script).toMatch(/behind_announced\(\) \{[\s\S]*?version_code_of \$package[\s\S]*?-lt \$code/);
+  });
+
+  it('fails at the ceiling naming each package with its installed and announced versionCode', () => {
+    const body = script.slice(announcedWait, script.indexOf('done', announcedWait));
+    expect(body).toContain('if (( SECONDS - start >= CEILING_S )); then');
+    expect(body).toContain("print \"Play's announced updates not installed after ${CEILING_S} s: ${behind//$'\\n'/; }\" | tee -a $log >&2");
+  });
+});

@@ -166,7 +166,7 @@ jobs:
 
   android-emulator:
     runs-on: ubuntu-26.04
-    timeout-minutes: 70
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
@@ -213,11 +213,12 @@ jobs:
             ~/.android/adb*
           key: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-
-      # Boots it with its snapshot kept, until Play Store and Play services have updated and Play is quiet.
-      # The latest Play services update measured came 13 min 40 s after boot; the script's ceiling is 25 min.
+      # Boots it with its snapshot kept, until Play Store, Play services and every update Play announced are in, and
+      # Play is quiet. The script's ceilings are 25 min for the updates and 15 min for the quiet wait, so 42 min here
+      # lets it fail by name (shyden-labs/playwright-devices#241).
       - id: prime
         uses: reactivecircus/android-emulator-runner@v2.38.0
-        timeout-minutes: 30
+        timeout-minutes: 42
         with:
           api-level: 36
           # The Play Store image carries Chrome, as the phone does.
