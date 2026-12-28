@@ -184,6 +184,15 @@ describe('devices-sim.yml journey evidence', () => {
     for (const step of uploads) expect(minutesOf(step), step).toBe(5);
   });
 
+  it('gives the step that gathers the evidence its own limit, so a hung copy leaves the upload its time', () => {
+    // Round 52394956351 (4d7f9cb): on the iPhone 18 Pro the copy into ci-evidence started at 22:46Z and never
+    // finished, with only the job's limit above it; where it finished it took 1 to 2 s (rounds 52353855882,
+    // 52376685885, 52394956351's Duo).
+    const gather = steps.filter((step) => step.includes('mkdir -p ci-evidence'));
+    expect(gather.length).toBe(1);
+    expect(minutesOf(gather[0] ?? ''), gather[0]).toBe(2);
+  });
+
   it('gives the iPhone journey room for the slowest start measured, plus the journey itself', () => {
     // Round 51823447624: on the Duo, bootstatus and addmedia took 11.7 min, WebDriverAgent 68 s, and the step's
     // 14-minute limit stopped the journey 33 s in (addmedia up to 12.5 min on shyden-labs/playwright-devices#38; the journey 1.8 min).
