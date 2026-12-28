@@ -31,6 +31,20 @@ times_of() {
          END { print f " | " l }'
 }
 
+# "versionName=<name> versionCode=<code>" of the package's installed entry (shyden-labs/playwright-devices#241 AC2).
+version_of() {
+  adb -s $serial shell dumpsys package $1 |
+    awk '/versionName=/ && n == "" { sub(/^ *versionName=/, ""); n = $0 }
+         /versionCode=/ && c == "" { sub(/^ *versionCode=/, ""); sub(/ .*/, ""); c = $0 }
+         END { print "versionName=" n " versionCode=" c }'
+}
+
+# Play Store's, Play services' and the installer's log, saved however the script ends, to see what Play did on
+# this boot (shyden-labs/playwright-devices#241 AC2: on a fresh boot neither updated in 1500 s).
+save_play_log() {
+  adb -s $serial logcat -d -s Finsky Finsky-background GmsCore PackageInstaller >$evidence/android-emulator-prime-logcat.txt
+}
+
 # The packages not yet updated since they were installed.
 not_updated() {
   local package times
@@ -41,18 +55,30 @@ not_updated() {
   return 0
 }
 
+trap save_play_log EXIT
 before=$(zsh $repo/research/devices/ci/wait-for-play-updates.zsh --list $serial)
 start=$SECONDS
 print "waiting for ${PACKAGES[*]} to update: ceiling ${CEILING_S} s" >$log
-for package in $PACKAGES; do print "$package at start: $(times_of $package)" >>$log; done
+typeset -A seen
+for package in $PACKAGES; do
+  seen[$package]=$(times_of $package)
+  print "$package at start: $(times_of $package) $(version_of $package)" >>$log
+done
 while waiting=$(not_updated); [[ -n $waiting ]]; do
+  for package in $PACKAGES; do
+    now=$(times_of $package)
+    if [[ $now != ${seen[$package]} ]]; then
+      seen[$package]=$now
+      print "$package changed: $now $(version_of $package) (+$(( SECONDS - start )) s)" >>$log
+    fi
+  done
   if (( SECONDS - start >= CEILING_S )); then
     print "Not updated after ${CEILING_S} s: ${waiting//$'\n'/ }" | tee -a $log >&2
     exit 1
   fi
   sleep $POLL_S
 done
-for package in $PACKAGES; do print "$package updated: $(times_of $package) (+$(( SECONDS - start )) s)" >>$log; done
+for package in $PACKAGES; do print "$package updated: $(times_of $package) $(version_of $package) (+$(( SECONDS - start )) s)" >>$log; done
 
 zsh $repo/research/devices/ci/wait-for-play-updates.zsh $serial $evidence/android-emulator-prime-quiet.txt || exit 1
 
