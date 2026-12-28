@@ -52,14 +52,14 @@ version_code_of() {
 }
 
 # "<package> <installed> < <announced>" for each update Play announced and has not installed yet, the latest
-# announcement per package (shyden-labs/playwright-devices#241 AC3), leaving out the package named as the first argument.
+# announcement per package (shyden-labs/playwright-devices#241 AC3): only the packages given, or every one when none is.
 behind_announced() {
-  local left_out=${1:-}
+  local -a waited_on=("$@")
   local package code installed
   sed -n -E 's/.*UCtl: Package ([a-z0-9_.]+) .*available version changed from [0-9]+ to ([0-9]+).*/\1 \2/p' $play_log |
     awk '{ code[$1] = $2 } END { for (p in code) print p, code[p] }' |
     while read -r package code; do
-      [[ $package == $left_out ]] && continue
+      (( ${#waited_on} )) && (( ! ${waited_on[(Ie)$package]} )) && continue
       installed=$(version_code_of $package)
       if [[ ${installed:-0} -lt $code ]]; then print "$package ${installed:-none} < $code"; fi
     done
@@ -105,21 +105,20 @@ while waiting=$(not_updated); [[ -n $waiting ]]; do
 done
 for package in $PACKAGES; do print "$package updated: $(times_of $package) $(version_of $package) (+$(( SECONDS - start )) s)" >>$log; done
 
-# Then every update Play announced, Chrome's among them: installed about 6 min after boot in round 52314748189.
-# Gboard, the input method in use, is the one announced update Play never installed, on both emulators in rounds
-# 52343772156, 52353855882 (keyboard disabled) and 52360619762 (disabled and its process stopped), though Play's log
-# treats it as it treats Chrome. So the input method in use is left out of this wait and named in the log.
-keyboard_package=$(adb -s $serial shell settings get secure default_input_method)
-keyboard_package=${keyboard_package%%/*}
-while behind=$(behind_announced $keyboard_package); [[ -n $behind ]]; do
+# Then the announced updates of the apps a route runs. Which others Play installs within the ceiling varies by round:
+# Gboard never came in rounds 52343772156, 52353855882 and 52360619762, and YouTube, installed in those, never came in
+# round 52367722212; Chrome, WebView, Play Store and Play services came in all four, on both emulators. Every other
+# update still behind is named in the log; the quiet wait below still waits out any update Play makes meanwhile.
+ANNOUNCED_WAITED_ON=(com.android.chrome com.google.android.webview com.android.vending com.google.android.gms)
+while behind=$(behind_announced $ANNOUNCED_WAITED_ON); [[ -n $behind ]]; do
   if (( SECONDS - start >= CEILING_S )); then
     print "Play's announced updates not installed after ${CEILING_S} s: ${behind//$'\n'/; }" | tee -a $log >&2
     exit 1
   fi
   sleep $POLL_S
 done
-print "every announced update but the input method's installed (+$(( SECONDS - start )) s)" >>$log
-print "left out of the wait, the input method in use: ${keyboard_package:-none}; still behind: ${$(behind_announced)//$'\n'/; }" >>$log
+print "the announced updates of ${ANNOUNCED_WAITED_ON[*]} installed (+$(( SECONDS - start )) s)" >>$log
+print "not waited on, still behind: ${$(behind_announced)//$'\n'/; }" >>$log
 
 zsh $repo/research/devices/ci/wait-for-play-updates.zsh $serial $evidence/android-emulator-prime-quiet.txt || exit 1
 
