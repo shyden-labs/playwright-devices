@@ -135,4 +135,15 @@ describe("prime-android-emulator.zsh runs Play Store's scheduled jobs before it 
     expect(runs).toBeGreaterThan(loop);
     expect(runs).toBeLessThan(announced);
   });
+
+  // Round 52383540334: the one run at 21:03:30 came after Play scheduled its 24-app update and ran the idle-only inner
+  // jobs (24-77777777, 44-1027) on both emulators, yet pixel_9's WebView never installed in the 1500 s left
+  // (shyden-labs/playwright-devices#241). So the jobs run again every 5 minutes while an announced update is behind;
+  // each run saves the job list afresh, so the evidence holds the list as it stood at the last run.
+  it('runs them again every 5 minutes while an announced update is still behind', () => {
+    const body = script.slice(announced, script.indexOf('\ndone\n', announced));
+    expect(script).toContain('PLAY_JOBS_EVERY_S=300');
+    expect(script).toContain('jobs_run=$SECONDS\nwhile behind=');
+    expect(body).toContain('if (( SECONDS - jobs_run >= PLAY_JOBS_EVERY_S )); then\n    run_play_jobs\n    jobs_run=$SECONDS\n  fi');
+  });
 });
