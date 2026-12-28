@@ -1,0 +1,298 @@
+{
+  "config": {
+    "argv": [
+      "/Users/shyden/.local/share/node/v26.15.1/bin/node",
+      "/Users/shyden/Developer/Repos/playwright-devices/node_modules/.bin/playwright",
+      "test",
+      "--config",
+      "playwright.devices.config.ts",
+      "--project",
+      "iphone"
+    ],
+    "configFile": "/Users/shyden/Developer/Repos/playwright-devices/playwright.devices.config.ts",
+    "rootDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "iphone",
+        "name": "iphone",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-cdp",
+        "name": "android-cdp",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-playwright",
+        "name": "android-playwright",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "iphone",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "snapshotDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": "journey.spec.ts",
+        "timeout": 300000,
+        "use": {},
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "webServer": [],
+        "__projectId": "iphone"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "test-results/devices/ios-webkit.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.66.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "journey.spec.ts",
+      "file": "journey.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "a page is read, tapped, typed into and scrolled by real input",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 300000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "iphone",
+              "projectName": "iphone",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 153426,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "open the page",
+                      "duration": 556
+                    },
+                    {
+                      "title": "tap",
+                      "duration": 1540
+                    },
+                    {
+                      "title": "type",
+                      "duration": 2276
+                    },
+                    {
+                      "title": "type into a field in one go",
+                      "duration": 2061
+                    },
+                    {
+                      "title": "tick and untick a box",
+                      "duration": 4123
+                    },
+                    {
+                      "title": "press Enter",
+                      "duration": 3378
+                    },
+                    {
+                      "title": "choose a colour",
+                      "duration": 1563,
+                      "steps": [
+                        {
+                          "title": "native: choose \"Green\"",
+                          "duration": 707
+                        }
+                      ]
+                    },
+                    {
+                      "title": "choose a file",
+                      "duration": 8371,
+                      "steps": [
+                        {
+                          "title": "native: choose a file",
+                          "duration": 4707
+                        }
+                      ]
+                    },
+                    {
+                      "title": "choose a photo",
+                      "duration": 11277,
+                      "steps": [
+                        {
+                          "title": "native: choose a photo",
+                          "duration": 9748
+                        }
+                      ]
+                    },
+                    {
+                      "title": "finger scroll",
+                      "duration": 2755,
+                      "steps": [
+                        {
+                          "title": "native: finger scroll",
+                          "duration": 924
+                        }
+                      ]
+                    },
+                    {
+                      "title": "tap a button beyond page y 20,000",
+                      "duration": 64612
+                    },
+                    {
+                      "title": "tap a small target far down a long page",
+                      "duration": 4043
+                    },
+                    {
+                      "title": "tap ten small targets in turn, each landing",
+                      "duration": 11185
+                    },
+                    {
+                      "title": "a tap that lands on something else fails naming it",
+                      "duration": 3014
+                    },
+                    {
+                      "title": "tap a link that leaves the page",
+                      "duration": 1346
+                    },
+                    {
+                      "title": "open a second tab, act on both and close it",
+                      "duration": 26614,
+                      "steps": [
+                        {
+                          "title": "native: finger scroll",
+                          "duration": 858
+                        }
+                      ]
+                    },
+                    {
+                      "title": "answer requests, run a script first, fix the clock and hear page errors",
+                      "duration": 257
+                    },
+                    {
+                      "title": "leave a second tab open for the run to close",
+                      "duration": 1504
+                    }
+                  ],
+                  "startTime": "2026-12-28T13:21:32.654Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "page y as each finger landed",
+                      "contentType": "text/plain",
+                      "body": "YnV0dG9uIGF0IDIyMDkyOiAwIDMyMCA2NzIgMTAyNCAxMzYxIDE2OTggMjAzNCAyMzcxIDI3MDggMzA0NCAzMzk3IDM3NDkgNDEwMSA0NDM4IDQ3NzUgNTExMSA1NDY0IDU4MDAgNjEzNyA2NDc0IDY4MjYgNzE2MyA3NTE1IDc4MzUgODE3MiA4NTA4IDg4NDUgOTE4MiA5NTM0IDk4ODYgMTAyMjMgMTA1NzUgMTA5MjggMTEyODAgMTE2MzIgMTE5ODUgMTIzMDUgMTI2NTcgMTI5OTQgMTMzNDYgMTM2OTggMTQwMTggMTQzNzEgMTQ3MDcgMTUwNDQgMTUzOTYgMTU3MzMgMTYwNzAgMTY0MDYgMTY3NTkgMTcxMTEgMTc0NDggMTc4MDAgMTgxNTIgMTg1MDUgMTg4NTcgMTkyMDkgMTk1NjIgMTk5MTQgMjAyNTEgMjA2MDMgMjA5NDAgMjEyOTIgMjE2NDQ="
+                    },
+                    {
+                      "name": "one tap far down a long page",
+                      "contentType": "text/plain",
+                      "body": "MzYyNyBtcw=="
+                    },
+                    {
+                      "name": "touches seen once the second tab closed",
+                      "contentType": "text/plain",
+                      "body": "MTEyOTAgbXMgc2Nyb2xsIGF0IHNjcm9sbFkgNTczIG9uIGRvY3VtZW50IHZpZXcgNzg2CjExMzQwIG1zIHNjcm9sbCBhdCBzY3JvbGxZIDU3NCBvbiBkb2N1bWVudCB2aWV3IDc4NgoxMTM5MCBtcyBzY3JvbGwgYXQgc2Nyb2xsWSA1NzUgb24gZG9jdW1lbnQgdmlldyA3ODYKMTE0NDAgbXMgc2Nyb2xsIGF0IHNjcm9sbFkgNTc2IG9uIGRvY3VtZW50IHZpZXcgNzg2CjExNDkwIG1zIHNjcm9sbCBhdCBzY3JvbGxZIDU3NyBvbiBkb2N1bWVudCB2aWV3IDc4NgoxMTU1NyBtcyBzY3JvbGwgYXQgc2Nyb2xsWSA1Nzggb24gZG9jdW1lbnQgdmlldyA3ODYKMTE2MjUgbXMgc2Nyb2xsIGF0IHNjcm9sbFkgNTc5IG9uIGRvY3VtZW50IHZpZXcgNzg2CjExNzEyIG1zIHNjcm9sbCBhdCBzY3JvbGxZIDU4MCBvbiBkb2N1bWVudCB2aWV3IDc4NgoxMzE4NCBtcyB2aWV3cG9ydCByZXNpemUgaGVpZ2h0IDc0NiBvZmZzZXRUb3AgMCBwYWdlVG9wIDU4MAoyMjY3NCBtcyBwb2ludGVyZG93biBhdCAyMTAsMTg3IG9uIE9VVFBVVCB2aWV3IDc0NgoyMjY3NCBtcyB0b3VjaHN0YXJ0IGF0IDIxMCwxODcgb24gT1VUUFVUIHZpZXcgNzQ2CjIyNzAzIG1zIHBvaW50ZXJjYW5jZWwgYXQgMCwwIG9uIE9VVFBVVCB2aWV3IDc0NgoyMjk3OSBtcyB0b3VjaGVuZCBhdCAyMTAsNTYwIG9uIE9VVFBVVCB2aWV3IDc0NgoyMjk4MiBtcyBzY3JvbGwgYXQgc2Nyb2xsWSAyNjEgb24gZG9jdW1lbnQgdmlldyA3NDYKMjI5OTQgbXMgc2Nyb2xsIGF0IHNjcm9sbFkgMjYwIG9uIGRvY3VtZW50IHZpZXcgNzQ2CjIyOTk1IG1zIHZpZXdwb3J0IHNjcm9sbCBoZWlnaHQgNzQ2IG9mZnNldFRvcCAwIHBhZ2VUb3AgMjYwCjI0MDQyIG1zIHBvaW50ZXJkb3duIGF0IDE2Myw4IG9uIG5hbWUgdmlldyA3NDYKMjQwNDIgbXMgdG91Y2hzdGFydCBhdCAxNjMsOCBvbiBuYW1lIHZpZXcgNzQ2CjI0MDk3IG1zIHRvdWNoZW5kIGF0IDE2Myw4IG9uIG5hbWUgdmlldyA3NDYKMjQxMTYgbXMgZm9jdXNpbiBhdCBzY3JvbGxZIDI2MCBvbiBuYW1lIHZpZXcgNzQ2CjI0MTE2IG1zIGNsaWNrIGF0IDE2Myw4IG9uIG5hbWUgdmlldyA3NDYKMjQyMTUgbXMgdmlld3BvcnQgcmVzaXplIGhlaWdodCAzOTcgb2Zmc2V0VG9wIDAgcGFnZVRvcCA1NgoyNDI3MCBtcyBzY3JvbGwgYXQgc2Nyb2xsWSA1NiBvbiBkb2N1bWVudCB2aWV3IDM5NwoyNTA3NSBtcyB2aWV3cG9ydCByZXNpemUgaGVpZ2h0IDc0NCBvZmZzZXRUb3AgMCBwYWdlVG9wIDU2CjI1NjE0IG1zIHZpZXdwb3J0IHJlc2l6ZSBoZWlnaHQgNzQ2IG9mZnNldFRvcCAwIHBhZ2VUb3AgNTYKMjY1ODIgbXMgcG9pbnRlcmRvd24gYXQgMTUyLDY4IG9uIHRhcCB2aWV3IDc0NgoyNjU4MiBtcyB0b3VjaHN0YXJ0IGF0IDE1Miw2OCBvbiB0YXAgdmlldyA3NDYKMjY2ODggbXMgdmlld3BvcnQgcmVzaXplIGhlaWdodCA0MjQgb2Zmc2V0VG9wIDAgcGFnZVRvcCA1NgoyNjY5MCBtcyB0b3VjaGVuZCBhdCAxNTIsNjggb24gdGFwIHZpZXcgNDI0CjI2NjkyIG1zIGNsaWNrIGF0IDE1Miw2OCBvbiB0YXAgdmlldyA0MjQ="
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "bf222bad70f76648f722-d5aa91b8cc06db8bd5d5",
+          "file": "journey.spec.ts",
+          "line": 8,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-28T13:21:31.226Z",
+    "duration": 154923.891,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}
