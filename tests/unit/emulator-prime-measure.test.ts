@@ -68,3 +68,43 @@ describe('prime-android-emulator.zsh waits for every update Play announced', () 
     expect(body).toContain("print \"Play's announced updates not installed after ${CEILING_S} s: ${behind//$'\\n'/; }\" | tee -a $log >&2");
   });
 });
+
+/**
+ * shyden-labs/playwright-devices#241 AC3, round 52343772156: 23 of 24 announced updates installed on each emulator,
+ * but Gboard, the input method in use the whole boot, never did. Google Play's default constraint is that an app is
+ * not updated while in the foreground (https://developers.google.com/android/management/control-app-updates), so
+ * the prime lets go of the keyboard while Play installs its announced updates and puts it back before the copy is
+ * saved, pass or fail.
+ */
+describe('prime-android-emulator.zsh lets go of the keyboard while Play installs its announced updates', () => {
+  const announced = script.indexOf('while behind=$(behind_announced)');
+
+  it('records the input method in use and every input method before the wait for announced updates', () => {
+    const record = script.indexOf("print \"input method: $keyboard; all: $(adb -s $serial shell ime list -a -s | tr '\\n' ' ')\" >>$log");
+    expect(record).toBeGreaterThanOrEqual(0);
+    expect(record).toBeLessThan(announced);
+    expect(script).toContain('keyboard=$(adb -s $serial shell settings get secure default_input_method)');
+  });
+
+  it('disables the input method in use before the wait for announced updates', () => {
+    const release = script.indexOf('adb -s $serial shell ime disable $keyboard');
+    expect(release).toBeGreaterThanOrEqual(0);
+    expect(release).toBeLessThan(announced);
+  });
+
+  it('enables and sets the same input method again when the script ends, pass or fail', () => {
+    const restore = script.match(/restore_keyboard\(\) \{([^}]*)\}/);
+    expect(restore?.[1]).toContain('adb -s $serial shell ime enable $keyboard');
+    expect(restore?.[1]).toContain('adb -s $serial shell ime set $keyboard');
+    expect(script).toContain("trap 'restore_keyboard; save_play_log' EXIT");
+    expect(script.indexOf("trap 'restore_keyboard; save_play_log' EXIT")).toBeLessThan(
+      script.indexOf('adb -s $serial shell ime disable $keyboard'),
+    );
+  });
+
+  it('puts the keyboard back before Play is checked for quiet and the copy is judged', () => {
+    const back = script.indexOf('restore_keyboard\n', announced);
+    expect(back).toBeGreaterThan(announced);
+    expect(back).toBeLessThan(script.indexOf('wait-for-play-updates.zsh $serial'));
+  });
+});
