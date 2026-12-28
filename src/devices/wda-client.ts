@@ -96,8 +96,15 @@ const W3C_ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 interface Listed {
   [W3C_ELEMENT]?: string;
   ELEMENT?: string;
+  label?: string;
   rect?: ScreenRect;
 }
+
+/** Safari's tab button, whose top is the top of its floating bottom bar (shyden-labs/playwright-devices#229). */
+const TAB_BUTTON = 'TabOverviewButton';
+
+/** The calls that only read the screen or set how answers come: any other may move what shows. */
+const READS_ONLY = /\/(elements|element|appium\/settings)$/;
 
 /** One finger's W3C pointer actions. */
 function finger(actions: object[]) {
@@ -142,6 +149,12 @@ export async function connectWda({
   requestCeilingMs = REQUEST_CEILING_MS,
   log = debuglog('playwright-devices'),
 }: WdaOptions) {
+  /**
+   * The top of Safari's bottom bar as the last look for an element saw it, undefined where it listed none; unset once
+   * any input has gone in since, as a touch can move the bar (shyden-labs/playwright-devices#228).
+   */
+  let barSeen: { top: number | undefined } | undefined;
+
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
     const unanswered = new AbortController();
     const timer = setTimeout(() => {
@@ -150,6 +163,7 @@ export async function connectWda({
     let parsed: { value: unknown };
     let response: Response;
     const sent = clock.now();
+    if (method !== 'GET' && !READS_ONLY.test(path)) barSeen = undefined;
     try {
       response = await fetchFn(new URL(path, url), {
         method,
@@ -208,6 +222,17 @@ export async function connectWda({
     } catch (error) {
       if (error instanceof Error && error.message.includes(VIEW_CHANGING)) return [];
       throw error;
+    }
+  }
+
+  /** The top of Safari's tab button, by its own look, undefined when it is not listed. */
+  async function tabButtonTop(): Promise<number | undefined> {
+    await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'rect' });
+    try {
+      const [button] = await look('accessibility id', TAB_BUTTON);
+      return button?.rect?.y;
+    } finally {
+      await set({ shouldUseCompactResponses: true });
     }
   }
 
@@ -351,46 +376,43 @@ export async function connectWda({
       await call('POST', `${base}/wda/keys`, { value: [typed] });
     },
 
-    /** The screen rectangle, in points, of the element with this accessibility id, once it is listed. */
-    async rectOf(accessibilityId: string): Promise<ScreenRect> {
+    /**
+     * The screen rectangle, in points, of the element with this name, once it is listed. The same look lists Safari's
+     * tab button, for `coverAt`: one look for both took 395 to 418 ms on the real iPhone Air, the element's alone 403
+     * to 470 ms and the button's 211 to 215 ms more (2026-12-28, shyden-labs/playwright-devices#228).
+     */
+    async rectOf(name: string): Promise<ScreenRect> {
       let element: Listed | undefined;
+      let tabButton: Listed | undefined;
       const listed = async (): Promise<boolean> => {
-        [element] = await look('accessibility id', accessibilityId);
+        const found = await look('predicate string', `name IN {"${name}", "${TAB_BUTTON}"}`);
+        element = found.find((each) => each.label === name);
+        tabButton = found.find((each) => each.label !== name);
         return element !== undefined;
       };
       // The rectangle comes with the look: asked for afterwards, it took 0.2 s more each time (real iPhone Air,
       // 2026-12-19, shyden-labs/playwright-devices#161). Not for every look: one can list a whole grid of photos.
-      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'rect' });
+      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'label,rect' });
       try {
-        await waitFor(
-          listed,
-          ELEMENT_CEILING_MS,
-          `no element with accessibility id "${accessibilityId}" showed within ${ELEMENT_CEILING_MS} ms`,
-        );
+        await waitFor(listed, ELEMENT_CEILING_MS, `no element named "${name}" showed within ${ELEMENT_CEILING_MS} ms`);
       } finally {
         await set({ shouldUseCompactResponses: true });
       }
       const { rect } = element as Listed;
-      if (rect === undefined) throw new Error(`WebDriverAgent listed "${accessibilityId}" with no rectangle: ${JSON.stringify(element)}`);
+      if (rect === undefined) throw new Error(`WebDriverAgent listed "${name}" with no rectangle: ${JSON.stringify(element)}`);
+      barSeen = { top: tabButton?.rect?.y };
       return rect;
     },
 
     /**
      * Names Safari's floating bottom bar when `point` lies at or below its top, where a touch goes to Safari, not the
      * page; else undefined. The bar's top is its tab button's: on the iPhone Duo simulator it stayed at y 596 while
-     * the address capsule beside it grew to the same top (round 51914540230). Found by accessibility id, as a
-     * predicate look for every control took 1.7 to 3.6 s a tap on a long page (round 51954346415,
-     * shyden-labs/playwright-devices#229).
+     * the address capsule beside it grew to the same top (round 51914540230). Taken from the marker's look when no
+     * input went in since; else found by accessibility id, as a predicate look for every control took 1.7 to 3.6 s
+     * a tap on a long page (round 51954346415, shyden-labs/playwright-devices#229).
      */
     async coverAt(point: ScreenPoint): Promise<string | undefined> {
-      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'rect' });
-      let button: Listed | undefined;
-      try {
-        [button] = await look('accessibility id', 'TabOverviewButton');
-      } finally {
-        await set({ shouldUseCompactResponses: true });
-      }
-      const top = button?.rect?.y;
+      const top = barSeen === undefined ? await tabButtonTop() : barSeen.top;
       return top !== undefined && point.y >= top ? `Safari's bottom bar (from screen y ${top}, the top of its tab button)` : undefined;
     },
 

@@ -418,29 +418,38 @@ describe('the session (shyden-labs/playwright-devices#161)', () => {
   });
 });
 
+/** Safari's tab button as a look lists it: its label is the word shown, never its name (iPhone Duo simulator, round 51914540230). */
+const TAB_BUTTON_LISTED = { ELEMENT: 't1', label: 'Tabs', rect: { x: 394, y: 596, width: 48, height: 48 } };
+
 describe('rectOf', () => {
-  /** A screen whose element `label` is listed from the `shownFromLook`th look on. */
-  function screenWithRect(label: string, rect: object, shownFromLook = 1) {
+  /** The one look that lists the element named `label` and Safari's tab button together (shyden-labs/playwright-devices#228). */
+  const BOTH = (label: string) => `name IN {"${label}", "TabOverviewButton"}`;
+
+  /** A screen whose element `label` is listed from the `shownFromLook`th look on, after anything else in `others`. */
+  function screenWithRect(label: string, rect: object, shownFromLook = 1, others: object[] = []) {
     let looks = 0;
     return fakeWda({
       ...session,
       'POST /session/s1/elements': (call) => {
         looks += 1;
         const body = call.body as { using: string; value: string };
-        return body.using === 'accessibility id' && body.value === label && looks >= shownFromLook ? [{ ELEMENT: 'm1', rect }] : [];
+        if (body.using !== 'predicate string' || body.value !== BOTH(label)) return [];
+        return [...others, ...(looks >= shownFromLook ? [{ ELEMENT: 'm1', label, rect }] : [])];
       },
     });
   }
 
-  it('answers the screen rectangle of the element with that accessibility id, asked for with the look, then not any more (shyden-labs/playwright-devices#161)', async () => {
+  it("answers the rectangle of the element with that name, found in one look with Safari's tab button, asked for with the look, then not any more (shyden-labs/playwright-devices#161, shyden-labs/playwright-devices#228)", async () => {
     // Real iPhone Air, 2026-12-19: 0.41 s with the rectangle in the answer, 0.63 s asking for it afterwards.
-    const wda = screenWithRect('marker', { x: 0, y: 68, width: 100, height: 100 });
+    // 2026-12-28: the look for both took 395 to 418 ms, the marker's alone 403 to 470 ms, the tab button's 211 to
+    // 215 ms more (.superpowers/sdd/228/lookup-probe.log).
+    const wda = screenWithRect('marker', { x: 0, y: 68, width: 100, height: 100 }, 1, [TAB_BUTTON_LISTED]);
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
     expect(await client.rectOf('marker')).toEqual({ x: 0, y: 68, width: 100, height: 100 });
     expect(wda.calls.slice(2).map((c) => [c.path.replace('/session/s1', ''), c.body])).toEqual([
-      ['/appium/settings', { settings: { shouldUseCompactResponses: false, elementResponseAttributes: 'rect' } }],
-      ['/elements', { using: 'accessibility id', value: 'marker' }],
+      ['/appium/settings', { settings: { shouldUseCompactResponses: false, elementResponseAttributes: 'label,rect' } }],
+      ['/elements', { using: 'predicate string', value: BOTH('marker') }],
       ['/appium/settings', { settings: { shouldUseCompactResponses: true } }],
     ]);
   });
@@ -459,16 +468,18 @@ describe('rectOf', () => {
     const clock = fakeClock();
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock });
 
-    await expect(client.rectOf('marker')).rejects.toThrow('no element with accessibility id "marker" showed within 5000 ms');
+    await expect(client.rectOf('marker')).rejects.toThrow('no element named "marker" showed within 5000 ms');
     expect(clock.now()).toBe(5_000);
     expect(wda.calls.at(-1)?.body).toEqual({ settings: { shouldUseCompactResponses: true } });
   });
 
   it('fails naming the element when WebDriverAgent leaves its rectangle out', async () => {
-    const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{ ELEMENT: 'm1' }] });
+    const wda = fakeWda({ ...session, 'POST /session/s1/elements': () => [{ ELEMENT: 'm1', label: 'marker' }] });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
 
-    await expect(client.rectOf('marker')).rejects.toThrow('WebDriverAgent listed "marker" with no rectangle: {"ELEMENT":"m1"}');
+    await expect(client.rectOf('marker')).rejects.toThrow(
+      'WebDriverAgent listed "marker" with no rectangle: {"ELEMENT":"m1","label":"marker"}',
+    );
   });
 });
 
@@ -552,6 +563,65 @@ describe("coverAt: Safari's floating bottom bar over a screen point (shyden-labs
 
     await expect(client.coverAt({ x: 10, y: 10 })).rejects.toThrow('WebDriverAgent is gone');
     expect(wda.calls.at(-1)?.body).toEqual({ settings: { shouldUseCompactResponses: true } });
+  });
+  it('answers from the look just made for the marker, with no look of its own, while no input went in since (shyden-labs/playwright-devices#228)', async () => {
+    const wda = fakeWda({
+      ...session,
+      'GET /session/s1/window/size': () => ({ width: 466, height: 678 }),
+      'POST /session/s1/elements': () => [
+        TAB_BUTTON_LISTED,
+        { ELEMENT: 'm1', label: 'marker', rect: { x: 0, y: 68, width: 100, height: 100 } },
+      ],
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.rectOf('marker');
+    const looks = wda.calls.filter((c) => c.path === '/session/s1/elements').length;
+
+    expect(await client.coverAt({ x: 138.5, y: 603.3 })).toBe("Safari's bottom bar (from screen y 596, the top of its tab button)");
+    // A read of the screen is no input: the bar is where the look saw it.
+    expect(await client.windowSize()).toEqual({ width: 466, height: 678 });
+    expect(await client.coverAt({ x: 138.5, y: 595.9 })).toBeUndefined();
+    expect(wda.calls.filter((c) => c.path === '/session/s1/elements')).toHaveLength(looks);
+  });
+
+  it("answers undefined with no look of its own when the marker's look listed no tab button", async () => {
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/elements': () => [{ ELEMENT: 'm1', label: 'marker', rect: { x: 0, y: 68, width: 100, height: 100 } }],
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.rectOf('marker');
+
+    expect(await client.coverAt({ x: 138.5, y: 620 })).toBeUndefined();
+    expect(wda.calls.filter((c) => c.path === '/session/s1/elements')).toHaveLength(1);
+  });
+
+  it('looks again once an input has gone in since the marker was read, as a touch can move the bar', async () => {
+    let tabButton: object[] = [TAB_BUTTON_LISTED];
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/actions': () => {
+        tabButton = [];
+        return null;
+      },
+      'POST /session/s1/elements': (call) => {
+        const body = call.body as { using: string; value: string };
+        if (body.using === 'accessibility id') return tabButton;
+        return [...tabButton, { ELEMENT: 'm1', label: 'marker', rect: { x: 0, y: 68, width: 100, height: 100 } }];
+      },
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.rectOf('marker');
+    await client.tapAt({ x: 10, y: 10 });
+
+    expect(await client.coverAt({ x: 138.5, y: 620 })).toBeUndefined();
+    expect(wda.calls.filter((c) => c.path === '/session/s1/elements').map((c) => (c.body as { using: string }).using)).toEqual([
+      'predicate string',
+      'accessibility id',
+    ]);
   });
 });
 

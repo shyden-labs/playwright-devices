@@ -28,7 +28,7 @@ export interface MarkerPage {
 
 /** Where the phone lists an element, by its accessibility label. */
 export interface MarkerReader {
-  rectOf(accessibilityId: string): Promise<Box>;
+  rectOf(name: string): Promise<Box>;
 }
 
 interface MarkerSpec {
