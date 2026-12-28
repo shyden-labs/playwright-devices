@@ -46,27 +46,20 @@ save_play_log() {
   adb -s $serial logcat -d -s Finsky Finsky-background GmsCore PackageInstaller >$evidence/android-emulator-prime-logcat.txt
 }
 
-# Puts back the input method the prime let go of, so the saved copy types as before (shyden-labs/playwright-devices#241).
-restore_keyboard() {
-  [[ -n $keyboard ]] || return 0
-  adb -s $serial shell ime enable $keyboard >/dev/null
-  adb -s $serial shell ime set $keyboard >/dev/null
-  print "input method back: $(adb -s $serial shell settings get secure default_input_method)" >>$log
-  keyboard=
-}
-
 # The installed versionCode of a package, the first entry dumpsys prints.
 version_code_of() {
   adb -s $serial shell dumpsys package $1 | awk '/versionCode=/ { sub(/^ *versionCode=/, ""); sub(/ .*/, ""); print; exit }'
 }
 
 # "<package> <installed> < <announced>" for each update Play announced and has not installed yet, the latest
-# announcement per package (shyden-labs/playwright-devices#241 AC3).
+# announcement per package (shyden-labs/playwright-devices#241 AC3), leaving out the package named as the first argument.
 behind_announced() {
+  local left_out=${1:-}
   local package code installed
   sed -n -E 's/.*UCtl: Package ([a-z0-9_.]+) .*available version changed from [0-9]+ to ([0-9]+).*/\1 \2/p' $play_log |
     awk '{ code[$1] = $2 } END { for (p in code) print p, code[p] }' |
     while read -r package code; do
+      [[ $package == $left_out ]] && continue
       installed=$(version_code_of $package)
       if [[ ${installed:-0} -lt $code ]]; then print "$package ${installed:-none} < $code"; fi
     done
@@ -87,8 +80,7 @@ not_updated() {
 play_log=$evidence/android-emulator-prime-finsky.txt
 adb -s $serial logcat -s Finsky >$play_log &
 play_log_pid=$!
-keyboard=
-trap 'restore_keyboard; save_play_log' EXIT
+trap save_play_log EXIT
 before=$(zsh $repo/research/devices/ci/wait-for-play-updates.zsh --list $serial)
 start=$SECONDS
 print "waiting for ${PACKAGES[*]} to update: ceiling ${CEILING_S} s" >$log
@@ -114,24 +106,20 @@ done
 for package in $PACKAGES; do print "$package updated: $(times_of $package) $(version_of $package) (+$(( SECONDS - start )) s)" >>$log; done
 
 # Then every update Play announced, Chrome's among them: installed about 6 min after boot in round 52314748189.
-# Play does not update an app in the foreground, and the input method in use is bound the whole boot: Gboard alone
-# never installed in round 52343772156. So the keyboard is let go of until the announced updates are in.
-keyboard=$(adb -s $serial shell settings get secure default_input_method)
-print "input method: $keyboard; all: $(adb -s $serial shell ime list -a -s | tr '\n' ' ')" >>$log
-adb -s $serial shell ime disable $keyboard >>$log
-# Round 52353855882: disabled, Gboard still never installed; its process may keep running, so it is stopped too.
-print "keyboard process before stop: $(adb -s $serial shell pidof ${keyboard%%/*})" >>$log
-adb -s $serial shell am force-stop ${keyboard%%/*}
-print "keyboard process after stop: $(adb -s $serial shell pidof ${keyboard%%/*})" >>$log
-while behind=$(behind_announced); [[ -n $behind ]]; do
+# Gboard, the input method in use, is the one announced update Play never installed, on both emulators in rounds
+# 52343772156, 52353855882 (keyboard disabled) and 52360619762 (disabled and its process stopped), though Play's log
+# treats it as it treats Chrome. So the input method in use is left out of this wait and named in the log.
+keyboard_package=$(adb -s $serial shell settings get secure default_input_method)
+keyboard_package=${keyboard_package%%/*}
+while behind=$(behind_announced $keyboard_package); [[ -n $behind ]]; do
   if (( SECONDS - start >= CEILING_S )); then
     print "Play's announced updates not installed after ${CEILING_S} s: ${behind//$'\n'/; }" | tee -a $log >&2
     exit 1
   fi
   sleep $POLL_S
 done
-print "every announced update installed (+$(( SECONDS - start )) s)" >>$log
-restore_keyboard
+print "every announced update but the input method's installed (+$(( SECONDS - start )) s)" >>$log
+print "left out of the wait, the input method in use: ${keyboard_package:-none}; still behind: ${$(behind_announced)//$'\n'/; }" >>$log
 
 zsh $repo/research/devices/ci/wait-for-play-updates.zsh $serial $evidence/android-emulator-prime-quiet.txt || exit 1
 
