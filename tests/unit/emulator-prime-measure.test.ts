@@ -27,7 +27,7 @@ describe('prime-android-emulator.zsh measures what Play does on the boot it prim
   });
 
   it("saves Play Store's and Play services' log when the script ends, pass or fail", () => {
-    const trap = script.indexOf('trap save_play_log EXIT');
+    const trap = script.indexOf("trap 'restore_keyboard; save_play_log' EXIT");
     expect(trap).toBeGreaterThanOrEqual(0);
     expect(trap).toBeLessThan(loop);
     expect(script).toContain(
