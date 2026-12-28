@@ -104,3 +104,35 @@ describe('prime-android-emulator.zsh waits for the announced updates of the apps
     expect(script).not.toContain('restore_keyboard');
   });
 });
+
+/**
+ * shyden-labs/playwright-devices#241 AC3: in round 52376685885 (pixel_tablet) Play Store updated itself at +116 s, and
+ * the new Play process rescheduled its work, several jobs only for an idle device (IDLE_REQUIRED), which an emulator in
+ * CI never becomes; WebView's announced update (694313738 < 815410708) never installed in the 25 minutes left. Before
+ * the wait on the announced updates, the prime runs each of Play Store's scheduled jobs once with Android's own command
+ * for running a job now (`cmd jobscheduler run -f`, developer.android.com, "Test a job"), and keeps the job list.
+ */
+describe("prime-android-emulator.zsh runs Play Store's scheduled jobs before it waits on the announced updates", () => {
+  const announced = script.indexOf('while behind=$(behind_announced $ANNOUNCED_WAITED_ON); [[ -n $behind ]]; do');
+  const runs = script.indexOf('run_play_jobs\n');
+
+  it("saves Play Store's scheduled jobs, as JobScheduler lists them, to the evidence", () => {
+    expect(script).toContain(
+      'adb -s $serial shell dumpsys jobscheduler com.android.vending >$evidence/android-emulator-prime-play-jobs.txt',
+    );
+  });
+
+  it('runs each listed job once, with its id and what the command answered in the log', () => {
+    expect(script).toContain(
+      "for id in $(sed -n -E 's/.*JOB #u[0-9a-z]+\\/([0-9]+): .*/\\1/p' $evidence/android-emulator-prime-play-jobs.txt | sort -un); do",
+    );
+    expect(script).toContain(
+      'print "ran Play Store job $id: $(adb -s $serial shell cmd jobscheduler run -f com.android.vending $id)" >>$log',
+    );
+  });
+
+  it('does so after Play Store and Play services have updated, and before the wait on the announced updates', () => {
+    expect(runs).toBeGreaterThan(loop);
+    expect(runs).toBeLessThan(announced);
+  });
+});
