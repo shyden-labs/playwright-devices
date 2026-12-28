@@ -22,6 +22,8 @@ PACKAGES=(com.android.vending com.google.android.gms)
 # The latest Play services update measured came 13 min 40 s after boot (round 50498992788).
 CEILING_S=1500
 POLL_S=15
+# How often Play Store's jobs run again while an announced update is behind (shyden-labs/playwright-devices#241).
+PLAY_JOBS_EVERY_S=300
 
 # "<firstInstallTime> | <lastUpdateTime>" of the package's installed entry, the first that dumpsys prints.
 times_of() {
@@ -124,7 +126,12 @@ run_play_jobs() {
   return 0
 }
 run_play_jobs
+jobs_run=$SECONDS
 while behind=$(behind_announced $ANNOUNCED_WAITED_ON); [[ -n $behind ]]; do
+  if (( SECONDS - jobs_run >= PLAY_JOBS_EVERY_S )); then
+    run_play_jobs
+    jobs_run=$SECONDS
+  fi
   if (( SECONDS - start >= CEILING_S )); then
     print "Play's announced updates not installed after ${CEILING_S} s: ${behind//$'\n'/; }" | tee -a $log >&2
     exit 1
