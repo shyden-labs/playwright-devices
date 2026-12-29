@@ -11,6 +11,7 @@ export default defineConfig({
   retries: 0,
   reporter: [
     ['list'],
+    ['./src/one-suite/started-lines.ts'],
     ['json', { outputFile: 'test-results/desktop-report.json' }],
     ['./src/one-suite/assertion-counter.ts', { outputFile: 'test-results/desktop-assertions.json', unnamedTarget: 'desktop' }],
   ],
