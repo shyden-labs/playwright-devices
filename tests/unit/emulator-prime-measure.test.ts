@@ -229,6 +229,30 @@ describe('prime-android-emulator.zsh probes the two free routes when Play defers
     );
   });
 
+  // Round 52545469453 (pixel_9): route 1's forced run of 1-1337 started Play's hygiene pass and finished in 846 ms
+  // having done nothing, "SCH: Skip running other jobs while hygiene is running"; hygiene ended 2 s later
+  // ("Hygiene job finished uninstalling splits"). So the jobs run again once hygiene has finished, the clock still past.
+  it('route 3: waits up to 60 s for hygiene to finish after route 1, saying how long, then runs the jobs again', () => {
+    expect(script).toContain('PROBE_HYGIENE_S=60');
+    const route3 = probe.slice(probe.indexOf('local waited=0'), probe.indexOf('for package in'));
+    expect(route3).toContain(
+      "until tail -n +$(( lines + 1 )) $play_log | grep -q 'Hygiene job finished' || (( waited >= PROBE_HYGIENE_S )); do\n    sleep 5\n    (( waited += 5 ))\n  done",
+    );
+    expect(route3).toContain(
+      'print "route 3 hygiene: $(tail -n +$(( lines + 1 )) $play_log | grep -c \'Hygiene job finished\') x finished since route 1 (${waited} s waited)" >>$out',
+    );
+    expect(route3.indexOf('run_play_jobs')).toBeGreaterThan(route3.indexOf('route 3 hygiene'));
+    expect(probe.indexOf('local waited=0')).toBeGreaterThan(probe.indexOf('route 1 after'));
+  });
+
+  it('route 3: counts the job starts and hygiene skips since its own jobs ran, and each package version after', () => {
+    const route3 = probe.slice(probe.indexOf('local waited=0'), probe.indexOf('for package in'));
+    expect(route3.indexOf('lines=$(wc -l <$play_log)')).toBeLessThan(route3.indexOf('run_play_jobs'));
+    expect(route3).toContain(
+      "print \"route 3 after ${PROBE_WAIT_S} s: $(tail -n +$(( lines + 1 )) $play_log | grep -c 'Job 1-1337 starting') x Job 1-1337 starting, $(tail -n +$(( lines + 1 )) $play_log | grep -c 'Skip running other jobs while hygiene') x skipped for hygiene; $(probe_versions)\" >>$out",
+    );
+  });
+
   it("route 2: opens Play's page of each of Chrome and WebView still behind, and keeps the screen Play showed", () => {
     expect(probe).toContain('adb -s $serial shell am start -a android.intent.action.VIEW -d "market://details?id=$package"');
     expect(probe).toContain('adb -s $serial shell uiautomator dump /sdcard/prime-probe.xml');

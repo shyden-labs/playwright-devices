@@ -307,11 +307,14 @@ describe('devices-sim.yml emulator prime limit', () => {
     const primeMinutes = Number(/\btimeout-minutes: (\d+)/.exec(prime)?.[1]);
     expect(primeMinutes * 60).toBeGreaterThan(waits);
     // The probe for the deferred update job (shyden-labs/playwright-devices#241 AC3) can run past the first ceiling:
-    // route 1's wait, then for Chrome and WebView each a page load and a wait after the tap.
+    // route 1's wait, route 3's wait for hygiene and its own wait, then for Chrome and WebView each a page load and a
+    // wait after the tap.
     const script = readFileSync('research/devices/ci/prime-android-emulator.zsh', 'utf8');
     const probeWait = Number(/^PROBE_WAIT_S=(\d+)$/m.exec(script)?.[1]);
+    const hygieneWait = Number(/^PROBE_HYGIENE_S=(\d+)$/m.exec(script)?.[1]);
     expect(probeWait).toBe(120);
-    expect(primeMinutes * 60).toBeGreaterThan(waits + 3 * probeWait + 2 * 15);
+    expect(hygieneWait).toBe(60);
+    expect(primeMinutes * 60).toBeGreaterThan(waits + 4 * probeWait + hygieneWait + 2 * 15);
     const stepMinutes = [...job.matchAll(/\n {8}timeout-minutes: (\d+)/g)].reduce((sum, match) => sum + Number(match[1]), 0);
     expect(Number(/\n {4}timeout-minutes: (\d+)/.exec(job)?.[1])).toBeGreaterThan(stepMinutes);
   });
