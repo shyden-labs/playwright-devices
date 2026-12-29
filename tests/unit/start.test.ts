@@ -22,6 +22,8 @@ interface Script {
    * Where a run left Safari, hiding its tab button: on its tab overview (a touch on the tab card closes it), on a
    * scrolled page (a tap on the small address brings the toolbar back), or on an overview a touch does not close.
    */
+  /** True: WebDriverAgent answers the tab button lookup with an error, not a miss. */
+  lookupRefused?: boolean;
   safariLeft?: 'overview' | 'scrolled' | 'stuck-overview' | 'stuck-scrolled' | 'no-position';
   /** Safari shows no tab button once the command has run. */
   tabButtonGoesAfterRun?: boolean;
@@ -141,12 +143,19 @@ function fakeSpawner(script: Script) {
         const { value } = body as { value: string };
         const found = (id: string) => Promise.resolve(`{"value":{"ELEMENT":"${id}"}}`);
         const missing = Promise.resolve('{"value":{"error":"no such element"}}');
+        if (script.lookupRefused === true && value === 'TabOverviewButton')
+          return Promise.resolve('{"value":{"error":"invalid selector","message":"The session is gone"}}');
         if (value === 'TabOverviewButton') {
           if (script.safariLeft !== undefined && !tabButtonBack) return missing;
           return script.tabButton === false || (commandRan && script.tabButtonGoesAfterRun === true) ? missing : found('tabs');
         }
         if (value === "name == 'TabOverviewButton'") return tabButtonBack ? found('tabs') : missing;
-        if (value === "identifier BEGINSWITH 'TabOverviewItemView'")
+        // The real iPhone Air's WebDriverAgent, 2026-12-30: a predicate on `identifier` is refused, never matched.
+        if (value.startsWith('identifier '))
+          return Promise.resolve(
+            '{"value":{"error":"unknown error","message":"The attribute \'identifier\' is unknown. Valid attribute names are: (UID, label, name, type, value)"}}',
+          );
+        if (value === "name BEGINSWITH 'TabOverviewItemView'")
           return ['overview', 'stuck-overview', 'no-position'].includes(script.safariLeft ?? '') ? found('card') : missing;
         if (value === 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"')
           return script.safariLeft === 'scrolled' || script.safariLeft === 'stuck-scrolled' ? found('address') : missing;
@@ -364,6 +373,14 @@ describe('start iphone', () => {
     expect([...fake.ceilings]).toEqual(CLOSE_TABS_WITH_ONE_OPEN.map((call) => [call, 20_000]));
   });
 
+  it("fails naming WebDriverAgent's error when it refuses a lookup, never calling it a missing tab button", async () => {
+    const fake = fakeSpawner({ lookupRefused: true });
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+    expect(fake.printed).toContain(
+      'playwright-devices: WebDriverAgent refused the lookup for TabOverviewButton (invalid selector: The session is gone)',
+    );
+  });
+
   it('fails naming it when Safari shows no tab button, and stops everything', async () => {
     const fake = fakeSpawner({ tabButton: false });
     expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
@@ -386,7 +403,7 @@ describe('start iphone', () => {
 
   describe('when a run left Safari with its tab button hidden (shyden-labs/playwright-devices#251)', () => {
     const LOOK_TAB_BUTTON = 'POST http://127.0.0.1:8100/session/s1/element {"using":"accessibility id","value":"TabOverviewButton"}';
-    const LOOK_CARD = `POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"identifier BEGINSWITH 'TabOverviewItemView'"}`;
+    const LOOK_CARD = `POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"name BEGINSWITH 'TabOverviewItemView'"}`;
     const LOOK_ADDRESS =
       'POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"name == \\"TabBarItemTitle\\" AND type == \\"XCUIElementTypeOther\\""}';
     const LOOK_BACK = `POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"name == 'TabOverviewButton'"}`;
