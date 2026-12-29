@@ -144,6 +144,8 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
   const started = clock.now();
   /** Every touch sent, with when and where: the pixel_tablet's Colour tap reached nothing on the page and nothing said where it went (run 45020752863). */
   const sent: string[] = [];
+  /** The page area last read, so a point can be checked against Chrome's bar above the keyboard without a new look. */
+  let lastArea: PageArea | undefined;
   const at = ({ x, y }: ScreenPoint) => `${Math.round(x)},${Math.round(y)}`;
   const record = (what: string) => sent.push(`${clock.now() - started} ms ${what}`);
 
@@ -203,8 +205,15 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
     /** A real touch on the page at a screen point, in the phone's pixels, made at once: `clearAt` comes first. */
     tapAt: touch,
 
-    /** What of Chrome's covers a screen point, if anything: a stub until it is written (shyden-labs/playwright-devices#240). */
-    coverAt: (): Promise<string | undefined> => Promise.resolve(undefined),
+    /**
+     * What of Chrome's covers a screen point, if anything, from the page area last read: its bar above the keyboard
+     * takes every touch from where it starts covering (pixel_tablet emulator, Chrome 159, round 52424709910: a tap at
+     * 770 under the bar from 720 never reached the page; shyden-labs/playwright-devices#240).
+     */
+    coverAt: (point: ScreenPoint): Promise<string | undefined> =>
+      Promise.resolve(
+        lastArea?.coveredFrom !== undefined && point.y >= lastArea.coveredFrom ? "Chrome's bar above the keyboard" : undefined,
+      ),
 
     /** One real finger dragged from `from` to `to`, in the phone's pixels. */
     async swipe(from: ScreenPoint, to: ScreenPoint): Promise<void> {
@@ -257,11 +266,12 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
 
     /** Where Chrome draws the page on the screen, read afresh: its toolbar moves as the page scrolls. */
     async pageArea(): Promise<PageArea> {
-      return waitFor(
+      lastArea = await waitFor(
         async () => pageAreaOf(await adb(VIEWS_COMMAND)),
         `Chrome's page area (${PAGE_AREA_ID}) was not on the screen within ${PAGE_AREA_CEILING_MS} ms`,
         PAGE_AREA_CEILING_MS,
       );
+      return lastArea;
     },
 
     /** Touches the first of `texts` the screen lists, waiting while a slow picker opens; answers the text touched. */
