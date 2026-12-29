@@ -392,6 +392,49 @@ describe('tapFirstShown', () => {
 });
 
 describe('close', () => {
+  // A test that timed out mid-tap reported, after its time-out, "WebDriverAgent refused POST .../appium/settings (404):
+  // Session does not exist" from the tap still in flight, 11 of 24 times (real iPhone Air, 2026-12-28,
+  // shyden-labs/playwright-devices#238).
+  const CLOSED = "the iPhone's WebDriverAgent session was closed as its test ended: POST /session/s1/appium/settings came after the close";
+
+  it('fails an input asked for after the close naming the close, and sends nothing', async () => {
+    const wda = fakeWda({ ...session, 'DELETE /session/s1': () => null, 'POST /session/s1/actions': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.close();
+
+    await expect(client.tapAt({ x: 10, y: 10 })).rejects.toThrow(new Error(CLOSED));
+    expect(wda.calls.map((c) => `${c.method} ${c.path}`).at(-1)).toBe('DELETE /session/s1');
+  });
+
+  it("names the close, not WebDriverAgent's refusal, when a call in flight is refused because the close went first", async () => {
+    // The test's teardown closing the session while the call waits for its answer.
+    const teardown: { client?: Awaited<ReturnType<typeof connectWda>> } = {};
+    const wda = fakeWda({
+      ...session,
+      'DELETE /session/s1': () => null,
+      'GET /session/s1/window/size': () => {
+        void teardown.client?.close();
+        return refusal('Session does not exist');
+      },
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+    teardown.client = client;
+
+    await expect(client.windowSize()).rejects.toThrow(
+      new Error("the iPhone's WebDriverAgent session was closed as its test ended: GET /session/s1/window/size was in flight at the close"),
+    );
+  });
+
+  it("still names WebDriverAgent's refusal when nothing closed the session", async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/actions': () => refusal('Session does not exist') });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.tapAt({ x: 10, y: 10 })).rejects.toThrow(
+      'WebDriverAgent refused POST /session/s1/actions (404): Session does not exist',
+    );
+  });
+
   it('deletes the session it created, and nothing else', async () => {
     const wda = fakeWda({ ...session, 'DELETE /session/s1': () => null });
     const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });

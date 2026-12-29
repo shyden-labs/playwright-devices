@@ -12,14 +12,15 @@ it('prints a started line before each test and each of its steps, in the order t
     ['node_modules/@playwright/test/cli.js', 'test', '--config', 'tests/fixtures/started-lines-run/playwright.config.ts'],
     { encoding: 'utf8', env: { ...process.env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
+  const report = `status ${String(run.status)}, signal ${String(run.signal)}, error ${String(run.error)}\n--- stdout ---\n${run.stdout}\n--- stderr ---\n${run.stderr}`;
+  expect(run.status, report).toBe(0);
   const started = run.stdout.split('\n').filter((line) => line.startsWith('started'));
-  expect(started).toEqual([
+  expect(started, report).toEqual([
     'started: started.spec.ts › a test with steps',
     'started step: started.spec.ts › a test with steps › the first step',
     'started step: started.spec.ts › a test with steps › the first step › a step inside it',
     'started step: started.spec.ts › a test with steps › the second step',
     'started: started.spec.ts › a test without steps',
   ]);
-  expect(run.stdout).toContain('2 passed');
-  expect(run.status).toBe(0);
+  expect(run.stdout, report).toContain('2 passed');
 }, 60_000);
