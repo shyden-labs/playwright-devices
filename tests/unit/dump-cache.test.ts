@@ -39,7 +39,9 @@ describe('dumpCacheRemover when adb loses the device (shyden-labs/playwright-dev
     return { adb, calls };
   }
 
-  it("fails at once naming adb's state and the device's last log lines", async () => {
+  // Only adb's and the memory killer's own lines: a real phone's full log can carry its owner's data, and the
+  // failure lands in a public CI log.
+  it("fails at once naming adb's state and the device's last adb and memory log lines", async () => {
     const { adb, calls } = losingAdb(
       () => Promise.resolve('offline\n'),
       () => Promise.resolve('12-29 09:00:01 I adbd: closing\n12-29 09:00:02 E adbd: lost usb\n'),
@@ -49,17 +51,23 @@ describe('dumpCacheRemover when adb loses the device (shyden-labs/playwright-dev
     await expect(failure).rejects.toThrow('adb shell rm -rf /data/local/tmp/dalvik-cache failed: adb: device offline');
     await expect(failure).rejects.toThrow("adb's state: offline");
     await expect(failure).rejects.toThrow('12-29 09:00:02 E adbd: lost usb');
-    expect(calls).toEqual(['shell rm -rf /data/local/tmp/dalvik-cache', 'get-state', 'logcat -d -t 30']);
+    expect(calls).toEqual([
+      'shell rm -rf /data/local/tmp/dalvik-cache',
+      'get-state',
+      'logcat -d -b main -b system -s adbd lmkd lowmemorykiller -t 30',
+    ]);
   });
 
   it('still names the first failure when adb can read neither the state nor the log', async () => {
     const { adb } = losingAdb(
       () => Promise.reject(new Error('adb get-state failed: error: device offline')),
-      () => Promise.reject(new Error('adb logcat -d -t 30 failed: error: device offline')),
+      () => Promise.reject(new Error('adb logcat -d -b main -b system -s adbd lmkd lowmemorykiller -t 30 failed: error: device offline')),
     );
     const failure = (await dumpCacheRemover(adb))();
     await expect(failure).rejects.toThrow('adb shell rm -rf /data/local/tmp/dalvik-cache failed: adb: device offline');
     await expect(failure).rejects.toThrow("adb's state: unreadable (adb get-state failed: error: device offline)");
-    await expect(failure).rejects.toThrow("the device's log: unreadable (adb logcat -d -t 30 failed: error: device offline)");
+    await expect(failure).rejects.toThrow(
+      "the device's log: unreadable (adb logcat -d -b main -b system -s adbd lmkd lowmemorykiller -t 30 failed: error: device offline)",
+    );
   });
 });
