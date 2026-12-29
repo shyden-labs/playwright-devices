@@ -160,6 +160,7 @@ export async function androidSession({ page, adb, baseURL, files, recordStaged }
       { name: 'touches sent', body: screen.touchesSent().join('\n') },
       { name: 'device log', body: await screen.deviceLog() },
       { name: 'memory killer log', body: await screen.memoryLog() },
+      { name: "Chrome's views (dumpsys activity top)", body: await screen.chromeViews() },
     ],
     close: () =>
       thenAlways(
