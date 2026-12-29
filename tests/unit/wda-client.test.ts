@@ -888,3 +888,31 @@ describe("WebDriverAgent's answers in their other shapes", () => {
     await expect(client.typeText('a')).rejects.toThrow('WebDriverAgent listed an element with no id: {}');
   });
 });
+
+describe('restartApp (shyden-labs/playwright-devices#252)', () => {
+  it('ends the app, then launches it again, naming its bundle id each time', async () => {
+    const wda = fakeWda({ ...session, 'POST /session/s1/wda/apps/terminate': () => true, 'POST /session/s1/wda/apps/launch': () => null });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await client.restartApp('com.apple.mobilesafari');
+
+    expect(wda.calls.slice(2)).toEqual([
+      { method: 'POST', path: '/session/s1/wda/apps/terminate', body: { bundleId: 'com.apple.mobilesafari' } },
+      { method: 'POST', path: '/session/s1/wda/apps/launch', body: { bundleId: 'com.apple.mobilesafari' } },
+    ]);
+  });
+
+  it('does not launch the app when WebDriverAgent refuses to end it, and names the refusal', async () => {
+    const wda = fakeWda({
+      ...session,
+      'POST /session/s1/wda/apps/terminate': () => refusal('app not running'),
+      'POST /session/s1/wda/apps/launch': () => null,
+    });
+    const client = await connectWda({ url: 'http://127.0.0.1:8100', fetchFn: wda.fetchFn, clock: fakeClock() });
+
+    await expect(client.restartApp('com.apple.mobilesafari')).rejects.toThrow(
+      'WebDriverAgent refused POST /session/s1/wda/apps/terminate (404): app not running',
+    );
+    expect(wda.calls.map((c) => c.path)).not.toContain('/session/s1/wda/apps/launch');
+  });
+});

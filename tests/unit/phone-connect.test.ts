@@ -42,6 +42,10 @@ function fakeEffects(calls: string[], over: Partial<ConnectEffects> = {}) {
   const context = { newPage: () => Promise.resolve(newPage), close: closes.context } as unknown as BrowserContext;
   const device = { serial: () => 'S', launchBrowser: () => Promise.resolve(context), close: closes.device };
   const effects: ConnectEffects = {
+    restartSafari: (wda, proxy) => {
+      calls.push(`restart safari ${wda} ${proxy}`);
+      return Promise.resolve();
+    },
     awaitLateAnswers: (url) => {
       calls.push(`late answers ${url}`);
       return Promise.resolve();
@@ -134,6 +138,7 @@ describe('connectPhone on the iPhone', () => {
 
     expect(calls).toEqual([
       'copy /project/files/brief.txt to U org.example.WebDriverAgentRunner.xctrunner',
+      'restart safari http://127.0.0.1:8100 http://127.0.0.1:9222',
       'late answers http://127.0.0.1:9222',
       'webkit http://127.0.0.1:9222',
       'tabs http://127.0.0.1:9222',
@@ -142,7 +147,7 @@ describe('connectPhone on the iPhone', () => {
     await connection.disconnect();
     expect(closes.safari).toHaveBeenCalledOnce();
     // Uninstalling the runner at the end of the run removes the document on a real iPhone.
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(6);
   });
 
   it('uses the addresses and the Files folder the environment names', async () => {
@@ -150,6 +155,7 @@ describe('connectPhone on the iPhone', () => {
     const { effects } = fakeEffects(calls);
     await connectPhone('iphone', { ...env, IWDP_URL: 'http://127.0.0.1:9300', WDA_URL: 'http://127.0.0.1:8101' }, BASE, files, effects);
     expect(calls.slice(1)).toEqual([
+      'restart safari http://127.0.0.1:8101 http://127.0.0.1:9300',
       'late answers http://127.0.0.1:9300',
       'webkit http://127.0.0.1:9300',
       'tabs http://127.0.0.1:9300',
@@ -240,6 +246,13 @@ describe('connectPhone refuses a run started for another device', () => {
 
 describe('connectPhone on Android over CDP', () => {
   const env = { PLAYWRIGHT_DEVICES_TARGET: 'android', ANDROID_SERIAL: 'S' };
+
+  it('never restarts Safari (shyden-labs/playwright-devices#252)', async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    await connectPhone('android-cdp', env, BASE, files, effects);
+    expect(calls.filter((call) => call.startsWith('restart'))).toEqual([]);
+  });
 
   it('starts Chrome cold on the default port, connects over CDP and opens a new page', async () => {
     const calls: string[] = [];
@@ -373,6 +386,13 @@ describe('connectPhone on Android over CDP', () => {
 
 describe("connectPhone on Android through Playwright's own support", () => {
   const env = { PLAYWRIGHT_DEVICES_TARGET: 'android', ANDROID_SERIAL: 'S' };
+
+  it('never restarts Safari (shyden-labs/playwright-devices#252)', async () => {
+    const calls: string[] = [];
+    const { effects } = fakeEffects(calls);
+    await connectPhone('android-playwright', env, BASE, files, effects);
+    expect(calls.filter((call) => call.startsWith('restart'))).toEqual([]);
+  });
 
   it('checks the debug app, launches Chrome on the listed device, and on disconnect closes it and stops Chrome', async () => {
     const calls: string[] = [];

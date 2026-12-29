@@ -28,6 +28,8 @@ export interface AndroidPhone {
 
 /** Everything the connection does outside this process. */
 export interface ConnectEffects {
+  /** Ends Safari and launches it again through WebDriverAgent at `wdaUrl`, then waits for the proxy at `proxyUrl` to list its tab (shyden-labs/playwright-devices#252). */
+  restartSafari(wdaUrl: string, proxyUrl: string): Promise<void>;
   /** Waits until Safari has answered everything an earlier connection asked (shyden-labs/playwright-devices#188). */
   awaitLateAnswers(url: string): Promise<void>;
   webkitOverCDP(url: string): Promise<Browser>;

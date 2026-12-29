@@ -281,6 +281,11 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
   }
 
   return {
+    /** Ends the app `bundleId` names, then launches it again (shyden-labs/playwright-devices#252). */
+    restartApp(bundleId: string): Promise<void> {
+      return Promise.reject(new Error(`restartApp(${bundleId}) is not written yet`));
+    },
+
     /** Deletes this client's WebDriverAgent session; call it in the test's `finally`. */
     async close(): Promise<void> {
       await call('DELETE', base);
