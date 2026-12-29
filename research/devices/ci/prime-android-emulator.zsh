@@ -45,6 +45,7 @@ version_of() {
 # this boot (shyden-labs/playwright-devices#241 AC2: on a fresh boot neither updated in 1500 s).
 save_play_log() {
   kill $play_log_pid 2>/dev/null
+  kill $installs_log_pid 2>/dev/null
   adb -s $serial logcat -d -s Finsky Finsky-background GmsCore PackageInstaller >$evidence/android-emulator-prime-logcat.txt
 }
 
@@ -82,6 +83,10 @@ not_updated() {
 play_log=$evidence/android-emulator-prime-finsky.txt
 adb -s $serial logcat -s Finsky >$play_log &
 play_log_pid=$!
+# Android's own install log from the start: Play's log names no WebView install, in round 52430138301 where it never
+# came nor in round 52343772156 where it did (shyden-labs/playwright-devices#241 AC3).
+adb -s $serial logcat -s PackageManager PackageInstaller >$evidence/android-emulator-prime-installs.txt &
+installs_log_pid=$!
 trap save_play_log EXIT
 before=$(zsh $repo/research/devices/ci/wait-for-play-updates.zsh --list $serial)
 start=$SECONDS
