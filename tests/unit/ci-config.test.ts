@@ -98,10 +98,11 @@ describe('playwright.config.ts', () => {
     expect(config).toContain('projects: desktopProjects()');
   });
 
-  it('stops the whole suite at 15 minutes, inside browsers.yml limit, so its reports are kept', async () => {
-    // repo-template v0.6.0 (shyden-labs/repo-template#500): the real-browser step's limit is 17 minutes.
-    const { default: config } = await import('../../playwright.config.ts');
-    expect(config.globalTimeout).toBe(15 * 60 * 1000);
+  it('stops the whole suite at 15 minutes, inside browsers.yml limit, so its reports are kept', () => {
+    // repo-template v0.6.0 (shyden-labs/repo-template#500): the real-browser step's limit is 17 minutes. Read as
+    // text: importing the config loads Playwright, which passed a unit test's second on a busy machine
+    // (shyden-labs/playwright-devices#261).
+    expect(read('playwright.config.ts')).toMatch(/^ {2}globalTimeout: 15 \* 60 \* 1000,$/m);
   });
 });
 
