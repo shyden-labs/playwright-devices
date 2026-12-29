@@ -24,3 +24,42 @@ describe('dumpCacheRemover (shyden-labs/playwright-devices#73)', () => {
     expect(calls).toEqual(['shell rm -rf /data/local/tmp/dalvik-cache']);
   });
 });
+
+describe('dumpCacheRemover when adb loses the device (shyden-labs/playwright-devices#250)', () => {
+  // Measured, devices-sim round 52424709910, pixel_9 emulator: the clean-up failed with only
+  // `adb shell rm -rf /data/local/tmp/dalvik-cache failed: adb: device offline`, so nothing said what adb saw.
+  function losingAdb(state: () => Promise<string>, log: () => Promise<string>) {
+    const calls: string[] = [];
+    const adb = (args: string[]) => {
+      calls.push(args.join(' '));
+      if (args[0] === 'get-state') return state();
+      if (args[0] === 'logcat') return log();
+      return Promise.reject(new Error(`adb ${args.join(' ')} failed: adb: device offline`));
+    };
+    return { adb, calls };
+  }
+
+  it("fails at once naming adb's state and the device's last log lines", async () => {
+    const { adb, calls } = losingAdb(
+      () => Promise.resolve('offline\n'),
+      () => Promise.resolve('12-29 09:00:01 I adbd: closing\n12-29 09:00:02 E adbd: lost usb\n'),
+    );
+    const remove = await dumpCacheRemover(adb);
+    const failure = remove();
+    await expect(failure).rejects.toThrow('adb shell rm -rf /data/local/tmp/dalvik-cache failed: adb: device offline');
+    await expect(failure).rejects.toThrow("adb's state: offline");
+    await expect(failure).rejects.toThrow('12-29 09:00:02 E adbd: lost usb');
+    expect(calls).toEqual(['shell rm -rf /data/local/tmp/dalvik-cache', 'get-state', 'logcat -d -t 30']);
+  });
+
+  it('still names the first failure when adb can read neither the state nor the log', async () => {
+    const { adb } = losingAdb(
+      () => Promise.reject(new Error('adb get-state failed: error: device offline')),
+      () => Promise.reject(new Error('adb logcat -d -t 30 failed: error: device offline')),
+    );
+    const failure = (await dumpCacheRemover(adb))();
+    await expect(failure).rejects.toThrow('adb shell rm -rf /data/local/tmp/dalvik-cache failed: adb: device offline');
+    await expect(failure).rejects.toThrow("adb's state: unreadable (adb get-state failed: error: device offline)");
+    await expect(failure).rejects.toThrow("the device's log: unreadable (adb logcat -d -t 30 failed: error: device offline)");
+  });
+});
