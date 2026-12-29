@@ -458,6 +458,13 @@ describe('real input on Android', () => {
     expect(device.calls).toEqual(['logcat -d -b main -b system -s lmkd lowmemorykiller ActivityManager -t 2000']);
   });
 
+  it("chromeViews reads Chrome's own view listing once, without waiting, for a failure's evidence", async () => {
+    // pixel_9 emulator, round 52424709910: uiautomator's dump and Chrome's listing may place its message apart.
+    const device = fakeAdb([[]]);
+    await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).chromeViews();
+    expect(device.calls).toEqual(['shell dumpsys activity top']);
+  });
+
   it("deviceLog reads the phone's crash and event logs once, without waiting, to show why an app left the screen", async () => {
     const device = fakeAdb([[]]);
     await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).deviceLog();

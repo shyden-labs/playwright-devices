@@ -229,6 +229,7 @@ function fakeAdb(shown: string[] = []) {
     }
     if (call === 'shell wm size') return Promise.resolve('Physical size: 1080x2400\n');
     if (call.startsWith('logcat -d')) return Promise.resolve('am_crash: com.android.chrome\n');
+    if (call === 'shell dumpsys activity top') return Promise.resolve('  View Hierarchy:\n');
     if (call === 'exec-out screencap -p | base64') return Promise.resolve(Buffer.from('android screen').toString('base64'));
     return Promise.resolve('');
   };
@@ -381,6 +382,8 @@ describe('androidSession', () => {
       { name: 'touches sent', body: expect.stringMatching(/^\d+ ms tap at 50,50$/) as unknown },
       { name: 'device log', body: 'am_crash: com.android.chrome\n' },
       { name: 'memory killer log', body: 'am_crash: com.android.chrome\n' },
+      // Chrome's own views beside uiautomator's dump: the two placed its message 168 px apart (shyden-labs/playwright-devices#249).
+      { name: "Chrome's views (dumpsys activity top)", body: '  View Hierarchy:\n' },
     ]);
   });
 

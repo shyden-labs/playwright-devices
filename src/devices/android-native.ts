@@ -238,6 +238,9 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
      */
     memoryLog: () => adb(['logcat', '-d', '-b', 'main', '-b', 'system', '-s', 'lmkd', 'lowmemorykiller', 'ActivityManager', '-t', '2000']),
 
+    /** Stub for the red tests of shyden-labs/playwright-devices#249; replaced by the real read. */
+    chromeViews: () => Promise.resolve(''),
+
     /** Types `text` into the focused field through Android's input service. */
     async typeText(text: string): Promise<void> {
       record(`type ${JSON.stringify(text)}`);
