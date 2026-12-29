@@ -42,8 +42,32 @@ export const DUMP_CACHE = '/data/local/tmp/dalvik-cache';
  */
 export function dumpCacheRemover(adb: Adb): Promise<() => Promise<void>> {
   return Promise.resolve(async () => {
-    await adb(['shell', 'rm', '-rf', DUMP_CACHE]);
+    try {
+      await adb(['shell', 'rm', '-rf', DUMP_CACHE]);
+    } catch (error) {
+      // The adb runner rejects with an Error naming the call and adb's own words (phone-effects.ts run).
+      throw new Error(await withDeviceState(adb, error as Error), { cause: error });
+    }
   });
+}
+
+/** How many of the device's last log lines a lost device's failure carries. */
+const LOG_TAIL_LINES = 30;
+
+/**
+ * Answers a failed adb call's message with what adb says of the device and the device's last log lines, so a device
+ * lost at clean-up fails naming why (devices-sim round 52424709910: `adb: device offline` and nothing else,
+ * shyden-labs/playwright-devices#250).
+ */
+async function withDeviceState(adb: Adb, error: Error): Promise<string> {
+  const read = (args: string[]) =>
+    adb(args).then(
+      (out) => out.trim(),
+      (failure: unknown) => `unreadable (${(failure as Error).message})`,
+    );
+  const state = await read(['get-state']);
+  const log = await read(['logcat', '-d', '-t', String(LOG_TAIL_LINES)]);
+  return `${error.message}\nadb's state: ${state}\nthe device's log: ${log}`;
 }
 
 /** Chrome's page area, under its toolbar (measured on the OnePlus CPH2653, Chrome 157, 2026-11-20). */
