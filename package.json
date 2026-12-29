@@ -20,6 +20,10 @@
       "types": "./dist/src/one-suite/assertion-counter.d.ts",
       "default": "./dist/src/one-suite/assertion-counter.js"
     },
+    "./started-lines": {
+      "types": "./dist/src/one-suite/started-lines.d.ts",
+      "default": "./dist/src/one-suite/started-lines.js"
+    },
     "./desktop": {
       "types": "./dist/src/desktop/browsers.d.ts",
       "default": "./dist/src/desktop/browsers.js"
@@ -60,18 +64,18 @@
     "@playwright/test": "^1.65.1"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
     "@playwright/test": "1.66.1",
+    "@shyden-labs/eslint-config": "0.6.0",
     "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.17.0",
     "husky": "9.1.7",
-    "lint-staged": "17.7.0",
+    "lint-staged": "17.7.1",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.76.0",
     "vitest": "5.1.2"
   },
+  "prettier": "@shyden-labs/eslint-config/prettier",
   "allowScripts": {
     "fsevents": false
   },

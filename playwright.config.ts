@@ -9,8 +9,12 @@ export default defineConfig({
   testMatch: ['e2e/desktop/**/*.spec.ts', 'research/devices/journey.spec.ts'],
   forbidOnly: true,
   retries: 0,
+  // The whole suite stops itself inside browsers.yml's 17-minute step limit, so its reports are kept
+  // (repo-template v0.6.0, shyden-labs/repo-template#500).
+  globalTimeout: 15 * 60 * 1000,
   reporter: [
     ['list'],
+    ['./src/one-suite/started-lines.ts'],
     ['json', { outputFile: 'test-results/desktop-report.json' }],
     ['./src/one-suite/assertion-counter.ts', { outputFile: 'test-results/desktop-assertions.json', unnamedTarget: 'desktop' }],
   ],

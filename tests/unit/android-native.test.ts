@@ -144,12 +144,14 @@ const launcherOnTop = () => LAUNCHER.replace('mHasWindowFocus=false', 'mHasWindo
 function chromeScreen({
   holder,
   bar,
+  barContents = '0,21-1080,189',
   barShown = true,
   focused = true,
   message,
 }: {
   holder?: string;
   bar?: string;
+  barContents?: string;
   barShown?: boolean;
   focused?: boolean;
   message?: string;
@@ -172,7 +174,7 @@ function chromeScreen({
   if (bar !== undefined) {
     lines.push(
       `          org.chromium.KeyboardAccessoryView{90436de ${barShown ? 'V' : 'G'}FE...... ......ID ${bar} #7f01073e app:id/keyboard_accessory alpha=1.0 viewInfo = }`,
-      '            android.widget.LinearLayout{5051254 V.E...... ......ID 0,21-1080,189 #7f010052 app:id/accessory_bar_contents alpha=1.0 viewInfo = }',
+      `            android.widget.LinearLayout{5051254 V.E...... ......ID ${barContents} #7f010052 app:id/accessory_bar_contents alpha=1.0 viewInfo = }`,
     );
   }
   if (message !== undefined) {
@@ -276,6 +278,22 @@ describe('real input on Android', () => {
       expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top', 'shell input tap 422 1160']);
     });
 
+    it("with the keyboard up, a drag waits while it sits on the top of Chrome's bar, on a tablet as on the phone (shyden-labs/playwright-devices#249)", async () => {
+      // pixel_tablet emulator, devices-sim round 52577678253: listed at 651, drawn at 587 to 720 (screenshot and
+      // uiautomator), its bottom at the top of the bar's view; the bar's contents are 128 px tall there, not the 64 it moved.
+      const overKeyboard = chromeScreen({
+        holder: '0,0-2560,816',
+        bar: '0,600-2560,744',
+        barContents: '0,16-2560,144',
+        message: '800,531-1760,664',
+      });
+      const device = fakeScreens([overKeyboard, CLEAR]);
+
+      await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).swipe({ x: 1280, y: 662 }, { x: 1280, y: 382 });
+
+      expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top', 'shell input swipe 1280 662 1280 382 400']);
+    });
+
     it('a tap beside it does not wait', async () => {
       const device = fakeScreens([COVERED]);
       const clock = fakeClock();
@@ -356,11 +374,15 @@ describe('real input on Android', () => {
     expect(device.calls).toEqual([]);
   });
 
-  it('typeText refuses what adb input cannot type, sending nothing', async () => {
+  it('typeText refuses what adb input cannot type, sending nothing and naming where, never the text (shyden-labs/playwright-devices#262)', async () => {
     const device = fakeAdb([[]]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-    await expect(screen.typeText('café')).rejects.toThrow('adb input text types printable ASCII only; cannot type "café"');
-    await expect(screen.typeText('100%sure')).rejects.toThrow('adb input text reads %s as a space; cannot type "100%sure"');
+    const notAscii = screen.typeText('pässword');
+    await expect(notAscii).rejects.toThrow('adb input text types printable ASCII only; character 2 of 8 is not, so nothing was typed');
+    await expect(notAscii).rejects.not.toThrow('pässword');
+    const percentS = screen.typeText('hunter%s2');
+    await expect(percentS).rejects.toThrow('adb input text reads %s as a space; characters 7 and 8 of 9 are %s, so nothing was typed');
+    await expect(percentS).rejects.not.toThrow('hunter');
     expect(device.calls).toEqual([]);
   });
 });
