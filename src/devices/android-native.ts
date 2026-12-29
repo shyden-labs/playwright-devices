@@ -134,13 +134,17 @@ const MESSAGE_ID = 'snackbar';
 const MESSAGE_CEILING_MS = 15_000;
 
 /**
- * Where the message shows. With the keyboard up Chrome slides it above its bar, which the listing does not say: it
- * put the message at 1325 when uiautomator's dump had it at 1157, the bar's 168 px higher.
+ * Where the message shows. With the keyboard up Chrome slides it to sit on the top of its bar's view, which the
+ * listing does not say: the OnePlus CPH2653 listed it at 1325 and drew it at 1157 to 1314, its bar's view starting at
+ * 1314 (shyden-labs/playwright-devices#161); the pixel_tablet emulator listed it at 651 and drew it at 587 to 720, its
+ * bar's view starting at 720 (round 52577678253, shyden-labs/playwright-devices#249).
  */
 function messageOf(listing: string): ScreenRect | undefined {
-  const views = chromeViews(listing, [MESSAGE_ID, KEYBOARD_BAR_ID]);
+  const views = chromeViews(listing, [MESSAGE_ID, KEYBOARD_VIEW_ID]);
   const message = views.get(MESSAGE_ID);
-  return message === undefined ? undefined : { ...message, y: message.y - (views.get(KEYBOARD_BAR_ID)?.height ?? 0) };
+  if (message === undefined) return undefined;
+  const bar = views.get(KEYBOARD_VIEW_ID);
+  return bar === undefined ? message : { ...message, y: bar.y - message.height };
 }
 
 const contains = ({ x, y, width, height }: ScreenRect, point: ScreenPoint): boolean =>

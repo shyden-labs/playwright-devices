@@ -152,8 +152,8 @@ const launcherOnTop = () => LAUNCHER.replace('mHasWindowFocus=false', 'mHasWindo
 function chromeScreen({
   holder,
   bar,
+  barContents = '0,21-1080,189',
   barShown = true,
-  barInset = 21,
   focused = true,
   message,
   toolbar,
@@ -162,9 +162,8 @@ function chromeScreen({
   toolbar?: string;
   holder?: string;
   bar?: string;
+  barContents?: string;
   barShown?: boolean;
-  /** How far below its view's top the bar's contents start. */
-  barInset?: number;
   focused?: boolean;
   message?: string;
 }) {
@@ -191,7 +190,7 @@ function chromeScreen({
   if (bar !== undefined) {
     lines.push(
       `          org.chromium.KeyboardAccessoryView{90436de ${barShown ? 'V' : 'G'}FE...... ......ID ${bar} #7f01073e app:id/keyboard_accessory alpha=1.0 viewInfo = }`,
-      `            android.widget.LinearLayout{5051254 V.E...... ......ID 0,${barInset}-1080,189 #7f010052 app:id/accessory_bar_contents alpha=1.0 viewInfo = }`,
+      `            android.widget.LinearLayout{5051254 V.E...... ......ID ${barContents} #7f010052 app:id/accessory_bar_contents alpha=1.0 viewInfo = }`,
     );
   }
   if (message !== undefined) {
@@ -310,7 +309,7 @@ describe('real input on Android', () => {
   });
 
   it("pageArea says nothing covers the page above the bar when the bar's view starts where its contents do", async () => {
-    const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', barInset: 0 })]);
+    const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', barContents: '0,0-1080,189' })]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
     expect(await screen.pageArea()).toEqual({
       x: 0,
@@ -385,6 +384,22 @@ describe('real input on Android', () => {
       await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).clearAt({ x: 422, y: 1160 });
 
       expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top']);
+    });
+
+    it("with the keyboard up, a drag waits while it sits on the top of Chrome's bar, on a tablet as on the phone (shyden-labs/playwright-devices#249)", async () => {
+      // pixel_tablet emulator, devices-sim round 52577678253: listed at 651, drawn at 587 to 720 (screenshot and
+      // uiautomator), its bottom at the top of the bar's view; the bar's contents are 128 px tall there, not the 64 it moved.
+      const overKeyboard = chromeScreen({
+        holder: '0,0-2560,816',
+        bar: '0,600-2560,744',
+        barContents: '0,16-2560,144',
+        message: '800,531-1760,664',
+      });
+      const device = fakeScreens([overKeyboard, CLEAR]);
+
+      await connectAndroidScreen({ adb: device.adb, clock: fakeClock() }).swipe({ x: 1280, y: 662 }, { x: 1280, y: 382 });
+
+      expect(device.calls).toEqual(['shell dumpsys activity top', 'shell dumpsys activity top', 'shell input swipe 1280 662 1280 382 400']);
     });
 
     it('a point beside it does not wait', async () => {
