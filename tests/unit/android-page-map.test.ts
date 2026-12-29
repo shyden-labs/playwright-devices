@@ -114,14 +114,17 @@ describe('androidPagePoint', () => {
     expect(point.y).toBeCloseTo(240 + 120 * 2, 6);
   });
 
-  it('leaves the toolbar out of the aim with no keyboard bar, as it hides when the page scrolls', () => {
-    // The toolbar's listed box need not follow it as it slides away, so only the bar case uses it.
+  it("starts the page under Chrome's toolbar whenever the toolbar is listed, with no keyboard bar too (shyden-labs/playwright-devices#240)", () => {
+    // pixel_9 emulator, Chrome 159, round 52405167678: the toolbar came back (listed 142 to 292) and the viewport
+    // shrank to 789.33 CSS px, so counting up from the area's bottom put the page's top at 352; the touch the page saw
+    // (sent to 907, seen at 235.43) put it at 289. "Open a second tab" (202 to 220.7) took the touch 24 px low, on a
+    // label. While the toolbar hides it is not listed at all (the same run's earlier aims).
     const point = androidPagePoint(
-      { x: 0, y: 0, width: 0, height: 0 },
-      { ...VIEWPORT, height: 815.43 },
-      { ...AREA, toolbar: { x: 0, y: 160, width: 1440, height: 200 } },
+      { x: 16, y: 202.06548, width: 132.94643, height: 18.66667 },
+      { devicePixelRatio: 2.625, offsetLeft: 0, offsetTop: 0, scale: 1, height: 789.33331 },
+      { x: 0, y: 142, width: 1080, height: 2282, toolbar: { x: 0, y: 142, width: 1080, height: 150 } },
     );
-    expect(point.y).toBeCloseTo(3014 - 815.43 * 3.5, 6);
+    expect(point.y).toBeCloseTo(292 + (202.06548 + 18.66667 / 2) * 2.625, 6);
   });
 });
 
