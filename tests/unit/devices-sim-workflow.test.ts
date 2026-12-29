@@ -252,7 +252,7 @@ describe('devices-sim.yml saved emulator', () => {
     const restore = steps[restoreAt] ?? '';
     expect(pathsOf(restore)).toEqual(['~/.android/avd/*', '~/.android/adb*']);
     expect(restore).toContain(`key: ${KEY}\${{ github.run_id }}-\${{ github.run_attempt }}`);
-    expect(restore).toMatch(new RegExp(`restore-keys: \\|?\\s*${KEY.replace(/[$.{}*]/g, '\\$&')}\\n`));
+    expect(restore).toMatch(new RegExp(`restore-keys: \\|?\\s*${KEY.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\n`));
   });
 
   it('boots it first with snapshots kept, waiting for Play Store and Play services to update', () => {
