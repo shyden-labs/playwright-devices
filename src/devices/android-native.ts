@@ -110,10 +110,24 @@ const LETTER = /^[a-zA-Z]$/;
 /** Printable ASCII: all `adb shell input text` can type. */
 const TYPABLE = /^[\x20-\x7e]*$/;
 
-/** `text` for `adb shell input text`: spaces as %s, then quoted for the phone's shell. */
+/**
+ * `text` for `adb shell input text`: spaces as %s, then quoted for the phone's shell. A refusal names where the text
+ * cannot be typed, never the text: a test may type a password (shyden-labs/playwright-devices#262).
+ */
 function inputTextArgument(text: string): string {
-  if (!TYPABLE.test(text)) throw new Error(`adb input text types printable ASCII only; cannot type "${text}"`);
-  if (text.includes('%s')) throw new Error(`adb input text reads %s as a space; cannot type "${text}"`);
+  const characters = Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment);
+  const untypable = characters.findIndex((character) => !TYPABLE.test(character));
+  if (untypable !== -1) {
+    throw new Error(
+      `adb input text types printable ASCII only; character ${untypable + 1} of ${characters.length} is not, so nothing was typed`,
+    );
+  }
+  const percentS = text.indexOf('%s');
+  if (percentS !== -1) {
+    throw new Error(
+      `adb input text reads %s as a space; characters ${percentS + 1} and ${percentS + 2} of ${characters.length} are %s, so nothing was typed`,
+    );
+  }
   const quoteEscape = String.raw`'\''`;
   const escaped = text.replaceAll(' ', '%s').replaceAll("'", quoteEscape);
   return `'${escaped}'`;
