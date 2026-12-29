@@ -161,3 +161,80 @@ describe("prime-android-emulator.zsh runs Play Store's scheduled jobs before it 
     expect(body).toContain('if (( SECONDS - jobs_run >= PLAY_JOBS_EVERY_S )); then\n    run_play_jobs\n    jobs_run=$SECONDS\n  fi');
   });
 });
+
+/**
+ * shyden-labs/playwright-devices#241 AC3 (issuecomment-8189011004, Shyden's ruling "Free fresh prime"): in round
+ * 52430138301 the restarted Play Store never ran its update batch again and set its auto-update job `1-1337` 4.0 h out
+ * ("SCH: Scheduling phonesky job Id: 1-1337 ... L: 14399997"), and forced job runs did not get past Play's own due
+ * check. Two free routes are unmeasured: (1) move the emulator's clock past the deferral, then run the jobs; (2) open
+ * Play's page for the app behind and press Update. The prime measures both, once, only in that failing case, and keeps
+ * what each did.
+ */
+describe('prime-android-emulator.zsh probes the two free routes when Play defers its update job', () => {
+  const announced = script.indexOf('while behind=$(behind_announced $ANNOUNCED_WAITED_ON); [[ -n $behind ]]; do');
+  const body = script.slice(announced, script.indexOf('\ndone\n', announced));
+  const probe = script.slice(script.indexOf('probe_deferral() {'), script.indexOf('\n}\n', script.indexOf('probe_deferral() {')));
+
+  it("reads the delay of Play's latest scheduling of job 1-1337 from Play Store's log", () => {
+    expect(script).toContain("sed -n -E 's/.*SCH: Scheduling phonesky job Id: 1-1337.* L: ([0-9]+).*/\\1/p' $play_log | tail -1");
+  });
+
+  it("calls Play's install queue idle when its latest IQ::HLD line is in no active state", () => {
+    expect(script).toMatch(
+      /install_queue_idle\(\) \{\s+! grep 'IQ::HLD' \$play_log \| tail -1 \| grep -qE 'DOWNLOAD_PENDING\|DOWNLOADING\|INSTALLING'/,
+    );
+  });
+
+  it('probes once, inside the wait, only while Chrome or WebView is behind, the queue is idle and the job is an hour or more out', () => {
+    expect(script).toContain('PROBE_DEFERRAL_MS=3600000');
+    expect(script.indexOf('probed=false')).toBeLessThan(announced);
+    expect(body).toContain(
+      'if [[ $probed == false && $behind == *(com.android.chrome|com.google.android.webview)* ]] && install_queue_idle &&\n' +
+        '    (( ${$(auto_update_delay_ms):-0} >= PROBE_DEFERRAL_MS )); then\n    probe_deferral\n    probed=true\n  fi',
+    );
+  });
+
+  it('keeps what it measured in its own evidence file, starting with the case it saw', () => {
+    expect(probe).toContain('local out=$evidence/android-emulator-prime-probe.txt');
+    expect(probe).toContain(
+      'print "deferral: ${behind//$\'\\n\'/; }; job 1-1337 delay $(auto_update_delay_ms) ms (+$(( SECONDS - start )) s)" >$out',
+    );
+  });
+
+  it("route 1: sets the emulator's clock past the deferral, keeping the command's answer and exit code, then runs Play's jobs", () => {
+    expect(probe).toContain(
+      'answer=$(adb -s $serial shell cmd alarm set-time $(( $(adb -s $serial shell date +%s) * 1000 + $(auto_update_delay_ms) + 60000 )) 2>&1)',
+    );
+    expect(probe).toContain('print "route 1 set-time: exit $? ${answer}; clock now $(adb -s $serial shell date)" >>$out');
+    expect(probe.indexOf('run_play_jobs')).toBeGreaterThan(probe.indexOf('set-time'));
+  });
+
+  it('route 1: counts the "Job 1-1337 starting" lines Play logs after the probe began, and each package version after', () => {
+    expect(probe).toContain('lines=$(wc -l <$play_log)');
+    expect(probe).toContain(
+      'print "route 1 after ${PROBE_WAIT_S} s: $(tail -n +$(( lines + 1 )) $play_log | grep -c \'Job 1-1337 starting\') x Job 1-1337 starting; $(probe_versions)" >>$out',
+    );
+  });
+
+  it("route 2: opens Play's page of each of Chrome and WebView still behind, and keeps the screen Play showed", () => {
+    expect(probe).toContain('adb -s $serial shell am start -a android.intent.action.VIEW -d "market://details?id=$package"');
+    expect(probe).toContain('adb -s $serial shell uiautomator dump /sdcard/prime-probe.xml');
+    expect(probe).toContain('adb -s $serial pull /sdcard/prime-probe.xml $evidence/android-emulator-prime-probe-$package.xml');
+  });
+
+  it('route 2: presses Update with a real tap at its centre when Play offers it, and says when it does not', () => {
+    expect(probe).toContain('adb -s $serial shell input tap $x $y');
+    expect(probe).toContain('print "route 2 $package: no Update offered" >>$out');
+    expect(probe).toContain('print "route 2 $package after ${PROBE_WAIT_S} s: $(probe_versions)" >>$out');
+  });
+
+  it('removes what it put on the emulator and leaves Play for the home screen', () => {
+    expect(probe).toContain('adb -s $serial shell rm -f /sdcard/prime-probe.xml');
+    expect(probe).toContain('adb -s $serial shell input keyevent KEYCODE_HOME');
+  });
+
+  it('says in the log when the deferral did not show, so a round without it is told apart', () => {
+    const after = script.slice(script.indexOf('\ndone\n', announced));
+    expect(after).toContain('[[ $probed == true ]] || print "probe: the deferral did not show" >>$log');
+  });
+});
