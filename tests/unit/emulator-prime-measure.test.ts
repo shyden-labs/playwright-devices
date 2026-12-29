@@ -34,6 +34,20 @@ describe('prime-android-emulator.zsh measures what Play does on the boot it prim
       'adb -s $serial logcat -d -s Finsky Finsky-background GmsCore PackageInstaller >$evidence/android-emulator-prime-logcat.txt',
     );
   });
+
+  /**
+   * Round 52430138301: Play's log names no WebView install, in a round where WebView never came and in round
+   * 52343772156, where it did. Android logs each install under its own tags, so the prime keeps those from the start.
+   */
+  it("records Android's own install log from the start, and stops it when the script ends", () => {
+    const capture = script.indexOf(
+      'adb -s $serial logcat -s PackageManager PackageInstaller >$evidence/android-emulator-prime-installs.txt &',
+    );
+    expect(capture).toBeGreaterThanOrEqual(0);
+    expect(capture).toBeLessThan(loop);
+    expect(script.slice(capture)).toMatch(/^[^\n]*\n\s*installs_log_pid=\$!/);
+    expect(script).toMatch(/save_play_log\(\) \{[^}]*kill \$installs_log_pid 2>\/dev\/null/);
+  });
 });
 
 /**
