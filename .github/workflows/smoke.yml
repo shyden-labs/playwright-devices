@@ -14,7 +14,7 @@ jobs:
   smoke:
     permissions:
       contents: read
-    uses: shyden-labs/repo-template/.github/workflows/smoke-library.yml@cd050cce1f3906d9792c67333297e4f148b51768 # v0.5.2
+    uses: shyden-labs/repo-template/.github/workflows/smoke-library.yml@8665e77c45a3bfc2f1b252b4ee02211a27b6b36e # v0.6.0
     with:
       package: '@shyden-labs/playwright-devices'
       version: ${{ inputs.version }}
