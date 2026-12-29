@@ -45,7 +45,7 @@ const CLOSE_ALL = "(label BEGINSWITH 'Close All' OR label == 'Close Both Tabs') 
 /** What the menu offers in its place with one tab, closing it unasked (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158). */
 const CLOSE_ONE = "label == 'Close This Tab' AND type == 'XCUIElementTypeButton'";
 // A tab card on Safari's tab overview: a touch on it leaves the overview (shyden-labs/playwright-devices#251).
-const TAB_CARD = "identifier BEGINSWITH 'TabOverviewItemView'";
+const TAB_CARD = "name BEGINSWITH 'TabOverviewItemView'";
 // The small address a scrolled page shows in place of the toolbar: a tap on it brings the toolbar back.
 const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
 const TAB_BUTTON_BACK = "name == 'TabOverviewButton'";
@@ -140,10 +140,18 @@ function session(options: StartOptions, spawner: Spawner) {
     return look();
   }
 
-  /** The element a WebDriverAgent lookup found, or undefined when it found none. */
+  /**
+   * The element a WebDriverAgent lookup found, or undefined when it found none. Any other error fails naming it: a
+   * refused predicate read as a miss hid the tab card from every start (shyden-labs/playwright-devices#267).
+   */
   async function element(session: string, using: string, value: string): Promise<string | undefined> {
     const answer = await spawner.request('POST', `${session}/element`, { using, value }, SAFARI_CEILING_MS);
-    return answer === null ? undefined : (JSON.parse(answer) as { value?: { ELEMENT?: string } }).value?.ELEMENT;
+    if (answer === null) return undefined;
+    const found = (JSON.parse(answer) as { value?: { ELEMENT?: string; error?: string; message: string } }).value;
+    if (found?.error !== undefined && found.error !== 'no such element') {
+      throw new NotStarted(`WebDriverAgent refused the lookup for ${value} (${found.error}: ${found.message})`);
+    }
+    return found?.ELEMENT;
   }
 
   /** Looks for an element every second until it shows, failing at the ceiling with `failure`. */
