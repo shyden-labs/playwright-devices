@@ -374,11 +374,15 @@ describe('real input on Android', () => {
     expect(device.calls).toEqual([]);
   });
 
-  it('typeText refuses what adb input cannot type, sending nothing', async () => {
+  it('typeText refuses what adb input cannot type, sending nothing and naming where, never the text (shyden-labs/playwright-devices#262)', async () => {
     const device = fakeAdb([[]]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-    await expect(screen.typeText('café')).rejects.toThrow('adb input text types printable ASCII only; cannot type "café"');
-    await expect(screen.typeText('100%sure')).rejects.toThrow('adb input text reads %s as a space; cannot type "100%sure"');
+    const notAscii = screen.typeText('pässword');
+    await expect(notAscii).rejects.toThrow('adb input text types printable ASCII only; character 2 of 8 is not, so nothing was typed');
+    await expect(notAscii).rejects.not.toThrow('pässword');
+    const percentS = screen.typeText('hunter%s2');
+    await expect(percentS).rejects.toThrow('adb input text reads %s as a space; characters 7 and 8 of 9 are %s, so nothing was typed');
+    await expect(percentS).rejects.not.toThrow('hunter');
     expect(device.calls).toEqual([]);
   });
 });
