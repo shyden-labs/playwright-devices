@@ -203,6 +203,9 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
     /** A real touch on the page at a screen point, in the phone's pixels, made at once: `clearAt` comes first. */
     tapAt: touch,
 
+    /** What of Chrome's covers a screen point, if anything: a stub until it is written (shyden-labs/playwright-devices#240). */
+    coverAt: (): Promise<string | undefined> => Promise.resolve(undefined),
+
     /** One real finger dragged from `from` to `to`, in the phone's pixels. */
     async swipe(from: ScreenPoint, to: ScreenPoint): Promise<void> {
       record(`drag from ${at(from)} to ${at(to)}`);

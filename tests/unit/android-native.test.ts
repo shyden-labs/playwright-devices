@@ -238,6 +238,41 @@ describe('real input on Android', () => {
     });
   });
 
+  describe("coverAt names Chrome's bar above the keyboard over the points it covers (shyden-labs/playwright-devices#240)", () => {
+    // pixel_tablet emulator, Chrome 159, round 52424709910: the page's Email field lay at 727 to 813 with the bar
+    // covering from 720, and the tap sent to 770 never reached the page.
+    async function screenWithBar() {
+      const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383' })]);
+      const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+      await screen.pageArea();
+      return screen;
+    }
+
+    it('from where it starts covering', async () => {
+      const screen = await screenWithBar();
+      expect(await screen.coverAt({ x: 540, y: 1314 })).toBe("Chrome's bar above the keyboard");
+    });
+
+    it('not just above it', async () => {
+      const screen = await screenWithBar();
+      expect(await screen.coverAt({ x: 540, y: 1313 })).toBeUndefined();
+    });
+
+    it('nowhere while no bar shows', async () => {
+      const device = fakeScreens([chromeScreen({ holder: '0,0-1080,2140' })]);
+      const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+      await screen.pageArea();
+      expect(await screen.coverAt({ x: 540, y: 2000 })).toBeUndefined();
+    });
+
+    it('nowhere before the page area was read', async () => {
+      const device = fakeScreens([chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383' })]);
+      const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
+      expect(await screen.coverAt({ x: 540, y: 1314 })).toBeUndefined();
+      expect(device.calls).toEqual([]);
+    });
+  });
+
   it("pageArea answers the keyboard bar's own box beside the page area, so each aim's notes show where it was (shyden-labs/playwright-devices#240)", async () => {
     // pixel_tablet emulator, Chrome 159, round 52314748189: with the keyboard up the page's viewport ended 64 px
     // below the bar's top, where Chrome 133 had ended it; the notes held only the area, not the bar.
