@@ -9,7 +9,7 @@ import { expect, it } from 'vitest';
 it('prints a started line before each test and each of its steps, in the order they run', () => {
   const run = spawnSync(
     process.execPath,
-    ['node_modules/@playwright/test/cli.js', 'test', '--config', 'tests/fixtures/started-lines-run/missing.config.ts'],
+    ['node_modules/@playwright/test/cli.js', 'test', '--config', 'tests/fixtures/started-lines-run/playwright.config.ts'],
     { encoding: 'utf8', env: { ...process.env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   const report = `status ${String(run.status)}, signal ${String(run.signal)}, error ${String(run.error)}\n--- stdout ---\n${run.stdout}\n--- stderr ---\n${run.stderr}`;
