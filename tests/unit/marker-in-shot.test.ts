@@ -21,8 +21,9 @@ function screen(width: number, height: number, block?: { x: number; y: number; w
 
 describe('markerInShot', () => {
   it('finds the magenta marker and gives its box in points, as the real Air showed it at origin 68 (shyden-labs/playwright-devices#228)', () => {
-    const image = screen(420, 600, { x: 30, y: 204, width: 300, height: 300 });
-    expect(markerInShot(image, 140)).toEqual({ x: 10, y: 68, width: 100, height: 100 });
+    // Three pixels a point, as on the Air; the screen is kept small enough for a unit test's second.
+    const image = screen(60, 240, { x: 3, y: 204, width: 30, height: 30 });
+    expect(markerInShot(image, 20)).toEqual({ x: 1, y: 68, width: 10, height: 10 });
   });
 
   it('takes the colour as the Air drew it, a shade off pure magenta', () => {
@@ -50,14 +51,14 @@ describe('shotMarkerReader', () => {
     const reader = shotMarkerReader({
       screenshot: () => {
         calls.push('screenshot');
-        return Promise.resolve(PNG.sync.write(screen(420, 600, { x: 30, y: 204, width: 300, height: 300 })));
+        return Promise.resolve(PNG.sync.write(screen(60, 240, { x: 3, y: 204, width: 30, height: 30 })));
       },
       windowSize: () => {
         calls.push('windowSize');
-        return Promise.resolve({ width: 140, height: 200 });
+        return Promise.resolve({ width: 20, height: 80 });
       },
     });
-    await expect(reader.rectOf(MARKER_LABEL)).resolves.toEqual({ x: 10, y: 68, width: 100, height: 100 });
+    await expect(reader.rectOf(MARKER_LABEL)).resolves.toEqual({ x: 1, y: 68, width: 10, height: 10 });
     await reader.rectOf(MARKER_LABEL);
     expect(calls).toEqual(['screenshot', 'windowSize', 'screenshot']);
   });

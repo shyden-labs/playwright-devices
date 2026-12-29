@@ -6,6 +6,18 @@ import { PHOTO_GRID_IMAGE } from '../../src/devices/ios-native.ts';
 import { visibility } from '../../src/devices/ios-tabs.ts';
 import type { Place } from '../../src/devices/real-input-page.ts';
 
+/**
+ * A screenshot of the stand-in's 400 by 800 point window, drawn at a quarter scale (100 by 200 pixels, small enough
+ * for a unit test's second), showing the magenta marker at the given box in points (marker-in-shot.ts).
+ */
+function markerShot(box = { x: 0, y: 0, width: 100, height: 100 }): Buffer {
+  const shot = new PNG({ width: 100, height: 200 });
+  for (let y = box.y / 4; y < (box.y + box.height) / 4; y += 1) {
+    for (let x = box.x / 4; x < (box.x + box.width) / 4; x += 1) shot.data.set([255, 0, 255, 255], (y * 100 + x) * 4);
+  }
+  return PNG.sync.write(shot);
+}
+
 /** A WebDriverAgent stand-in recording each step; `shown` is what the screen lists. */
 function fakeWda(shown: string[] = []) {
   const steps: string[] = [];
@@ -118,7 +130,7 @@ describe('iosSession', () => {
   });
 
   it('never taps in the 65 points under the status bar, where Safari presses nothing (shyden-labs/playwright-devices#215)', async () => {
-    const wda = fakeWda();
+    const wda = { ...fakeWda(), screenshot: () => Promise.resolve(markerShot()) };
     const place: Place = { box: { x: 0, y: 1, width: 40, height: 20 }, centreY: 11, view: { left: 0, top: 0, width: 400, height: 300 } };
     const button = { toString: () => 'the button', evaluate: () => Promise.resolve(place) };
     const topPage = {
@@ -140,15 +152,11 @@ describe('iosSession', () => {
   });
 
   it("aims by where the screenshot shows the marker, not where WebDriverAgent's tree lists it, 21 pt off on the real Air (shyden-labs/playwright-devices#228)", async () => {
-    const shot = new PNG({ width: 400, height: 800 });
-    for (let y = 68; y < 168; y += 1) {
-      for (let x = 0; x < 100; x += 1) shot.data.set([255, 0, 255, 255], (y * 400 + x) * 4);
-    }
     const taps: string[] = [];
     const wda = {
       ...fakeWda(),
       rectOf: () => Promise.resolve({ x: 0, y: 89, width: 100, height: 100 }),
-      screenshot: () => Promise.resolve(PNG.sync.write(shot)),
+      screenshot: () => Promise.resolve(markerShot({ x: 0, y: 68, width: 100, height: 100 })),
       tapAt: (point: { x: number; y: number }) => {
         taps.push(`tap ${point.x},${point.y}`);
         return Promise.reject(new Error('tapped'));
@@ -209,6 +217,7 @@ describe('iosSession', () => {
       ...fakeWda(),
       dismissSafariBanners: () => Promise.resolve(void steps.push('clear banners')).then(() => []),
       tapAt: () => Promise.resolve(void steps.push('tap')),
+      screenshot: () => Promise.resolve(markerShot()),
     };
     const shownPage = {
       evaluate: (run: () => unknown) => {
