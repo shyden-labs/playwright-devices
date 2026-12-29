@@ -275,3 +275,48 @@ describe('prime-android-emulator.zsh probes the two free routes when Play defers
     expect(after).toContain('[[ $probed == true ]] || print "probe: the deferral did not show" >>$log');
   });
 });
+
+/**
+ * shyden-labs/playwright-devices#241 AC3, round 52608066991 (pixel_9, fresh prime): Play Store's self-update download
+ * failed ("SU: Self-update failed because of error code: 8 with HTTP: 0", 20:37:28), Play set its next try about 5 h
+ * out, and the prime waited its whole 1500 s for an update that never came. A failed download is tried again within its
+ * own step, a pause apart, each failure named, failing at a stated limit (the download exception, 2026-12-13).
+ */
+describe('prime-android-emulator.zsh tries a failed Play Store self-update again, then fails naming it', () => {
+  const body = script.slice(loop, script.indexOf('\ndone', loop));
+
+  it('states its limit and its pause', () => {
+    expect(script).toMatch(/^SELF_UPDATE_TRIES=3$/m);
+    expect(script).toMatch(/^SELF_UPDATE_PAUSE_S=30$/m);
+  });
+
+  it("counts failures from Play's whole buffer, since the live log stops when adb drops the device", () => {
+    expect(script).toMatch(
+      /self_update_failures\(\) \{\s+adb -s \$serial logcat -d -s Finsky 2>\/dev\/null \| grep -c 'SU: Self-update failed'/,
+    );
+  });
+
+  it('names each new failure with its try, the seconds since the wait began and Play’s own line, before the pause', () => {
+    const named = body.indexOf(
+      'print "Play Store\'s self-update download failed (try $handled of $SELF_UPDATE_TRIES): $(last_self_update_failure); trying again in $SELF_UPDATE_PAUSE_S s (+$(( SECONDS - start )) s)" >>$log',
+    );
+    expect(named).toBeGreaterThanOrEqual(0);
+    expect(body.indexOf('sleep $SELF_UPDATE_PAUSE_S')).toBeGreaterThan(named);
+    expect(body.indexOf('restart_play_store')).toBeGreaterThan(body.indexOf('sleep $SELF_UPDATE_PAUSE_S'));
+  });
+
+  it('fails at the limit naming how many times and Play’s own line, without waiting out the ceiling', () => {
+    const limit = body.indexOf('if (( handled >= SELF_UPDATE_TRIES )); then');
+    expect(limit).toBeGreaterThanOrEqual(0);
+    expect(body.slice(limit)).toMatch(
+      /^[^\n]*\n\s*print "Play Store's self-update download failed \$handled times: \$\(last_self_update_failure\)" \| tee -a \$log >&2\n\s*exit 1/,
+    );
+    expect(limit).toBeLessThan(body.indexOf('if (( SECONDS - start >= CEILING_S )); then'));
+  });
+
+  it('has Play Store start again, which is when it checked for its self-update on this boot', () => {
+    expect(script).toMatch(
+      /restart_play_store\(\) \{\s+adb -s \$serial shell am force-stop com\.android\.vending\s+adb -s \$serial shell monkey -p com\.android\.vending -c android\.intent\.category\.LAUNCHER 1 >\/dev\/null/,
+    );
+  });
+});
