@@ -66,7 +66,21 @@ async function withDeviceState(adb: Adb, error: Error): Promise<string> {
       (failure: unknown) => `unreadable (${(failure as Error).message})`,
     );
   const state = await read(['get-state']);
-  const log = await read(['logcat', '-d', '-t', String(LOG_TAIL_LINES)]);
+  // adb's and the memory killer's own lines alone: a real phone's full log can carry its owner's data.
+  const log = await read([
+    'logcat',
+    '-d',
+    '-b',
+    'main',
+    '-b',
+    'system',
+    '-s',
+    'adbd',
+    'lmkd',
+    'lowmemorykiller',
+    '-t',
+    String(LOG_TAIL_LINES),
+  ]);
   return `${error.message}\nadb's state: ${state}\nthe device's log: ${log}`;
 }
 
