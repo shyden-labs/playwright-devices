@@ -286,9 +286,12 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
      */
     chromeViews: () => adb(VIEWS_COMMAND),
 
-    /** Types `text` into the focused field through Android's input service. */
+    /**
+     * Types `text` into the focused field through Android's input service. The record names how many characters, never
+     * the text: it goes into evidence files and a test may type a password (shyden-labs/playwright-devices#262).
+     */
     async typeText(text: string): Promise<void> {
-      record(`type ${JSON.stringify(text)}`);
+      record(`type ${Array.from(new Intl.Segmenter().segment(text)).length} characters`);
       await adb(['shell', 'input', 'text', inputTextArgument(text)]);
     },
 
