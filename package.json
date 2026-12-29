@@ -67,6 +67,7 @@
     "@playwright/test": "1.66.1",
     "@shyden-labs/eslint-config": "0.6.0",
     "@types/node": "26.6.12",
+    "@types/pngjs": "6.0.5",
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.17.0",
     "husky": "9.1.7",
@@ -85,5 +86,8 @@
   "lint-staged": {
     "*": "prettier --write --ignore-unknown",
     "*.{ts,mts,cts,js,mjs,cjs}": "eslint --max-warnings 0"
+  },
+  "dependencies": {
+    "pngjs": "7.0.0"
   }
 }
