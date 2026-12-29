@@ -38,6 +38,22 @@ describe('markerInShot', () => {
     expect(markerInShot(image, 200)).toEqual({ x: 0, y: 50, width: 100, height: 100 });
   });
 
+  // A screenshot whose bytes end partway through its last pixel: the missing colour is never read as magenta.
+  it('never counts a pixel with no bytes at all as the marker', () => {
+    const image = { width: 2, height: 1, data: Uint8Array.from([128, 128, 128, 255]) };
+    expect(() => markerInShot(image, 2)).toThrow('the marker did not show in the screenshot (2 by 1 pixels, 2 points wide)');
+  });
+
+  it('never counts a pixel cut short after its red byte as the marker', () => {
+    const image = { width: 2, height: 1, data: Uint8Array.from([128, 128, 128, 255, 255]) };
+    expect(() => markerInShot(image, 2)).toThrow('the marker did not show in the screenshot (2 by 1 pixels, 2 points wide)');
+  });
+
+  it('never counts a pixel cut short after its green byte as the marker', () => {
+    const image = { width: 2, height: 1, data: Uint8Array.from([128, 128, 128, 255, 255, 0]) };
+    expect(() => markerInShot(image, 2)).toThrow('the marker did not show in the screenshot (2 by 1 pixels, 2 points wide)');
+  });
+
   it('fails naming the screenshot when no marker shows in it', () => {
     expect(() => markerInShot(screen(100, 100), 100)).toThrow(
       'the marker did not show in the screenshot (100 by 100 pixels, 100 points wide): something covers the top of the page',
