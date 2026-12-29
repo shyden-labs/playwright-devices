@@ -60,6 +60,11 @@ done
 for route in android-playwright android-cdp; do
   DEVICE_SPEC=colour-tap.probe.ts zsh $repo/research/devices/run-journey.zsh android $serial $route || result=1
 done
+# Where a touch at a known screen point lands with the keyboard bar up (shyden-labs/playwright-devices#240):
+# a measurement, so a failure fails the job like the probe above.
+for route in android-playwright android-cdp; do
+  DEVICE_SPEC=known-point-tap.probe.ts zsh $repo/research/devices/run-journey.zsh android $serial $route || result=1
+done
 # Any update that still landed during the routes (shyden-labs/playwright-devices#45). Name and update time
 # only: run 45042398426's diff listed packages whose object hash changed when their process restarted.
 zsh $repo/research/devices/ci/wait-for-play-updates.zsh --list $serial >$evidence/android-emulator-packages-after-routes.txt
