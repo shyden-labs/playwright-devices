@@ -114,7 +114,8 @@ describe('prime-android-emulator.zsh waits for the announced updates of the apps
   it('no longer reads, disables, stops or restores the keyboard', () => {
     expect(script).not.toContain('default_input_method');
     expect(script).not.toContain('ime disable');
-    expect(script).not.toContain('am force-stop');
+    // Play Store alone is stopped and started again, to retry its failed self-update (round 52608066991).
+    expect(script).not.toMatch(/am force-stop (?!com\.android\.vending$)/m);
     expect(script).not.toContain('restore_keyboard');
   });
 });

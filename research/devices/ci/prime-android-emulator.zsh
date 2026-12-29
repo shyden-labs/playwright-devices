@@ -24,6 +24,11 @@ CEILING_S=1500
 POLL_S=15
 # How often Play Store's jobs run again while an announced update is behind (shyden-labs/playwright-devices#241).
 PLAY_JOBS_EVERY_S=300
+# A failed Play Store self-update download is tried again this many times in all, this far apart, then the prime fails
+# naming it (round 52608066991: "SU: Self-update failed because of error code: 8 with HTTP: 0", next try about 5 h out;
+# the download exception to the no-retry rule, 2026-12-13; shyden-labs/playwright-devices#241).
+SELF_UPDATE_TRIES=3
+SELF_UPDATE_PAUSE_S=30
 
 # "<firstInstallTime> | <lastUpdateTime>" of the package's installed entry, the first that dumpsys prints.
 times_of() {
@@ -70,6 +75,25 @@ behind_announced() {
 }
 
 # The packages not yet updated since they were installed.
+# How many times Play Store's self-update has failed on this boot, from Play's whole buffer: the live log stops when adb
+# drops the device, as it did at about +72 s in round 52608066991.
+self_update_failures() {
+  adb -s $serial logcat -d -s Finsky 2>/dev/null | grep -c 'SU: Self-update failed'
+}
+
+# Play's own line for its latest self-update failure.
+last_self_update_failure() {
+  adb -s $serial logcat -d -s Finsky 2>/dev/null | grep 'SU: Self-update failed' | tail -1 | sed -E 's/.*(SU: Self-update failed)/\1/'
+}
+
+# Play Store checked for its self-update soon after its process started in round 52608066991 (process 20:35:10, check
+# 20:35:47), so it is started again to try once more. Whether a restart starts a new check is measured by the next
+# fresh prime's log, not yet known.
+restart_play_store() {
+  adb -s $serial shell am force-stop com.android.vending
+  adb -s $serial shell monkey -p com.android.vending -c android.intent.category.LAUNCHER 1 >/dev/null
+}
+
 not_updated() {
   local package times
   for package in $PACKAGES; do
@@ -96,7 +120,19 @@ for package in $PACKAGES; do
   seen[$package]=$(times_of $package)
   print "$package at start: $(times_of $package) $(version_of $package)" >>$log
 done
+handled=0
 while waiting=$(not_updated); [[ -n $waiting ]]; do
+  failures=$(self_update_failures)
+  if (( failures > handled )); then
+    handled=$failures
+    if (( handled >= SELF_UPDATE_TRIES )); then
+      print "Play Store's self-update download failed $handled times: $(last_self_update_failure)" | tee -a $log >&2
+      exit 1
+    fi
+    print "Play Store's self-update download failed (try $handled of $SELF_UPDATE_TRIES): $(last_self_update_failure); trying again in $SELF_UPDATE_PAUSE_S s (+$(( SECONDS - start )) s)" >>$log
+    sleep $SELF_UPDATE_PAUSE_S
+    restart_play_store
+  fi
   for package in $PACKAGES; do
     now=$(times_of $package)
     if [[ $now != ${seen[$package]} ]]; then
