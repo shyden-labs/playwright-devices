@@ -1,0 +1,293 @@
+{
+  "config": {
+    "argv": [
+      "/Users/shyden/.local/share/node/v26.15.1/bin/node",
+      "/Users/shyden/Developer/Repos/playwright-devices/node_modules/.bin/playwright",
+      "test",
+      "--config",
+      "playwright.devices.config.ts",
+      "--project",
+      "android-cdp"
+    ],
+    "configFile": "/Users/shyden/Developer/Repos/playwright-devices/playwright.devices.config.ts",
+    "rootDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "iphone",
+        "name": "iphone",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-cdp",
+        "name": "android-cdp",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      },
+      {
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "android-playwright",
+        "name": "android-playwright",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": [
+          "journey.spec.ts"
+        ],
+        "timeout": 300000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/Users/shyden/Developer/Repos/playwright-devices/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "android-cdp",
+        "testDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "snapshotDir": "/Users/shyden/Developer/Repos/playwright-devices/research/devices",
+        "testIgnore": [],
+        "testMatch": "journey.spec.ts",
+        "timeout": 300000,
+        "use": {},
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "webServer": [],
+        "__projectId": "android-cdp"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "test-results/devices/android-cdp.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.66.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "journey.spec.ts",
+      "file": "journey.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "a page is read, tapped, typed into and scrolled by real input",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 300000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "android-cdp",
+              "projectName": "android-cdp",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 107581,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "open the page",
+                      "duration": 73
+                    },
+                    {
+                      "title": "tap",
+                      "duration": 927
+                    },
+                    {
+                      "title": "type",
+                      "duration": 952
+                    },
+                    {
+                      "title": "type into a field in one go",
+                      "duration": 6258
+                    },
+                    {
+                      "title": "tick and untick a box",
+                      "duration": 3630
+                    },
+                    {
+                      "title": "press Enter",
+                      "duration": 1065
+                    },
+                    {
+                      "title": "choose a colour",
+                      "duration": 3397,
+                      "steps": [
+                        {
+                          "title": "native: choose \"Green\"",
+                          "duration": 2142
+                        }
+                      ]
+                    },
+                    {
+                      "title": "choose a file",
+                      "duration": 7211,
+                      "steps": [
+                        {
+                          "title": "native: choose a file",
+                          "duration": 4535
+                        }
+                      ]
+                    },
+                    {
+                      "title": "choose a photo",
+                      "duration": 5919,
+                      "steps": [
+                        {
+                          "title": "native: choose a photo",
+                          "duration": 4239
+                        }
+                      ]
+                    },
+                    {
+                      "title": "finger scroll",
+                      "duration": 508,
+                      "steps": [
+                        {
+                          "title": "native: finger scroll",
+                          "duration": 503
+                        }
+                      ]
+                    },
+                    {
+                      "title": "tap a button beyond page y 20,000",
+                      "duration": 47271
+                    },
+                    {
+                      "title": "tap a small target far down a long page",
+                      "duration": 3506
+                    },
+                    {
+                      "title": "tap ten small targets in turn, each landing",
+                      "duration": 9834
+                    },
+                    {
+                      "title": "a tap that lands on something else fails naming it",
+                      "duration": 1033
+                    },
+                    {
+                      "title": "tap a link that leaves the page",
+                      "duration": 1024
+                    },
+                    {
+                      "title": "open a second tab, act on both and close it",
+                      "duration": 7235,
+                      "steps": [
+                        {
+                          "title": "native: finger scroll",
+                          "duration": 504
+                        }
+                      ]
+                    },
+                    {
+                      "title": "answer requests, run a script first, fix the clock and hear page errors",
+                      "duration": 86
+                    },
+                    {
+                      "title": "leave a second tab open for the run to close",
+                      "duration": 1112
+                    }
+                  ],
+                  "startTime": "2026-12-28T14:02:30.322Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "page y as each finger landed",
+                      "contentType": "text/plain",
+                      "body": "YnV0dG9uIGF0IDIyMTAxOiAwIDU1MyAxMTA3IDE2MDMgMjIwNCAyODA2IDM0MDUgNDAwMyA0NjA0IDUyMDQgNTgwMyA2NDAyIDcwMDEgNzYwMSA4MTk5IDg3OTggOTM5NyA5OTk3IDEwNjAyIDExMjAyIDExODA2IDEyNDAzIDEzMDAwIDEzNjAxIDE0MjAzIDE0ODAzIDE1NDA1IDE2MDAzIDE2NjAzIDE3MjA4IDE3ODA2IDE4NDA0IDE5MDAyIDE5NjA1IDIwMjA3IDIwODA3IDIxNDA4"
+                    },
+                    {
+                      "name": "one tap far down a long page",
+                      "contentType": "text/plain",
+                      "body": "MzQzMCBtcw=="
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "bf222bad70f76648f722-4eaca2caa34680506f52",
+          "file": "journey.spec.ts",
+          "line": 9,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-28T14:02:29.939Z",
+    "duration": 107994.901,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

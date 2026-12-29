@@ -7,7 +7,9 @@ type Landing = { hit: boolean; on: string };
 const ON_TARGET: Landing = { hit: true, on: '<button>' };
 
 /** A Playwright locator stand-in; records the calls it answers. */
-function fakeLocator(name: string, calls: string[], landing: Landing = ON_TARGET): unknown {
+function fakeLocator(name: string, calls: string[], landing: Landing | Landing[] = ON_TARGET): unknown {
+  // A list is answered in turn, its last landing kept for every later read.
+  const landings = Array.isArray(landing) ? [...landing] : [landing];
   return {
     name,
     toString: () => `locator(${name})`,
@@ -17,7 +19,7 @@ function fakeLocator(name: string, calls: string[], landing: Landing = ON_TARGET
     },
     evaluate: (inPage: unknown) => {
       calls.push(inPage === landingAt ? `landing ${name}` : `evaluate ${name}`);
-      return Promise.resolve(landing);
+      return Promise.resolve(landings.length > 1 ? landings.shift() : landings[0]);
     },
     click: () => {
       calls.push(`click ${name}`);
@@ -42,7 +44,7 @@ function fakePage(
   calls: string[],
   select: FakeSelect | null = null,
   chooserOnWait: FileChooser | null = null,
-  landing: Landing = ON_TARGET,
+  landing: Landing | Landing[] = ON_TARGET,
 ) {
   const listeners: ((chooser: FileChooser) => void)[] = [];
   const page = {
@@ -156,6 +158,50 @@ describe('desktopPage', () => {
     expect(calls).toEqual(['scroll role=button', 'landing role=button']);
   });
 
+  /** A clock stand-in: `sleep` moves `now` on at once and records each wait. */
+  function fakeClock() {
+    const slept: number[] = [];
+    let now = 0;
+    return { slept, clock: { now: () => now, sleep: (ms: number) => ((now += ms), slept.push(ms), Promise.resolve()) } };
+  }
+  const NOTHING: Landing = { hit: false, on: 'nothing at (50, 20) of a 1280 by 800 window, the page hidden' };
+
+  it('waits for the page when nothing is at the point yet, then clicks (shyden-labs/playwright-devices#235)', async () => {
+    // Round 52306603457: right after a second tab closed, Firefox's elementFromPoint found nothing at the button's
+    // centre, though the button was there; nothing is not a cover, so the tap waits for the page to answer.
+    const calls: string[] = [];
+    const { slept, clock } = fakeClock();
+    const page = desktopPage(fakePage(calls, null, null, [NOTHING, NOTHING, ON_TARGET]).page, clock);
+
+    await page.getByRole('button').tap();
+
+    expect(calls).toEqual(['scroll role=button', 'landing role=button', 'landing role=button', 'landing role=button', 'click role=button']);
+    expect(slept).toEqual([50, 50]);
+  });
+
+  it('fails a tap that still finds nothing at its point after 2 s, naming what it read, and clicks nothing', async () => {
+    const calls: string[] = [];
+    const { slept, clock } = fakeClock();
+    const page = desktopPage(fakePage(calls, null, null, NOTHING).page, clock);
+
+    await expect(page.getByRole('button').tap()).rejects.toThrow(
+      new Error(`the tap on locator(role=button) landed on ${NOTHING.on} for 2000 ms`),
+    );
+    expect(slept).toHaveLength(40);
+    expect(calls).not.toContain('click role=button');
+  });
+
+  it('never waits on a cover: it fails at its first read', async () => {
+    const calls: string[] = [];
+    const { slept, clock } = fakeClock();
+    const page = desktopPage(fakePage(calls, null, null, [NOTHING, { hit: false, on: '<div id="cover">' }]).page, clock);
+
+    await expect(page.getByRole('button').tap()).rejects.toThrow(
+      new Error('the tap on locator(role=button) landed on <div id="cover"> instead'),
+    );
+    expect(slept).toEqual([50]);
+  });
+
   it('passes everything else through to the page and locator unchanged', async () => {
     const calls: string[] = [];
     const page = desktopPage(fakePage(calls).page);
@@ -218,8 +264,11 @@ describe('landingAt', () => {
     expect(landingAt(small(), finder(cover).at, WINDOW)).toEqual({ hit: false, on: '<div id="cover" aria-label="Offer">' });
   });
 
-  it('says nothing is there when the point holds no element', () => {
-    expect(landingAt(small(), finder(null).at, WINDOW)).toEqual({ hit: false, on: 'nothing' });
+  it('says nothing is there when the point holds no element, naming the point, the window and whether the page shows', () => {
+    expect(landingAt(small(), finder(null).at, WINDOW, () => 'hidden')).toEqual({
+      hit: false,
+      on: 'nothing at (50, 20) of a 1280 by 800 window, the page hidden',
+    });
   });
 
   it('asks at the centre of what shows of a target larger than the window, where a click lands', () => {
@@ -233,9 +282,12 @@ describe('landingAt', () => {
     const target = small();
     const asked: string[] = [];
     vi.stubGlobal('window', { innerWidth: 60, innerHeight: 30 });
-    vi.stubGlobal('document', { elementFromPoint: (x: number, y: number) => (asked.push(`${String(x)},${String(y)}`), target) });
+    vi.stubGlobal('document', {
+      elementFromPoint: (x: number, y: number) => (asked.push(`${String(x)},${String(y)}`), null),
+      visibilityState: 'visible',
+    });
     try {
-      expect(landingAt(target).hit).toBe(true);
+      expect(landingAt(target).on).toBe('nothing at (35, 15) of a 60 by 30 window, the page visible');
     } finally {
       vi.unstubAllGlobals();
     }

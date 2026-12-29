@@ -1,6 +1,6 @@
 {
   "name": "@shyden-labs/playwright-devices",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Shared Playwright checks that one test suite ran unchanged on every phone, tablet and desktop browser, and the shared desktop browser projects.",
   "license": "Apache-2.0",
   "repository": {
@@ -19,6 +19,10 @@
     "./assertion-counter": {
       "types": "./dist/src/one-suite/assertion-counter.d.ts",
       "default": "./dist/src/one-suite/assertion-counter.js"
+    },
+    "./started-lines": {
+      "types": "./dist/src/one-suite/started-lines.d.ts",
+      "default": "./dist/src/one-suite/started-lines.js"
     },
     "./desktop": {
       "types": "./dist/src/desktop/browsers.d.ts",

@@ -3,6 +3,7 @@
  * every phone, tablet, simulator and emulator, every input real. One journey,
  * all its assertions, soft so one failure does not hide the rest.
  */
+import { farTapLimit } from './far-tap-limit.ts';
 import { expect, test } from './journey-fixture.ts';
 
 test('a page is read, tapped, typed into and scrolled by real input', async ({
@@ -90,8 +91,8 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
   });
 
   // One tap on a 15 by 15 px target far down a long page with a large accessibility tree, as on Hands-On's calendar,
-  // where it took ~20 s on the iPhone (shyden-labs/playwright-devices#161). Its time is kept in the report;
-  // the limit it must hold is still to be set there.
+  // where it took ~20 s on the iPhone (shyden-labs/playwright-devices#161). Its time is kept in the report, and on a
+  // real phone it is held to the limit; elsewhere the report says why it is not (research/devices/far-tap-limit.ts).
   await test.step('tap a small target far down a long page', async () => {
     await page.goto('/journey.html?long');
     await expect(page.getByRole('heading', { name: 'A year of days' })).toBeVisible();
@@ -100,6 +101,9 @@ test('a page is read, tapped, typed into and scrolled by real input', async ({
     const took = Math.round(performance.now() - started);
     await expect.soft(page.getByTestId('day-result')).toHaveText('Day 300');
     await test.info().attach('one tap far down a long page', { body: `${took} ms`, contentType: 'text/plain' });
+    const limit = farTapLimit(process.env);
+    if ('limitMs' in limit) expect.soft(took, `one far tap took ${took} ms`).toBeLessThanOrEqual(limit.limitMs);
+    else test.info().annotations.push({ type: 'far-tap limit not held', description: limit.reason });
   });
 
   // On the same page, a lost tap on a target this small is what Hands-On measured (shyden-labs/playwright-devices#162).
