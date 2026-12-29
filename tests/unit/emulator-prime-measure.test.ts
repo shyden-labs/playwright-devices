@@ -176,7 +176,10 @@ describe('prime-android-emulator.zsh probes the two free routes when Play defers
   const probe = script.slice(script.indexOf('probe_deferral() {'), script.indexOf('\n}\n', script.indexOf('probe_deferral() {')));
 
   it("reads the delay of Play's latest scheduling of job 1-1337 from Play Store's log", () => {
-    expect(script).toContain("sed -n -E 's/.*SCH: Scheduling phonesky job Id: 1-1337.* L: ([0-9]+).*/\\1/p' $play_log | tail -1");
+    // The first constraint's L is the delay: an early scheduling lists a second constraint, "{ L: 0, ... }".
+    expect(script).toContain(
+      "sed -n -E 's/.*SCH: Scheduling phonesky job Id: 1-1337, CT: [0-9]+, Constraints: \\[\\{ L: ([0-9]+),.*/\\1/p' $play_log | tail -1",
+    );
   });
 
   it("calls Play's install queue idle when its latest IQ::HLD line is in no active state", () => {
@@ -185,13 +188,23 @@ describe('prime-android-emulator.zsh probes the two free routes when Play defers
     );
   });
 
+  // Every kept round, passing ones too, has 1-1337 hours out within 30 s of boot (round 52449369948: 41444142 ms at
+  // +3 s, WebView in at 3 min 16 s), so the delay alone does not single out the failing case: the probe also waits
+  // until what is behind has not changed for 480 s.
   it('probes once, inside the wait, only while Chrome or WebView is behind, the queue is idle and the job is an hour or more out', () => {
     expect(script).toContain('PROBE_DEFERRAL_MS=3600000');
     expect(script.indexOf('probed=false')).toBeLessThan(announced);
     expect(body).toContain(
       'if [[ $probed == false && $behind == *(com.android.chrome|com.google.android.webview)* ]] && install_queue_idle &&\n' +
+        '    (( SECONDS - behind_changed >= PROBE_STALL_S )) &&\n' +
         '    (( ${$(auto_update_delay_ms):-0} >= PROBE_DEFERRAL_MS )); then\n    probe_deferral\n    probed=true\n  fi',
     );
+  });
+
+  it('only once what is behind has stood still for 480 s, timed from its last change', () => {
+    expect(script).toContain('PROBE_STALL_S=480');
+    expect(script).toContain('last_behind=\nbehind_changed=$SECONDS\njobs_run=$SECONDS\nwhile behind=');
+    expect(body).toContain('if [[ $behind != $last_behind ]]; then\n    last_behind=$behind\n    behind_changed=$SECONDS\n  fi');
   });
 
   it('keeps what it measured in its own evidence file, starting with the case it saw', () => {
