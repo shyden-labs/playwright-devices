@@ -22,7 +22,7 @@ interface Script {
    * Where a run left Safari, hiding its tab button: on its tab overview (a touch on the tab card closes it), on a
    * scrolled page (a tap on the small address brings the toolbar back), or on an overview a touch does not close.
    */
-  safariLeft?: 'overview' | 'scrolled' | 'stuck-overview';
+  safariLeft?: 'overview' | 'scrolled' | 'stuck-overview' | 'stuck-scrolled' | 'no-position';
   /** Safari shows no tab button once the command has run. */
   tabButtonGoesAfterRun?: boolean;
   /** False: the long press never shows the tab menu. */
@@ -133,7 +133,8 @@ function fakeSpawner(script: Script) {
       }
       if (method === 'POST' && url.endsWith('/session')) return Promise.resolve('{"sessionId":"s1","value":{"sessionId":"s1"}}');
       // The tab card as the real iPhone Air listed it on its overview, 2026-12-30.
-      if (url.endsWith('/element/card/rect')) return Promise.resolve('{"value":{"x":70,"y":128,"width":280,"height":417.4}}');
+      if (url.endsWith('/element/card/rect'))
+        return Promise.resolve(script.safariLeft === 'no-position' ? null : '{"value":{"x":70,"y":128,"width":280,"height":417.4}}');
       if (url.endsWith('/session/s1/actions') && script.safariLeft === 'overview') tabButtonBack = true;
       if (url.endsWith('/element/address/click') && script.safariLeft === 'scrolled') tabButtonBack = true;
       if (url.endsWith('/element')) {
@@ -146,9 +147,9 @@ function fakeSpawner(script: Script) {
         }
         if (value === "name == 'TabOverviewButton'") return tabButtonBack ? found('tabs') : missing;
         if (value === "identifier BEGINSWITH 'TabOverviewItemView'")
-          return script.safariLeft === 'overview' || script.safariLeft === 'stuck-overview' ? found('card') : missing;
+          return ['overview', 'stuck-overview', 'no-position'].includes(script.safariLeft ?? '') ? found('card') : missing;
         if (value === 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"')
-          return script.safariLeft === 'scrolled' ? found('address') : missing;
+          return script.safariLeft === 'scrolled' || script.safariLeft === 'stuck-scrolled' ? found('address') : missing;
         if (value.startsWith("label == 'New Tab'")) return script.menuShows === false ? missing : found('menu');
         if (value.startsWith("label == 'Close This Tab'")) return script.safariTabs === 0 ? missing : found('close-one');
         closeAllLooks += 1;
@@ -430,6 +431,31 @@ describe('start iphone', () => {
       );
       expect(fake.clock()).toBe(5_000);
       expect(fake.killed).toEqual(['xcodebuild', 'iproxy']);
+    });
+
+    it('fails at 5 s naming the small address when a scrolled page keeps its toolbar hidden', async () => {
+      const fake = fakeSpawner({ safariLeft: 'stuck-scrolled' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+      expect(fake.printed).toContain(
+        "playwright-devices: Safari's tab button (TabOverviewButton) did not come back within 5 s of a tap on its small address",
+      );
+      expect(fake.clock()).toBe(5_000);
+    });
+
+    it('fails naming it when WebDriverAgent gives no position for the tab card', async () => {
+      const fake = fakeSpawner({ safariLeft: 'no-position' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+      expect(fake.printed).toContain(
+        "playwright-devices: WebDriverAgent gave no position for Safari's tab card (card), so it cannot be touched",
+      );
+    });
+
+    it('sends Safari home after a failed close, so the next start finds a normal tab', async () => {
+      const fake = fakeSpawner({ safariLeft: 'stuck-overview' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+      const home = fake.calls.indexOf('POST http://127.0.0.1:8100/wda/homescreen');
+      expect(home).toBeGreaterThan(fake.calls.indexOf(LOOK_CARD));
+      expect(home).toBeLessThan(fake.calls.indexOf('DELETE http://127.0.0.1:8100/session/s1'));
     });
   });
 

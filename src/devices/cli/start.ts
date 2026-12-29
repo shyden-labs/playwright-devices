@@ -163,7 +163,8 @@ function session(options: StartOptions, spawner: Spawner) {
   /** Touches the middle of an element with one finger: on Safari's tab overview a click on it does nothing. */
   async function touch(session: string, id: string): Promise<void> {
     const answer = await spawner.request('GET', `${session}/element/${id}/rect`, undefined, SAFARI_CEILING_MS);
-    const rect = (JSON.parse(answer as string) as { value: { x: number; y: number; width: number; height: number } }).value;
+    if (answer === null) throw new NotStarted(`WebDriverAgent gave no position for Safari's tab card (${id}), so it cannot be touched`);
+    const rect = (JSON.parse(answer) as { value: { x: number; y: number; width: number; height: number } }).value;
     const x = Math.round(rect.x + rect.width / 2);
     const y = Math.round(rect.y + rect.height / 2);
     const finger = {
@@ -241,8 +242,9 @@ function session(options: StartOptions, spawner: Spawner) {
         const closeOne = await element(session, 'predicate string', CLOSE_ONE);
         if (closeOne !== undefined) await spawner.request('POST', `${session}/element/${closeOne}/click`, undefined, SAFARI_CEILING_MS);
       }
-      await spawner.request('POST', `${WDA}/wda/homescreen`, undefined, SAFARI_CEILING_MS);
     } finally {
+      // Sent home even after a failed close, so the next start finds a normal tab (shyden-labs/playwright-devices#251).
+      await spawner.request('POST', `${WDA}/wda/homescreen`, undefined, SAFARI_CEILING_MS);
       await spawner.request('DELETE', session, undefined, SAFARI_CEILING_MS);
     }
   }
