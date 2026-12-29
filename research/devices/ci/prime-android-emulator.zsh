@@ -130,12 +130,87 @@ run_play_jobs() {
   done
   return 0
 }
+# Probe for shyden-labs/playwright-devices#241 AC3 (issuecomment-8189011004): in round 52430138301 the restarted Play
+# Store never ran its update batch again and set its auto-update job 1-1337 4.0 h out, and forced job runs did not get
+# past Play's own due check. Once, only in that case, the prime measures the two free routes and keeps what each did:
+# (1) the emulator's clock moved past the deferral, then Play's jobs run; (2) Play's page of the app behind, and its
+# Update button pressed. Neither is relied on yet: the wait goes on as before.
+PROBE_DEFERRAL_MS=3600000
+PROBE_WAIT_S=120
+# Every kept round, passing ones too, has 1-1337 hours out within 30 s of boot (round 52449369948, where WebView came
+# at 3 min 16 s), so the probe also waits until what is behind has not changed for this long. Assumed, not measured.
+PROBE_STALL_S=480
+probed=false
+
+# The delay in ms of Play's latest scheduling of its auto-update job ("SCH: Scheduling phonesky job Id: 1-1337, CT: <ms>,
+# Constraints: [{ L: <ms>, ..."): the first constraint's, since an early scheduling lists a second one, "{ L: 0, ... }".
+auto_update_delay_ms() {
+  sed -n -E 's/.*SCH: Scheduling phonesky job Id: 1-1337, CT: [0-9]+, Constraints: \[\{ L: ([0-9]+),.*/\1/p' $play_log | tail -1
+}
+
+# Play's install queue is idle when its latest IQ::HLD line names no download or install under way.
+install_queue_idle() {
+  ! grep 'IQ::HLD' $play_log | tail -1 | grep -qE 'DOWNLOAD_PENDING|DOWNLOADING|INSTALLING'
+}
+
+probe_versions() {
+  print "com.android.chrome $(version_code_of com.android.chrome), com.google.android.webview $(version_code_of com.google.android.webview)"
+}
+
+probe_deferral() {
+  local out=$evidence/android-emulator-prime-probe.txt
+  local answer lines package bounds x1 y1 x2 y2 x y
+  print "deferral: ${behind//$'\n'/; }; job 1-1337 delay $(auto_update_delay_ms) ms (+$(( SECONDS - start )) s)" >$out
+  # Route 1: setting the clock needs SET_TIME, which adb's shell may not hold on a google_apis_playstore image.
+  lines=$(wc -l <$play_log)
+  answer=$(adb -s $serial shell cmd alarm set-time $(( $(adb -s $serial shell date +%s) * 1000 + $(auto_update_delay_ms) + 60000 )) 2>&1)
+  print "route 1 set-time: exit $? ${answer}; clock now $(adb -s $serial shell date)" >>$out
+  run_play_jobs
+  sleep $PROBE_WAIT_S
+  print "route 1 after ${PROBE_WAIT_S} s: $(tail -n +$(( lines + 1 )) $play_log | grep -c 'Job 1-1337 starting') x Job 1-1337 starting; $(probe_versions)" >>$out
+  # Route 2: Play may offer Update only with a Google account signed in, and these emulators have none.
+  for package in $(behind_announced com.android.chrome com.google.android.webview | cut -d' ' -f1); do
+    adb -s $serial shell am start -a android.intent.action.VIEW -d "market://details?id=$package" >>$out 2>&1
+    sleep 15
+    adb -s $serial shell uiautomator dump /sdcard/prime-probe.xml >>$out 2>&1
+    adb -s $serial pull /sdcard/prime-probe.xml $evidence/android-emulator-prime-probe-$package.xml >/dev/null 2>&1
+    bounds=$(sed -n -E 's/.*text="Update"[^>]*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' \
+      $evidence/android-emulator-prime-probe-$package.xml 2>/dev/null)
+    if [[ -z $bounds ]]; then
+      print "route 2 $package: no Update offered" >>$out
+      continue
+    fi
+    read -r x1 y1 x2 y2 <<<$bounds
+    x=$(( (x1 + x2) / 2 ))
+    y=$(( (y1 + y2) / 2 ))
+    print "route 2 $package: Update offered at $x,$y, pressed" >>$out
+    adb -s $serial shell input tap $x $y
+    sleep $PROBE_WAIT_S
+    print "route 2 $package after ${PROBE_WAIT_S} s: $(probe_versions)" >>$out
+  done
+  adb -s $serial shell rm -f /sdcard/prime-probe.xml
+  adb -s $serial shell input keyevent KEYCODE_HOME
+  return 0
+}
+
 run_play_jobs
+last_behind=
+behind_changed=$SECONDS
 jobs_run=$SECONDS
 while behind=$(behind_announced $ANNOUNCED_WAITED_ON); [[ -n $behind ]]; do
+  if [[ $behind != $last_behind ]]; then
+    last_behind=$behind
+    behind_changed=$SECONDS
+  fi
   if (( SECONDS - jobs_run >= PLAY_JOBS_EVERY_S )); then
     run_play_jobs
     jobs_run=$SECONDS
+  fi
+  if [[ $probed == false && $behind == *(com.android.chrome|com.google.android.webview)* ]] && install_queue_idle &&
+    (( SECONDS - behind_changed >= PROBE_STALL_S )) &&
+    (( ${$(auto_update_delay_ms):-0} >= PROBE_DEFERRAL_MS )); then
+    probe_deferral
+    probed=true
   fi
   if (( SECONDS - start >= CEILING_S )); then
     print "Play's announced updates not installed after ${CEILING_S} s: ${behind//$'\n'/; }" | tee -a $log >&2
@@ -143,6 +218,7 @@ while behind=$(behind_announced $ANNOUNCED_WAITED_ON); [[ -n $behind ]]; do
   fi
   sleep $POLL_S
 done
+[[ $probed == true ]] || print "probe: the deferral did not show" >>$log
 print "the announced updates of ${ANNOUNCED_WAITED_ON[*]} installed (+$(( SECONDS - start )) s)" >>$log
 print "not waited on, still behind: ${$(behind_announced)//$'\n'/; }" >>$log
 
