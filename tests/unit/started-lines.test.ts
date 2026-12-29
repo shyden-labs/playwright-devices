@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import type { TestCase, TestResult, TestStep } from '@playwright/test/reporter';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import desktopConfig from '../../playwright.config.ts';
 import devicesConfig from '../../playwright.devices.config.ts';
 import { StartedLines } from '../../src/one-suite/started-lines.ts';
@@ -31,7 +31,7 @@ const JOURNEY = aTest(['', 'iphone', 'journey.spec.ts', 'the journey']);
 describe('the started-lines reporter (shyden-labs/playwright-devices#247 AC1)', () => {
   it('writes a line naming each test as it begins, project and file included', () => {
     const { written, lines } = reporter();
-    lines.onTestBegin(JOURNEY, result);
+    lines.onTestBegin(JOURNEY);
     expect(written).toEqual(['started: iphone › journey.spec.ts › the journey\n']);
   });
 
@@ -49,6 +49,16 @@ describe('the started-lines reporter (shyden-labs/playwright-devices#247 AC1)', 
       expect(written).toEqual([]);
     },
   );
+
+  it('writes to standard output unless told otherwise', () => {
+    const written = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      new StartedLines().onTestBegin(JOURNEY);
+      expect(written).toHaveBeenCalledExactlyOnceWith('started: iphone › journey.spec.ts › the journey\n');
+    } finally {
+      written.mockRestore();
+    }
+  });
 
   it('says it prints to standard output, so Playwright keeps its own list reporter too', () => {
     expect(reporter().lines.printsToStdio()).toBe(true);
