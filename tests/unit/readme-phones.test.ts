@@ -33,6 +33,8 @@ describe('the README on real phones', () => {
     'mouse wheel',
     // A phone test's `context` refuses by name (shyden-labs/playwright-devices#132).
     'not routed to the phone yet',
+    // A swipe made with the mouse (shyden-labs/playwright-devices#116).
+    'page.mouse.down()',
     // And its `browser` (shyden-labs/playwright-devices#207).
     'not routed to the phone yet: browser.newPage',
   ])('names %s', (needle) => {
