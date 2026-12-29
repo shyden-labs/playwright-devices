@@ -19,5 +19,9 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   // The run script copies the report into research/devices/evidence/ once a run is kept: a listing or a
   // probe must never overwrite kept evidence.
-  reporter: [['list'], ['json', { outputFile: `test-results/devices/${process.env.JOURNEY_REPORT ?? 'unknown'}.json` }]],
+  reporter: [
+    ['list'],
+    ['./src/one-suite/started-lines.ts'],
+    ['json', { outputFile: `test-results/devices/${process.env.JOURNEY_REPORT ?? 'unknown'}.json` }],
+  ],
 });

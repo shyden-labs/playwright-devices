@@ -18,12 +18,16 @@ describe('package.json', () => {
     expect(pkg['name']).toBe('@shyden-labs/playwright-devices');
   });
 
-  it('exports the checks, the assertion-counting reporter, the desktop browsers and the phones from dist, with their types', () => {
+  it('exports the checks, the assertion-counting and started-lines reporters, the desktop browsers and the phones from dist, with their types', () => {
     expect(pkg['exports']).toEqual({
       '.': { types: './dist/src/one-suite/check.d.ts', default: './dist/src/one-suite/check.js' },
       './assertion-counter': {
         types: './dist/src/one-suite/assertion-counter.d.ts',
         default: './dist/src/one-suite/assertion-counter.js',
+      },
+      './started-lines': {
+        types: './dist/src/one-suite/started-lines.d.ts',
+        default: './dist/src/one-suite/started-lines.js',
       },
       './desktop': { types: './dist/src/desktop/browsers.d.ts', default: './dist/src/desktop/browsers.js' },
       './phones': { types: './dist/src/devices/phones.d.ts', default: './dist/src/devices/phones.js' },
