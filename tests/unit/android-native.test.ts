@@ -449,12 +449,14 @@ describe('real input on Android', () => {
     expect(screen.touchesSent()).toEqual(['0 ms tap at 1,2']);
   });
 
-  it('lists the text typed among the touches sent, with when', async () => {
+  it('lists typing among the touches sent, with when and how many characters, never the text (it may be a password)', async () => {
     // pixel_tablet emulator, run 45037655845: "Ana" arrived as "AAna"; when it was typed was not recorded.
+    // The record goes into evidence files, so it names the count only (shyden-labs/playwright-devices#262).
     const device = fakeAdb([[]]);
     const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
-    await screen.typeText('Ana');
-    expect(screen.touchesSent()).toEqual(['0 ms type "Ana"']);
+    await screen.typeText('hunter2');
+    expect(screen.touchesSent()).toEqual(['0 ms type 7 characters']);
+    expect(screen.touchesSent().join('\n')).not.toContain('hunter2');
   });
 
   it('lists a note among the touches sent, with when', async () => {
