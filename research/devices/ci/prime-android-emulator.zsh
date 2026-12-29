@@ -132,11 +132,14 @@ run_play_jobs() {
 }
 # Probe for shyden-labs/playwright-devices#241 AC3 (issuecomment-8189011004): in round 52430138301 the restarted Play
 # Store never ran its update batch again and set its auto-update job 1-1337 4.0 h out, and forced job runs did not get
-# past Play's own due check. Once, only in that case, the prime measures the two free routes and keeps what each did:
-# (1) the emulator's clock moved past the deferral, then Play's jobs run; (2) Play's page of the app behind, and its
-# Update button pressed. Neither is relied on yet: the wait goes on as before.
+# past Play's own due check. Once, only in that case, the prime measures three free routes and keeps what each did:
+# (1) the emulator's clock moved past the deferral, then Play's jobs run; (3) the jobs run again once Play's hygiene
+# pass has finished; (2) Play's page of the app behind, and its Update button pressed. None is relied on yet: the wait
+# goes on as before.
 PROBE_DEFERRAL_MS=3600000
 PROBE_WAIT_S=120
+# Route 3's ceiling on waiting for Play's hygiene pass to finish; it took 2 s in round 52545469453.
+PROBE_HYGIENE_S=60
 # Every kept round, passing ones too, has 1-1337 hours out within 30 s of boot (round 52449369948, where WebView came
 # at 3 min 16 s), so the probe also waits until what is behind has not changed for this long. Assumed, not measured.
 PROBE_STALL_S=480
@@ -168,6 +171,19 @@ probe_deferral() {
   run_play_jobs
   sleep $PROBE_WAIT_S
   print "route 1 after ${PROBE_WAIT_S} s: $(tail -n +$(( lines + 1 )) $play_log | grep -c 'Job 1-1337 starting') x Job 1-1337 starting; $(probe_versions)" >>$out
+  # Route 3: in round 52545469453 route 1's forced run of 1-1337 started Play's hygiene pass and did nothing, "SCH: Skip
+  # running other jobs while hygiene is running"; hygiene ended 2 s later. So once hygiene has finished, the jobs run
+  # again, the clock still past the deferral.
+  local waited=0
+  until tail -n +$(( lines + 1 )) $play_log | grep -q 'Hygiene job finished' || (( waited >= PROBE_HYGIENE_S )); do
+    sleep 5
+    (( waited += 5 ))
+  done
+  print "route 3 hygiene: $(tail -n +$(( lines + 1 )) $play_log | grep -c 'Hygiene job finished') x finished since route 1 (${waited} s waited)" >>$out
+  lines=$(wc -l <$play_log)
+  run_play_jobs
+  sleep $PROBE_WAIT_S
+  print "route 3 after ${PROBE_WAIT_S} s: $(tail -n +$(( lines + 1 )) $play_log | grep -c 'Job 1-1337 starting') x Job 1-1337 starting, $(tail -n +$(( lines + 1 )) $play_log | grep -c 'Skip running other jobs while hygiene') x skipped for hygiene; $(probe_versions)" >>$out
   # Route 2: Play may offer Update only with a Google account signed in, and these emulators have none.
   for package in $(behind_announced com.android.chrome com.google.android.webview | cut -d' ' -f1); do
     adb -s $serial shell am start -a android.intent.action.VIEW -d "market://details?id=$package" >>$out 2>&1
