@@ -5,8 +5,8 @@
  * OnePlus CPH2653, 2026-11-20), so no marker can be found there. Instead Chrome's
  * own views give its page area, whose bottom edge is the page's; the page
  * reports its visual viewport; and the content's top is the area's bottom less
- * the viewport's height on screen, never above Chrome's toolbar while the keyboard
- * bar shows (shyden-labs/playwright-devices#240). Both are read afresh for every action, and
+ * the viewport's height on screen, or the bottom of Chrome's toolbar while that
+ * is listed (shyden-labs/playwright-devices#240). Both are read afresh for every action, and
  * again within one when what shows changes size, as Chrome's toolbar hides and
  * shows while the page scrolls.
  */
@@ -30,12 +30,10 @@ export interface PageViewport {
  */
 export function androidPagePoint(box: Box, viewport: PageViewport, area: PageArea): ScreenPoint {
   const pixels = viewport.scale * viewport.devicePixelRatio;
-  const fromBottom = area.y + area.height - viewport.height * pixels;
-  // With the keyboard bar up, Chrome 159 runs the viewport below the bar's top while the page stays under the toolbar
-  // (pixel_tablet, round 52405167678: 176 counted up from the bar, 240 measured, the toolbar ending at 242), so the
-  // toolbar's bottom bounds it. Without the bar the toolbar slides away on a scroll, so it is left out there.
-  const toolbarBottom = area.bar === undefined || area.toolbar === undefined ? undefined : area.toolbar.y + area.toolbar.height;
-  const contentTop = toolbarBottom === undefined ? fromBottom : Math.max(fromBottom, toolbarBottom);
+  // Chrome lists its toolbar only while it shows, and the page then starts under it: counting up from the area's
+  // bottom missed by 64 px on the pixel_tablet with the keyboard bar up and by 63 px on the pixel_9 without it
+  // (Chrome 159, round 52405167678; the toolbar's bottom was within 3 px of where the touches landed).
+  const contentTop = area.toolbar === undefined ? area.y + area.height - viewport.height * pixels : area.toolbar.y + area.toolbar.height;
   const top = contentTop + box.y * pixels;
   const bottom = top + box.height * pixels;
   // Only the part above Chrome's keyboard accessory view takes a touch for the page.
@@ -53,7 +51,7 @@ export interface PageArea extends ScreenRect {
   bar?: ScreenRect;
   /** Chrome's whole page view, before the cut at the bar, when the bar shows: kept for the notes, not used to aim. */
   whole?: ScreenRect;
-  /** Chrome's toolbar above the page, when listed: with the keyboard bar up the page never starts above its bottom. */
+  /** Chrome's toolbar above the page, listed only while it shows: the page then starts at its bottom. */
   toolbar?: ScreenRect;
 }
 
