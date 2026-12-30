@@ -347,3 +347,23 @@ describe('devices-sim.yml emulator prime limit', () => {
     expect(Number(/\n {4}timeout-minutes: (\d+)/.exec(job)?.[1])).toBeGreaterThan(stepMinutes);
   });
 });
+
+describe('devices-sim.yml WebDriverAgent sampler', () => {
+  it("samples WebDriverAgent's runner through the iOS journey into its evidence, then stops before the probes", () => {
+    // shyden-labs/playwright-devices#55, round 52688155148: WebDriverAgent logged nothing for 23.5 s after a
+    // 0.4 s snapshot; only a sample of the runner process can say what it was doing.
+    const steps = stepsOf(workflow);
+    const journey = steps.findIndex((step) => step.includes('-console.log'));
+    const start = steps.findIndex((step) => step.includes('sample "$pid"'));
+    const stop = steps.findIndex((step) => step.includes('wda-sampler.pid') && step.includes('kill'));
+    const firstProbe = steps.findIndex((step) => step.includes('probe-photo-timing.ts'));
+    expect(start, 'a step samples the runner').toBeGreaterThanOrEqual(0);
+    expect(start).toBeLessThan(journey);
+    expect(steps[start]).toContain('WebDriverAgentRunner-Runner');
+    expect(steps[start]).toContain('research/devices/evidence/ios-sim-$UDID-');
+    expect(steps[start]).toMatch(/if: steps\.setup\.outcome == 'success'/);
+    expect(stop).toBeGreaterThan(journey);
+    expect(stop).toBeLessThan(firstProbe);
+    expect(steps[stop]).toMatch(/if: always\(\)/);
+  });
+});
