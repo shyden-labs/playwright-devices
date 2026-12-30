@@ -17,6 +17,8 @@ permissions:
 
 jobs:
   ios-sim:
+    # MEASURING ONLY (shyden-labs/playwright-devices#271): never merged; the iPhone jobs are left out of this round.
+    if: false
     # The only image with Xcode 27.2 and the iOS 27.2 simulators the laptop measured (runner-images
     # xcode-27-arm64-Readme.md, image 20261104): 3 CPU, 7 GB, nothing else running on it.
     runs-on: xcode-27
@@ -239,6 +241,15 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: zsh research/devices/ci/prime-android-emulator.zsh emulator-5554
+      # MEASURING ONLY (shyden-labs/playwright-devices#271): what the saved emulator holds, file by file, on disk and
+      # compressed the way actions/cache compresses (zstd -T0 --long=30).
+      - if: always()
+        run: |
+          du -sh --apparent-size ~/.android/avd/* ~/.android/adb* || true
+          find ~/.android/avd -type f -size +20M -print0 | while IFS= read -r -d '' f; do
+            printf '%s\tapparent=%s\tdisk=%s\tzstd=%s\n' "$f" "$(stat -c %s "$f")" "$(du -B1 "$f" | cut -f1)" "$(zstd -q -T0 --long=30 -c "$f" | wc -c)"
+          done
+          tar --posix -cf - -C ~ .android/avd .android/adbkey .android/adbkey.pub 2>/dev/null | zstd -q -T0 --long=30 | wc -c
       # Saved before the routes, so a failed route still keeps the updated emulator; only when this boot changed it.
       - if: steps.prime.outputs.refresh == 'true'
         uses: actions/cache/save@v6.1.0
