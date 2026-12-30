@@ -80,7 +80,7 @@
     "fsevents": false
   },
   "overrides": {
-    "minimatch": "11.0.10"
+    "minimatch": "11.0.31"
   },
   "lint-staged": {
     "*": "prettier --write --ignore-unknown",
