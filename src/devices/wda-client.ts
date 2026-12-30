@@ -156,8 +156,16 @@ export async function connectWda({
   let barSeen: { top: number | undefined } | undefined;
   /** The bar as the marker's last look listed it, kept through inputs, for an aim whose map was kept since. */
   let barWithMap: { top: number | undefined } | undefined;
+  /**
+   * Set once `close` starts: a call after it, or one in flight that WebDriverAgent refuses once the session is gone,
+   * names the close, as its refusal read as a second failure beside the test's time-out (real iPhone Air, 11 of 24
+   * timed-out tests, 2026-12-28, shyden-labs/playwright-devices#238).
+   */
+  let closed = false;
+  const closedAs = (when: string) => new Error(`the iPhone's WebDriverAgent session was closed as its test ended: ${when}`);
 
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
+    if (closed && !(method === 'DELETE' && path === base)) throw closedAs(`${method} ${path} came after the close`);
     const unanswered = new AbortController();
     const timer = setTimeout(() => {
       unanswered.abort(new Error(`WebDriverAgent did not answer ${method} ${path} within ${requestCeilingMs} ms`));
@@ -182,6 +190,7 @@ export async function connectWda({
     }
     log(`${method} ${path} answered ${response.status} after ${clock.now() - sent} ms`);
     if (!response.ok) {
+      if (closed) throw closedAs(`${method} ${path} was in flight at the close`);
       const message =
         (parsed.value as { message?: string; error?: string } | null)?.message ?? (parsed.value as { error?: string } | null)?.error;
       throw new Error(`WebDriverAgent refused ${method} ${path} (${response.status}): ${message ?? 'no message'}`);
@@ -327,8 +336,15 @@ export async function connectWda({
   }
 
   return {
+    /** Ends the app `bundleId` names, then launches it again (shyden-labs/playwright-devices#252). */
+    async restartApp(bundleId: string): Promise<void> {
+      await call('POST', `${base}/wda/apps/terminate`, { bundleId });
+      await call('POST', `${base}/wda/apps/launch`, { bundleId });
+    },
+
     /** Deletes this client's WebDriverAgent session; call it in the test's `finally`. */
     async close(): Promise<void> {
+      closed = true;
       await call('DELETE', base);
     },
 
