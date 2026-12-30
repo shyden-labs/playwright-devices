@@ -11,6 +11,14 @@ on:
       - 'research/devices/**'
       - 'playwright.devices.config.ts'
       - '.github/workflows/devices-sim.yml'
+  # shyden-labs/playwright-devices#271: a cache saved here, on the default branch, is one every pull request restores.
+  push:
+    branches: [main]
+    paths:
+      - 'src/devices/**'
+      - 'research/devices/**'
+      - 'playwright.devices.config.ts'
+      - '.github/workflows/devices-sim.yml'
 
 permissions:
   contents: read
@@ -239,8 +247,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: zsh research/devices/ci/prime-android-emulator.zsh emulator-5554
-      # Saved before the routes, so a failed route still keeps the updated emulator; only when this boot changed it.
-      - if: steps.prime.outputs.refresh == 'true'
+      # Saved before the routes, so a failed route still keeps the updated emulator; only when this boot changed it, and
+      # only on main (shyden-labs/playwright-devices#271): a pull request's cache serves no other pull request, and two
+      # 6.8 GB copies per pull request outgrew the 10 GB store, so each round found none.
+      - if: steps.prime.outputs.refresh == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6.1.0
         with:
           path: |
