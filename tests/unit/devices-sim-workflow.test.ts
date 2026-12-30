@@ -343,3 +343,57 @@ describe('devices-sim.yml emulator prime limit', () => {
     expect(Number(/\n {4}timeout-minutes: (\d+)/.exec(job)?.[1])).toBeGreaterThan(stepMinutes);
   });
 });
+
+describe('devices-sim.yml cache budget', () => {
+  // shyden-labs/playwright-devices#271 AC1: GitHub's free Actions cache holds 10 GB per repository and evicts the least
+  // recently used entries beyond that ("Dependency caching reference", usage limits and eviction policy). Each size
+  // below is what actions/cache uploaded for exactly those paths ("Sent N of N"), in the round named.
+  const STORE = 10_000_000_000;
+  // The pull-request workflow's browsers (418 MB) and setup-node's caches, read with `gh cache list`, 2026-12-30.
+  const OTHER_CACHES = 500_000_000;
+  const MEASURED: Record<string, { paths: string[]; bytes: Record<string, number>; round: string }> = {
+    'android-sdk-36-google_apis_playstore-x86_64-': {
+      paths: ['/usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64', '/usr/local/lib/android/sdk/emulator'],
+      bytes: { all: 2_268_800_750 },
+      round: '52663311705',
+    },
+    'avd-36-google_apis_playstore-x86_64-': {
+      paths: ['~/.android/avd/*', '~/.android/adb*'],
+      bytes: { pixel_9: 7_220_075_355, pixel_tablet: 7_816_831_097 },
+      round: '52663311705',
+    },
+    'wda-sim-xcode-27.2-': {
+      paths: ['~/Library/Caches/playwright-devices/wda-sim/src', '~/Library/Caches/playwright-devices/wda-sim/derived-sim'],
+      bytes: { all: 45_110_015 },
+      round: '50513679630',
+    },
+  };
+  const pathsOf = (step: string) => /path: \|\n((?: {12}.+\n)+)/.exec(step)?.[1]?.trim().split(/\n\s+/);
+  const saves = stepsOf(workflow).filter((step) => /uses: actions\/cache(?:\/save)?@v\d/.test(step));
+  const prefixOf = (step: string) => /key: ([^$\n]+)/.exec(step)?.[1] ?? '';
+  const profiles =
+    /profile: \[([^\]]+)\]/
+      .exec(workflow)?.[1]
+      ?.split(',')
+      .map((p) => p.trim().replace(/'/g, '')) ?? [];
+
+  it('has a measured size for every cache it saves, taken with exactly the paths it saves', () => {
+    expect(saves.length).toBeGreaterThan(0);
+    for (const step of saves) {
+      const measured = MEASURED[prefixOf(step)];
+      expect(measured, prefixOf(step)).toBeDefined();
+      expect(pathsOf(step)).toEqual(measured?.paths);
+    }
+  });
+
+  it("keeps every cache it saves, together, under the repository's 10 GB, with room for the other workflows' caches", () => {
+    const total = saves
+      .map((step) => MEASURED[prefixOf(step)])
+      .reduce((sum, measured) => {
+        const bytes = measured?.bytes ?? {};
+        const perProfile = profiles.every((profile) => profile in bytes);
+        return sum + (perProfile ? profiles.reduce((s, profile) => s + (bytes[profile] ?? 0), 0) : (bytes.all ?? 0));
+      }, 0);
+    expect(total + OTHER_CACHES).toBeLessThan(STORE);
+  });
+});
