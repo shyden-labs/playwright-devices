@@ -10,6 +10,7 @@ import {
   watchTouch,
   type Place,
   type RealInput,
+  type RealInputPageOptions,
   type TouchWatch,
 } from '../../src/devices/real-input-page.ts';
 import type { Box } from '../../src/devices/screen-map.ts';
@@ -121,6 +122,10 @@ function fakePage(
     touchscreen: { tap: () => Promise.resolve() },
     setViewportSize: (size: { width: number; height: number }) => {
       calls.push(`playwright setViewportSize ${String(size.width)}x${String(size.height)}`);
+      return Promise.resolve();
+    },
+    emulateMedia: (options: object) => {
+      calls.push(`playwright emulateMedia ${JSON.stringify(options)}`);
       return Promise.resolve();
     },
     evaluate: () => Promise.resolve(typeof view === 'function' ? view() : view),
@@ -1063,6 +1068,50 @@ describe('realInputPage page size (shyden-labs/playwright-devices#121)', () => {
       ),
     );
     expect(calls).toEqual([]);
+  });
+});
+
+describe('realInputPage media a phone cannot show (shyden-labs/playwright-devices#120)', () => {
+  // Real iPhone Air, 2026-12-30 (shyden-labs/playwright-devices#120 issuecomment-8210526914): emulateMedia's forcedColors
+  // 'active' never reached the page, with no error; every other setting did, on all three routes. AC4: a mode a phone
+  // cannot give fails naming it and the phone.
+  function buildMedia(cannotEmulate?: RealInputPageOptions['cannotEmulate']) {
+    const calls: string[] = [];
+    const page = realInputPage(fakePage(calls), {
+      phone: 'the iPhone',
+      input: fakeInput(calls),
+      readScreenMap: () => Promise.resolve(centreOnScreen),
+      baseURL: 'http://127.0.0.1:4173/',
+      ...(cannotEmulate ? { cannotEmulate } : {}),
+    });
+    return { calls, page };
+  }
+
+  it('refuses a setting the phone cannot show at once, naming the call, the setting and the phone', async () => {
+    const { calls, page } = buildMedia({ forcedColors: 'active' });
+
+    await expect(page.emulateMedia({ colorScheme: 'dark', forcedColors: 'active' })).rejects.toThrow(
+      new Error(
+        'page.emulateMedia({"colorScheme":"dark","forcedColors":"active"}) cannot run on the iPhone: it ignores forcedColors "active", so the page would never show it',
+      ),
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it('hands every setting the phone can show to Playwright unchanged', async () => {
+    const { calls, page } = buildMedia({ forcedColors: 'active' });
+
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce', forcedColors: 'none' });
+
+    expect(calls).toEqual(['playwright emulateMedia {"colorScheme":"dark","reducedMotion":"reduce","forcedColors":"none"}']);
+  });
+
+  it('hands every setting to Playwright when the phone names none it cannot show', async () => {
+    const { calls, page } = buildMedia();
+
+    await page.emulateMedia({ forcedColors: 'active' });
+
+    expect(calls).toEqual(['playwright emulateMedia {"forcedColors":"active"}']);
   });
 });
 

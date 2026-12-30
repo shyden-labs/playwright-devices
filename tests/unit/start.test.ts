@@ -18,6 +18,13 @@ interface Script {
   safariTabs?: number;
   /** False: Safari shows no tab button. */
   tabButton?: boolean;
+  /**
+   * Where a run left Safari, hiding its tab button: on its tab overview (a touch on the tab card closes it), on a
+   * scrolled page (a tap on the small address brings the toolbar back), or on an overview a touch does not close.
+   */
+  /** True: WebDriverAgent answers the tab button lookup with an error, not a miss. */
+  lookupRefused?: boolean;
+  safariLeft?: 'overview' | 'scrolled' | 'stuck-overview' | 'stuck-scrolled' | 'no-position';
   /** Safari shows no tab button once the command has run. */
   tabButtonGoesAfterRun?: boolean;
   /** False: the long press never shows the tab menu. */
@@ -56,6 +63,7 @@ function fakeSpawner(script: Script) {
   let statusLooks = 0;
   let closeAllLooks = 0;
   let commandRan = false;
+  let tabButtonBack = false;
   const spawned: { name: string; settle: (code: number) => void }[] = [];
   /** Each signal sent, as "<command> <signal>", in order. */
   const signals: string[] = [];
@@ -126,12 +134,31 @@ function fakeSpawner(script: Script) {
         return Promise.resolve(statusLooks >= (script.wdaReadyFromLook ?? 1) ? '{"value":{"ready":true},"ready":true}' : null);
       }
       if (method === 'POST' && url.endsWith('/session')) return Promise.resolve('{"sessionId":"s1","value":{"sessionId":"s1"}}');
+      // The tab card as the real iPhone Air listed it on its overview, 2026-12-30.
+      if (url.endsWith('/element/card/rect'))
+        return Promise.resolve(script.safariLeft === 'no-position' ? null : '{"value":{"x":70,"y":128,"width":280,"height":417.4}}');
+      if (url.endsWith('/session/s1/actions') && script.safariLeft === 'overview') tabButtonBack = true;
+      if (url.endsWith('/element/address/click') && script.safariLeft === 'scrolled') tabButtonBack = true;
       if (url.endsWith('/element')) {
         const { value } = body as { value: string };
         const found = (id: string) => Promise.resolve(`{"value":{"ELEMENT":"${id}"}}`);
         const missing = Promise.resolve('{"value":{"error":"no such element"}}');
-        if (value === 'TabOverviewButton')
+        if (script.lookupRefused === true && value === 'TabOverviewButton')
+          return Promise.resolve('{"value":{"error":"invalid selector","message":"The session is gone"}}');
+        if (value === 'TabOverviewButton') {
+          if (script.safariLeft !== undefined && !tabButtonBack) return missing;
           return script.tabButton === false || (commandRan && script.tabButtonGoesAfterRun === true) ? missing : found('tabs');
+        }
+        if (value === "name == 'TabOverviewButton'") return tabButtonBack ? found('tabs') : missing;
+        // The real iPhone Air's WebDriverAgent, 2026-12-30: a predicate on `identifier` is refused, never matched.
+        if (value.startsWith('identifier '))
+          return Promise.resolve(
+            '{"value":{"error":"unknown error","message":"The attribute \'identifier\' is unknown. Valid attribute names are: (UID, label, name, type, value)"}}',
+          );
+        if (value === "name BEGINSWITH 'TabOverviewItemView'")
+          return ['overview', 'stuck-overview', 'no-position'].includes(script.safariLeft ?? '') ? found('card') : missing;
+        if (value === 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"')
+          return script.safariLeft === 'scrolled' || script.safariLeft === 'stuck-scrolled' ? found('address') : missing;
         if (value.startsWith("label == 'New Tab'")) return script.menuShows === false ? missing : found('menu');
         if (value.startsWith("label == 'Close This Tab'")) return script.safariTabs === 0 ? missing : found('close-one');
         closeAllLooks += 1;
@@ -346,6 +373,14 @@ describe('start iphone', () => {
     expect([...fake.ceilings]).toEqual(CLOSE_TABS_WITH_ONE_OPEN.map((call) => [call, 20_000]));
   });
 
+  it("fails naming WebDriverAgent's error when it refuses a lookup, never calling it a missing tab button", async () => {
+    const fake = fakeSpawner({ lookupRefused: true });
+    expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+    expect(fake.printed).toContain(
+      'playwright-devices: WebDriverAgent refused the lookup for TabOverviewButton (invalid selector: The session is gone)',
+    );
+  });
+
   it('fails naming it when Safari shows no tab button, and stops everything', async () => {
     const fake = fakeSpawner({ tabButton: false });
     expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
@@ -364,6 +399,81 @@ describe('start iphone', () => {
     expect(fake.printed).toContain(
       'playwright-devices: Safari shows no tab button (TabOverviewButton), so the tabs open before the run cannot be closed',
     );
+  });
+
+  describe('when a run left Safari with its tab button hidden (shyden-labs/playwright-devices#251)', () => {
+    const LOOK_TAB_BUTTON = 'POST http://127.0.0.1:8100/session/s1/element {"using":"accessibility id","value":"TabOverviewButton"}';
+    const LOOK_CARD = `POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"name BEGINSWITH 'TabOverviewItemView'"}`;
+    const LOOK_ADDRESS =
+      'POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"name == \\"TabBarItemTitle\\" AND type == \\"XCUIElementTypeOther\\""}';
+    const LOOK_BACK = `POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"name == 'TabOverviewButton'"}`;
+    const HOLD = 'POST http://127.0.0.1:8100/session/s1/wda/element/tabs/touchAndHold {"duration":1.2}';
+    // Real iPhone Air, 2026-12-30: a touch at the card's centre left the overview; a tap on Done did not.
+    const TOUCH_CARD =
+      'POST http://127.0.0.1:8100/session/s1/actions {"actions":[{"type":"pointer","id":"finger","parameters":{"pointerType":"touch"},"actions":[{"type":"pointerMove","duration":0,"x":210,"y":337},{"type":"pointerDown"},{"type":"pause","duration":80},{"type":"pointerUp"}]}]}';
+
+    it('on its tab overview, touches the tab card, then closes the tabs as usual', async () => {
+      const fake = fakeSpawner({ safariLeft: 'overview' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(0);
+      const from = fake.calls.indexOf(LOOK_TAB_BUTTON);
+      expect(fake.calls.slice(from, from + 6)).toEqual([
+        LOOK_TAB_BUTTON,
+        LOOK_CARD,
+        'GET http://127.0.0.1:8100/session/s1/element/card/rect',
+        TOUCH_CARD,
+        LOOK_BACK,
+        HOLD,
+      ]);
+    });
+
+    it('on a scrolled page, taps the small address to bring the toolbar back, then closes the tabs as usual', async () => {
+      const fake = fakeSpawner({ safariLeft: 'scrolled' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(0);
+      const from = fake.calls.indexOf(LOOK_TAB_BUTTON);
+      expect(fake.calls.slice(from, from + 6)).toEqual([
+        LOOK_TAB_BUTTON,
+        LOOK_CARD,
+        LOOK_ADDRESS,
+        'POST http://127.0.0.1:8100/session/s1/element/address/click',
+        LOOK_BACK,
+        HOLD,
+      ]);
+    });
+
+    it('fails at 5 s naming it when the tab button does not come back', async () => {
+      const fake = fakeSpawner({ safariLeft: 'stuck-overview' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+      expect(fake.printed).toContain(
+        "playwright-devices: Safari's tab button (TabOverviewButton) did not come back within 5 s of a touch on its tab card",
+      );
+      expect(fake.clock()).toBe(5_000);
+      expect(fake.killed).toEqual(['xcodebuild', 'iproxy']);
+    });
+
+    it('fails at 5 s naming the small address when a scrolled page keeps its toolbar hidden', async () => {
+      const fake = fakeSpawner({ safariLeft: 'stuck-scrolled' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+      expect(fake.printed).toContain(
+        "playwright-devices: Safari's tab button (TabOverviewButton) did not come back within 5 s of a tap on its small address",
+      );
+      expect(fake.clock()).toBe(5_000);
+    });
+
+    it('fails naming it when WebDriverAgent gives no position for the tab card', async () => {
+      const fake = fakeSpawner({ safariLeft: 'no-position' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+      expect(fake.printed).toContain(
+        "playwright-devices: WebDriverAgent gave no position for Safari's tab card (card), so it cannot be touched",
+      );
+    });
+
+    it('sends Safari home after a failed close, so the next start finds a normal tab', async () => {
+      const fake = fakeSpawner({ safariLeft: 'stuck-overview' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+      const home = fake.calls.indexOf('POST http://127.0.0.1:8100/wda/homescreen');
+      expect(home).toBeGreaterThan(fake.calls.indexOf(LOOK_CARD));
+      expect(home).toBeLessThan(fake.calls.indexOf('DELETE http://127.0.0.1:8100/session/s1'));
+    });
   });
 
   it("fails at 5 s when Safari's tab menu never shows", async () => {

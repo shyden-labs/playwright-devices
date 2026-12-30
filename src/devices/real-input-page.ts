@@ -188,7 +188,15 @@ export interface RealInputPageOptions {
   /** Resolves relative URLs: Playwright gives the iOS route no context of its own to hold it. */
   baseURL: string;
   clock?: WdaClock;
+  /**
+   * The `page.emulateMedia` settings this phone cannot show: Playwright's call takes them with no error, yet the page
+   * never sees them, so asking for one fails at once instead (shyden-labs/playwright-devices#120 AC4).
+   */
+  cannotEmulate?: EmulateMediaOptions;
 }
+
+/** What `page.emulateMedia` takes. */
+type EmulateMediaOptions = NonNullable<Parameters<Page['emulateMedia']>[0]>;
 
 /** Locator methods that make a locator, so the result stays on real input. */
 const LOCATOR_MAKERS = new Set([
@@ -238,6 +246,7 @@ export function realInputPage(
     underStatusBar = 0,
     baseURL,
     clock = realClock,
+    cannotEmulate,
   }: RealInputPageOptions,
 ): Page {
   /** One input action, after `beforeInput`. */
@@ -514,10 +523,26 @@ export function realInputPage(
     );
   }
 
+  /**
+   * A setting this phone cannot show would pass silently, so it fails at once, naming the setting and the phone
+   * (shyden-labs/playwright-devices#120 AC4); every other call is Playwright's own.
+   */
+  async function emulateMedia(options?: EmulateMediaOptions): Promise<void> {
+    const refused = Object.entries(cannotEmulate ?? {}).find(([name, value]) => options?.[name as keyof EmulateMediaOptions] === value);
+    if (refused) {
+      const [name, value] = refused;
+      throw new Error(
+        `page.emulateMedia(${JSON.stringify(options)}) cannot run on ${phone}: it ignores ${name} ${JSON.stringify(value)}, so the page would never show it`,
+      );
+    }
+    await page.emulateMedia(options);
+  }
+
   return new Proxy(page, {
     get(target, prop, receiver) {
       if (prop === 'goto') return (url: string, options?: object) => target.goto(new URL(url, baseURL).href, options);
       if (prop === 'setViewportSize') return setViewportSize;
+      if (prop === 'emulateMedia') return emulateMedia;
       if (prop === 'keyboard') return keyboard;
       if (prop === 'mouse') return mouse;
       if (prop === 'touchscreen') return touchscreen;

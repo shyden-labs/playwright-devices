@@ -44,6 +44,11 @@ const TAB_MENU = "label == 'New Tab' AND type == 'XCUIElementTypeButton'";
 const CLOSE_ALL = "(label BEGINSWITH 'Close All' OR label == 'Close Both Tabs') AND type == 'XCUIElementTypeButton'";
 /** What the menu offers in its place with one tab, closing it unasked (real iPhone Air, 2026-12-19, shyden-labs/playwright-devices#158). */
 const CLOSE_ONE = "label == 'Close This Tab' AND type == 'XCUIElementTypeButton'";
+// A tab card on Safari's tab overview: a touch on it leaves the overview (shyden-labs/playwright-devices#251).
+const TAB_CARD = "name BEGINSWITH 'TabOverviewItemView'";
+// The small address a scrolled page shows in place of the toolbar: a tap on it brings the toolbar back.
+const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"';
+const TAB_BUTTON_BACK = "name == 'TabOverviewButton'";
 /** The exit code a shell gives a command stopped by Ctrl-C. */
 const INTERRUPTED = 130;
 /**
@@ -135,10 +140,18 @@ function session(options: StartOptions, spawner: Spawner) {
     return look();
   }
 
-  /** The element a WebDriverAgent lookup found, or undefined when it found none. */
+  /**
+   * The element a WebDriverAgent lookup found, or undefined when it found none. Any other error fails naming it: a
+   * refused predicate read as a miss hid the tab card from every start (shyden-labs/playwright-devices#267).
+   */
   async function element(session: string, using: string, value: string): Promise<string | undefined> {
     const answer = await spawner.request('POST', `${session}/element`, { using, value }, SAFARI_CEILING_MS);
-    return answer === null ? undefined : (JSON.parse(answer) as { value?: { ELEMENT?: string } }).value?.ELEMENT;
+    if (answer === null) return undefined;
+    const found = (JSON.parse(answer) as { value?: { ELEMENT?: string; error?: string; message: string } }).value;
+    if (found?.error !== undefined && found.error !== 'no such element') {
+      throw new NotStarted(`WebDriverAgent refused the lookup for ${value} (${found.error}: ${found.message})`);
+    }
+    return found?.ELEMENT;
   }
 
   /** Looks for an element every second until it shows, failing at the ceiling with `failure`. */
@@ -153,6 +166,53 @@ function session(options: StartOptions, spawner: Spawner) {
       return look();
     };
     return look();
+  }
+
+  /** Touches the middle of an element with one finger: on Safari's tab overview a click on it does nothing. */
+  async function touch(session: string, id: string): Promise<void> {
+    const answer = await spawner.request('GET', `${session}/element/${id}/rect`, undefined, SAFARI_CEILING_MS);
+    if (answer === null) throw new NotStarted(`WebDriverAgent gave no position for Safari's tab card (${id}), so it cannot be touched`);
+    const rect = (JSON.parse(answer) as { value: { x: number; y: number; width: number; height: number } }).value;
+    const x = Math.round(rect.x + rect.width / 2);
+    const y = Math.round(rect.y + rect.height / 2);
+    const finger = {
+      type: 'pointer',
+      id: 'finger',
+      parameters: { pointerType: 'touch' },
+      actions: [
+        { type: 'pointerMove', duration: 0, x, y },
+        { type: 'pointerDown' },
+        { type: 'pause', duration: 80 },
+        { type: 'pointerUp' },
+      ],
+    };
+    await spawner.request('POST', `${session}/actions`, { actions: [finger] }, SAFARI_CEILING_MS);
+  }
+
+  /**
+   * Brings back the tab button a run left hidden: Safari on its tab overview leaves it on a touch of the tab card, and a
+   * scrolled page shows its toolbar again on a tap of the small address (shyden-labs/playwright-devices#251).
+   */
+  async function tabButtonBack(session: string): Promise<string> {
+    const card = await element(session, 'predicate string', TAB_CARD);
+    if (card !== undefined) {
+      await touch(session, card);
+      return shown(
+        session,
+        TAB_BUTTON_BACK,
+        `Safari's tab button (TabOverviewButton) did not come back within ${MENU_CEILING_S} s of a touch on its tab card`,
+      );
+    }
+    const address = await element(session, 'predicate string', SMALL_ADDRESS);
+    if (address !== undefined) {
+      await spawner.request('POST', `${session}/element/${address}/click`, undefined, SAFARI_CEILING_MS);
+      return shown(
+        session,
+        TAB_BUTTON_BACK,
+        `Safari's tab button (TabOverviewButton) did not come back within ${MENU_CEILING_S} s of a tap on its small address`,
+      );
+    }
+    throw new NotStarted('Safari shows no tab button (TabOverviewButton), so the tabs open before the run cannot be closed');
   }
 
   /**
@@ -171,10 +231,7 @@ function session(options: StartOptions, spawner: Spawner) {
     }
     const session = `${WDA}/session/${(JSON.parse(opened) as { sessionId: string }).sessionId}`;
     try {
-      const tabs = await element(session, 'accessibility id', 'TabOverviewButton');
-      if (tabs === undefined) {
-        throw new NotStarted('Safari shows no tab button (TabOverviewButton), so the tabs open before the run cannot be closed');
-      }
+      const tabs = (await element(session, 'accessibility id', 'TabOverviewButton')) ?? (await tabButtonBack(session));
       await spawner.request('POST', `${session}/wda/element/${tabs}/touchAndHold`, { duration: 1.2 }, SAFARI_CEILING_MS);
       await shown(
         session,
@@ -193,8 +250,9 @@ function session(options: StartOptions, spawner: Spawner) {
         const closeOne = await element(session, 'predicate string', CLOSE_ONE);
         if (closeOne !== undefined) await spawner.request('POST', `${session}/element/${closeOne}/click`, undefined, SAFARI_CEILING_MS);
       }
-      await spawner.request('POST', `${WDA}/wda/homescreen`, undefined, SAFARI_CEILING_MS);
     } finally {
+      // Sent home even after a failed close, so the next start finds a normal tab (shyden-labs/playwright-devices#251).
+      await spawner.request('POST', `${WDA}/wda/homescreen`, undefined, SAFARI_CEILING_MS);
       await spawner.request('DELETE', session, undefined, SAFARI_CEILING_MS);
     }
   }

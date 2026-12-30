@@ -101,7 +101,9 @@ case $target in
     # from 9300, and leave 9222 to the simulator.
     config=null:9221 port=9300
     for phone in $(idevice_id -l); do config+=,$phone:$port; (( port += 1 )); done
-    ios_webkit_debug_proxy -c $config,:9222 -s unix:$socket >$wda/logs-sim/iwdp-$stamp-$$.log 2>&1 &
+    # -d logs each message the proxy passes: on the iPhone 18 Pro Safari's tab never answered the first call, and the
+    # plain log said only "Connected", then "Disconnected" (round 52654368548, shyden-labs/playwright-devices#38).
+    ios_webkit_debug_proxy -d -c $config,:9222 -s unix:$socket >$wda/logs-sim/iwdp-$stamp-$$.log 2>&1 &
     pids+=$!
     sleep 2
     print_tabs 'before its page is opened'
@@ -137,6 +139,15 @@ fi
 [[ -n ${DEVICE_SPEC:-} ]] && label=$label-${DEVICE_SPEC:t:r:r}
 out=$evidence/$label-$stamp.txt
 print "run-journey: $label, route $route, output $out"
+if [[ $target == ios-sim ]]; then
+  # A dialog and a stuck page both leave Safari's tab silent past its 15 s ceiling, so the screen through the test's
+  # first minute tells them apart (shyden-labs/playwright-devices#38); the logs folder is uploaded with the round.
+  for second in {0..60..5}; do
+    xcrun simctl io $udid screenshot $wda/logs-sim/screen-$stamp-$$-${second}s.png
+    sleep 5
+  done >/dev/null 2>&1 &
+  pids+=$!
+fi
 set +e
 # tee ignores Ctrl-C, so the run's teardown (which removes what it put on the phone) can still write its output
 # (shyden-labs/playwright-devices#73).

@@ -1,0 +1,31 @@
+
+Running 1 test using 1 worker
+
+started: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › open the page
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tap
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › type
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › type into a field in one go
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tick and untick a box
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › press Enter
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a colour
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a colour › native: choose "Green"
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a file
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a file › native: choose a file
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a photo
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a photo › native: choose a photo
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › finger scroll
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › finger scroll › native: finger scroll
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tap a button beyond page y 20,000
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tap a small target far down a long page
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tap ten small targets in turn, each landing
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › a tap that lands on something else fails naming it
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tap a link that leaves the page
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › open a second tab, act on both and close it
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › open a second tab, act on both and close it › native: finger scroll
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › answer requests, run a script first, fix the clock and hear page errors
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › leave a second tab open for the run to close
+  ✓  1 [iphone] › research/devices/journey.spec.ts:9:1 › a page is read, tapped, typed into and scrolled by real input (2.3m)
+
+  1 passed (2.3m)
+run-journey: iphone-00008150-000954D90A20401C exit=0

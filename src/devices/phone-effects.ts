@@ -14,6 +14,7 @@ import type { Adb } from './finger-scroll.ts';
 import type { ConnectedTab, SafariTab, SafariTabs } from './ios-tabs.ts';
 import type { ConnectEffects } from './phone-connect.ts';
 import { awaitLateAnswers } from './safari-late-answers.ts';
+import { restartSafari } from './safari-restart.ts';
 import { connectWda } from './wda-client.ts';
 
 /** No adb or devicectl call the fixture makes takes long; a hung one (uiautomator on an emulator, 2026-11-18) fails naming itself. */
@@ -102,6 +103,7 @@ export const REAL_EFFECTS: ConnectEffects = {
           resolve(false);
         });
     }),
+  restartSafari: (wdaUrl, proxyUrl) => restartSafari(wdaUrl, proxyUrl),
   awaitLateAnswers: (url) => awaitLateAnswers(url),
   webkitOverCDP: (url) => webkit.connectOverCDP(url),
   safariTabs,
