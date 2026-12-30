@@ -1,0 +1,50 @@
+
+Running 1 test using 1 worker
+
+started: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › open the page
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tap
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › type
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › type into a field in one go
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tick and untick a box
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › press Enter
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a colour
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a colour › native: choose "Green"
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a file
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a file › native: choose a file
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a photo
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › choose a photo › native: choose a photo
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › finger scroll
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › finger scroll › native: finger scroll
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tap a button beyond page y 20,000
+started step: iphone › journey.spec.ts › a page is read, tapped, typed into and scrolled by real input › tap a small target far down a long page
+  ✘  1 [iphone] › research/devices/journey.spec.ts:9:1 › a page is read, tapped, typed into and scrolled by real input (1.7m)
+
+
+  1) [iphone] › research/devices/journey.spec.ts:9:1 › a page is read, tapped, typed into and scrolled by real input › tap a small target far down a long page 
+
+    Error: the tap on getByRole('button', { name: 'Day 300', exact: true }) at screen point (113.5, 836.78125) landed on <button aria-label="Day 321"> instead
+
+       at ../../src/devices/real-input-page.ts:345
+
+      343 |       }
+      344 |       if (landed?.hit) return;
+    > 345 |       if (landed !== undefined) throw new Error(`${tapped} landed on ${landed.on} instead`);
+          |                                       ^
+      346 |       if (clock.now() >= deadline) {
+      347 |         throw new Error(
+      348 |           `${tapped} never reached the page: it saw no touch within ${TOUCH_CEILING_MS} ms, so something of the phone or its browser covers that point`,
+        at read (/Users/shyden/Developer/Repos/playwright-devices/src/devices/real-input-page.ts:345:39)
+        at Proxy.<anonymous> (/Users/shyden/Developer/Repos/playwright-devices/src/devices/real-input-page.ts:222:7)
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:100:5
+        at /Users/shyden/Developer/Repos/playwright-devices/research/devices/journey.spec.ts:96:3
+
+    attachment #1: page y as each finger landed (text/plain) ───────────────────────────────────────
+    button at 22092: 0 320 656 1009 1361 1713 2066 2402 2755 3107 3459 3796 4148 4501 4853 5205 5542 5894 6247 6599 6951 7304 7656 7993 8329 8682 9018 9371 9723 10060 10396 10749 11101 11453 11806 12158 12510 12863 13215 13552 13904 14256 14609 14961 15298 15634 15987 16323 16660 17012 17365 17717 18054...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/journey-a-page-is-read-tap-5760b--and-scrolled-by-real-input-iphone/error-context.md
+
+  1 failed
+    [iphone] › research/devices/journey.spec.ts:9:1 › a page is read, tapped, typed into and scrolled by real input 
+run-journey: iphone-00008150-000954D90A20401C exit=1
