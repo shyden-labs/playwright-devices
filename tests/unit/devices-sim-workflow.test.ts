@@ -280,18 +280,49 @@ describe('devices-sim.yml saved emulator', () => {
     .map((step, index) => (step.includes('reactivecircus/android-emulator-runner@') ? index : -1))
     .filter((index) => index > -1);
   const [primeAt = -1, routesAt = -1] = runnerAt;
-  const restoreAt = steps.findIndex((step) => /- id: avd-cache\n\s+uses: actions\/cache\/restore@v\d/.test(step));
-  const saveAt = steps.findIndex((step) => /uses: actions\/cache\/save@v\d/.test(step) && step.includes('.android/avd'));
-  const KEY = 'avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-';
+  // shyden-labs/playwright-devices#271 (Shyden, 2026-12-30, "Free: artifacts"): the two 7 to 8 GB copies outgrew the
+  // 10 GB Actions cache, so each is kept as a workflow artifact instead, which the cache's limit does not count.
+  const findAt = steps.findIndex((step) => step.includes('- id: avd-find\n'));
+  const restoreAt = steps.findIndex((step) => /uses: actions\/download-artifact@v\d/.test(step));
+  const saveAt = steps.findIndex((step) => /uses: actions\/upload-artifact@v\d/.test(step) && step.includes('.android/avd'));
+  const NAME = 'avd-${{ matrix.profile }}';
+  const job = workflow.split(/\n(?= {2}android-emulator:\n)/)[1]?.split(/\n(?= {2}[a-z-]+:\n)/)[0] ?? '';
   const pathsOf = (step: string) => /path: \|\n((?: {12}.+\n)+)/.exec(step)?.[1]?.trim().split(/\n\s+/);
 
-  it('restores the newest saved emulator of its profile before any emulator starts', () => {
-    expect(restoreAt).toBeGreaterThan(-1);
+  it('finds the newest saved emulator of its profile, from a run on main of this repository alone', () => {
+    // A fork's pull request may name its branch main, but its run's head repository is the fork.
+    expect(findAt).toBeGreaterThan(-1);
+    const find = steps[findAt] ?? '';
+    expect(find).toContain('gh api "repos/$GH_REPO/actions/artifacts?name=avd-$PROFILE&per_page=100"');
+    expect(find).toContain('.workflow_run.head_branch == "main"');
+    expect(find).toContain('.workflow_run.head_repository_id == .workflow_run.repository_id');
+    expect(find).toContain('(.expired | not)');
+    expect(find).toContain('sort_by(.created_at)');
+    expect(find).toContain('>> "$GITHUB_OUTPUT"');
+    expect(find).toContain('PROFILE: ${{ matrix.profile }}');
+    expect(find).toContain('GH_TOKEN: ${{ github.token }}');
+    expect(find).toContain('shell: bash');
+  });
+
+  it('downloads it before any emulator starts, only when one was found', () => {
+    expect(restoreAt).toBeGreaterThan(findAt);
     expect(restoreAt).toBeLessThan(primeAt);
     const restore = steps[restoreAt] ?? '';
-    expect(pathsOf(restore)).toEqual(['~/.android/avd/*', '~/.android/adb*']);
-    expect(restore).toContain(`key: ${KEY}\${{ github.run_id }}-\${{ github.run_attempt }}`);
-    expect(restore).toMatch(new RegExp(`restore-keys: \\|?\\s*${KEY.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\n`));
+    expect(restore).toContain("if: steps.avd-find.outputs.run-id != ''");
+    expect(restore).toContain(`name: ${NAME}\n`);
+    expect(restore).toContain('run-id: ${{ steps.avd-find.outputs.run-id }}');
+    expect(restore).toContain('github-token: ${{ github.token }}');
+    expect(restore).toContain('path: ~/.android\n');
+  });
+
+  it('keeps no emulator in the Actions cache any more', () => {
+    const cached = steps.filter((step) => /uses: actions\/cache(?:\/restore|\/save)?@v\d/.test(step));
+    expect(cached.length).toBeGreaterThan(0);
+    for (const step of cached) expect(step).not.toContain('.android');
+  });
+
+  it('may read the artifacts of other runs, and nothing more', () => {
+    expect(job).toContain('\n    permissions:\n      contents: read\n      actions: read\n    steps:');
   });
 
   it('boots it first with snapshots kept, waiting for Play Store and Play services to update', () => {
@@ -313,7 +344,13 @@ describe('devices-sim.yml saved emulator', () => {
     const save = steps[saveAt] ?? '';
     expect(save).toContain("if: steps.prime.outputs.refresh == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'");
     expect(pathsOf(save)).toEqual(['~/.android/avd/*', '~/.android/adb*']);
-    expect(save).toContain(`key: ${KEY}\${{ github.run_id }}-\${{ github.run_attempt }}`);
+    expect(save).toContain(`name: ${NAME}\n`);
+    // .android is a hidden folder, which upload-artifact leaves out unless told (its README, "Uploading hidden files").
+    expect(save).toContain('include-hidden-files: true');
+    expect(save).toContain('if-no-files-found: error');
+    expect(save).toContain('retention-days: 90');
+    // Level 1 is zlib's fastest; a disk image's empty blocks still shrink.
+    expect(save).toContain('compression-level: 1');
   });
 
   it('runs the routes on the saved emulator, keeping nothing they change', () => {
@@ -376,11 +413,6 @@ describe('devices-sim.yml cache budget', () => {
       bytes: { all: 2_268_800_750 },
       round: '52663311705',
     },
-    'avd-36-google_apis_playstore-x86_64-': {
-      paths: ['~/.android/avd/*', '~/.android/adb*'],
-      bytes: { pixel_9: 7_220_075_355, pixel_tablet: 7_816_831_097 },
-      round: '52663311705',
-    },
     'wda-sim-xcode-27.2-': {
       paths: ['~/Library/Caches/playwright-devices/wda-sim/src', '~/Library/Caches/playwright-devices/wda-sim/derived-sim'],
       bytes: { all: 45_110_015 },
@@ -418,10 +450,10 @@ describe('devices-sim.yml cache budget', () => {
 });
 
 describe('devices-sim.yml old emulator copies', () => {
-  // shyden-labs/playwright-devices#271: each save on main has a new key, so the copies before it stay in the 10 GB
-  // store until GitHub evicts something, and its eviction picks the least recently used entry, not the oldest copy.
+  // shyden-labs/playwright-devices#271: each save on main is a new artifact, kept 90 days, so the copies before it would
+  // stay stored; only the newest is ever downloaded.
   const jobOf = (name: string) => new RegExp(`\\n {2}${name}:\\n((?: {4}.*\\n|\\n)+)`).exec(workflow)?.[1] ?? '';
-  const prune = jobOf('prune-emulator-caches');
+  const prune = jobOf('prune-saved-emulators');
   const profiles =
     /profile: \[([^\]]+)\]/
       .exec(workflow)?.[1]
@@ -433,20 +465,20 @@ describe('devices-sim.yml old emulator copies', () => {
     expect(prune).toContain("    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'\n");
   });
 
-  it('is the only job that may delete caches, and it checks nothing out', () => {
+  it('is the only job that may delete artifacts, and it checks nothing out', () => {
     expect(prune).toContain('    permissions:\n      actions: write\n    steps:');
     expect(prune).not.toContain('actions/checkout@');
     expect(workflow.match(/actions: write/g)).toHaveLength(1);
   });
 
-  it("keeps each profile's newest copy on main and deletes the rest", () => {
+  it("keeps each profile's newest copy from main and deletes every other", () => {
     expect(profiles).toEqual(['pixel_9', 'pixel_tablet']);
     expect(prune).toContain(`for profile in ${profiles.join(' ')}; do`);
-    expect(prune).toContain(
-      'gh cache list --ref refs/heads/main --key "avd-36-google_apis_playstore-x86_64-$profile-v1-" --sort created_at --order desc',
-    );
-    expect(prune).toContain('tail -n +2');
-    expect(prune).toContain('gh cache delete "$key"');
+    expect(prune).toContain('gh api --paginate "repos/$GH_REPO/actions/artifacts?name=avd-$profile&per_page=100"');
+    expect(prune).toContain('.workflow_run.head_branch == "main"');
+    expect(prune).toContain('.workflow_run.head_repository_id == .workflow_run.repository_id');
+    expect(prune).toContain('gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"');
     expect(prune).toContain('GH_TOKEN: ${{ github.token }}');
+    expect(prune).not.toContain('gh cache');
   });
 });
