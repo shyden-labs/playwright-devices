@@ -303,7 +303,7 @@ jobs:
   # caches, and it runs none of the repository's code.
   prune-emulator-caches:
     needs: android-emulator
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
