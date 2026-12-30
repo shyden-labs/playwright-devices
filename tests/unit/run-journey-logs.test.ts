@@ -23,4 +23,20 @@ describe('run-journey.zsh logs', () => {
     const targets = redirects('iwdp');
     expect(targets).toEqual(['$wda/logs-sim/iwdp-$stamp-$$.log']);
   });
+
+  // shyden-labs/playwright-devices#38: on the iPhone 18 Pro (round 52654368548) Safari's tab gave no answer to the
+  // inspector's first call within 15 s, and the proxy's log said only "Connected", then "Disconnected".
+  it("starts the simulator's Safari debug proxy with its debug output, so its log shows each message", () => {
+    const launches = script.split('\n').filter((line) => /^\s*ios_webkit_debug_proxy\s/.test(line));
+    expect(launches).toHaveLength(1);
+    expect(launches[0]).toMatch(/^\s*ios_webkit_debug_proxy -d /);
+  });
+
+  // The same round: a dialog and a stuck page fail alike, so the screen through the test's first minute tells them apart.
+  it('keeps a simulator screenshot every 5 s through the first minute of the test, in the uploaded logs folder', () => {
+    expect(script).toMatch(
+      /for second in \{0\.\.60\.\.5\}; do\s+xcrun simctl io \$udid screenshot \$wda\/logs-sim\/screen-\$stamp-\$\$-\$\{second\}s\.png/,
+    );
+    expect(script).toMatch(/sleep 5\s+done >\/dev\/null 2>&1 &\s+pids\+=\$!/);
+  });
 });
