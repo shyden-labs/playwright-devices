@@ -151,6 +151,16 @@ describe('devices-sim.yml step limits', () => {
     for (const step of steps) expect(minutesOf(step), step).toBeGreaterThan(0);
   });
 
+  it('gives the iPhone setup step its own limit, so a stalled WebDriverAgent build fails there and the evidence steps still run', () => {
+    // Round 52637044141 (db8eaab): the iPhone 18 Pro's setup-ios-sim.zsh ran 58 minutes with no limit of its own, the
+    // job was cancelled at its 62-minute limit and GitHub kept no log of it (shyden-labs/playwright-devices#38).
+    // Setups that passed took 5 s (cache hit) to 7 min; a WebDriverAgent build takes 4 to 13 minutes.
+    const setup = stepsOf(jobs['ios-sim'] ?? '').find((step) => step.includes('run: zsh research/devices/ci/setup-ios-sim.zsh'));
+    expect(setup).toBeDefined();
+    expect(minutesOf(setup ?? '')).toBeGreaterThanOrEqual(15);
+    expect(minutesOf(setup ?? '')).toBeLessThanOrEqual(20);
+  });
+
   it.each(['ios-sim', 'android-emulator'])(
     '%s leaves at least 8 minutes of its job limit for setup and the evidence, whatever every limited step uses',
     (job) => {
