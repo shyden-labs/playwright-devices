@@ -20,7 +20,8 @@ jobs:
     # The only image with Xcode 27.2 and the iOS 27.2 simulators the laptop measured (runner-images
     # xcode-27-arm64-Readme.md, image 20261104): 3 CPU, 7 GB, nothing else running on it.
     runs-on: xcode-27
-    timeout-minutes: 62
+    # The step limits (setup 20) plus 8 minutes for the evidence.
+    timeout-minutes: 82
     strategy:
       fail-fast: false
       matrix:
@@ -91,7 +92,10 @@ jobs:
           key: wda-sim-xcode-27.2-${{ runner.arch }}-${{ steps.wda-key.outputs.hash }}
       # shyden-labs/playwright-devices#46: cancelled twice with no output; the probes below then ran on a device
       # that was never set up. They run only after this step succeeded.
+      # Its own limit (round 52637044141: 58 minutes with none, then the job's limit, and no log kept); setups that
+      # passed took 5 s to 7 min, a WebDriverAgent build 4 to 13.
       - id: setup
+        timeout-minutes: 20
         run: zsh research/devices/ci/setup-ios-sim.zsh
       # Saved here, not at the job's end: the cache action saves only a job that passed.
       - if: steps.wda-cache.outputs.cache-hit != 'true'
