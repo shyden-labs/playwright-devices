@@ -37,6 +37,14 @@ describe('run-journey.zsh logs', () => {
     expect(script).toMatch(
       /for second in \{0\.\.60\.\.5\}; do\s+xcrun simctl io \$udid screenshot \$wda\/logs-sim\/screen-\$stamp-\$\$-\$\{second\}s\.png/,
     );
-    expect(script).toMatch(/sleep 5\s+done >\/dev\/null 2>&1 &\s+pids\+=\$!/);
+    expect(script).toMatch(/sleep 5\s+done >\$wda\/logs-sim\/screens-\$stamp-\$\$\.log 2>&1 &\s+pids\+=\$!/);
+  });
+
+  // Round 52688155148: the iPhone Duo kept no screenshot at all. The script runs under `set -e`, which the background
+  // loop inherits, so its first failed screenshot ended it, and its error went to /dev/null.
+  it('names a failed screenshot in its log and goes on to the next one', () => {
+    expect(script).toMatch(
+      /screen-\$stamp-\$\$-\$\{second\}s\.png \|\| print "run-journey: screenshot at \$\{second\} s failed, exit \$\?"/,
+    );
   });
 });

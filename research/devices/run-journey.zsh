@@ -142,10 +142,12 @@ print "run-journey: $label, route $route, output $out"
 if [[ $target == ios-sim ]]; then
   # A dialog and a stuck page both leave Safari's tab silent past its 15 s ceiling, so the screen through the test's
   # first minute tells them apart (shyden-labs/playwright-devices#38); the logs folder is uploaded with the round.
+  # The loop inherits `set -e`, so a failed screenshot is named in its log and the loop goes on (round 52688155148
+  # kept none).
   for second in {0..60..5}; do
-    xcrun simctl io $udid screenshot $wda/logs-sim/screen-$stamp-$$-${second}s.png
+    xcrun simctl io $udid screenshot $wda/logs-sim/screen-$stamp-$$-${second}s.png || print "run-journey: screenshot at ${second} s failed, exit $?"
     sleep 5
-  done >/dev/null 2>&1 &
+  done >$wda/logs-sim/screens-$stamp-$$.log 2>&1 &
   pids+=$!
 fi
 set +e
