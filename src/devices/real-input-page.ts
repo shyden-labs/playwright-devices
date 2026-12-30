@@ -212,7 +212,7 @@ function refuse(method: string): () => never {
 
 export function realInputPage(
   page: Page,
-  { phone, input, readScreenMap, beforeInput = () => Promise.resolve(), baseURL, clock = realClock }: RealInputPageOptions,
+  { phone, input, readScreenMap, beforeInput = () => Promise.resolve(), baseURL, clock = realClock, cannotEmulate }: RealInputPageOptions,
 ): Page {
   /** One input action, after `beforeInput`. */
   const action =
@@ -450,10 +450,26 @@ export function realInputPage(
     );
   }
 
+  /**
+   * A setting this phone cannot show would pass silently, so it fails at once, naming the setting and the phone
+   * (shyden-labs/playwright-devices#120 AC4); every other call is Playwright's own.
+   */
+  async function emulateMedia(options?: EmulateMediaOptions): Promise<void> {
+    const refused = Object.entries(cannotEmulate ?? {}).find(([name, value]) => options?.[name as keyof EmulateMediaOptions] === value);
+    if (refused) {
+      const [name, value] = refused;
+      throw new Error(
+        `page.emulateMedia(${JSON.stringify(options)}) cannot run on ${phone}: it ignores ${name} ${JSON.stringify(value)}, so the page would never show it`,
+      );
+    }
+    await page.emulateMedia(options);
+  }
+
   return new Proxy(page, {
     get(target, prop, receiver) {
       if (prop === 'goto') return (url: string, options?: object) => target.goto(new URL(url, baseURL).href, options);
       if (prop === 'setViewportSize') return setViewportSize;
+      if (prop === 'emulateMedia') return emulateMedia;
       if (prop === 'keyboard') return keyboard;
       if (prop === 'mouse') return mouse;
       if (prop === 'touchscreen') return touchscreen;

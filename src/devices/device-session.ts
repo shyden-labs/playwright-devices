@@ -79,7 +79,16 @@ export function iosSession({ page, tab, safari, wda, baseURL, file }: IosSession
         await requireFront();
         await wda.dismissSafariBanners();
       };
-      return realInputPage(raw, { phone: 'the iPhone', input: wda, readScreenMap: screenMapOf(raw, wda), beforeInput, baseURL });
+      // On the real iPhone Air forced colours never reached the page, with no error (shyden-labs/playwright-devices#120,
+      // issuecomment-8210526914); every other media setting did.
+      return realInputPage(raw, {
+        phone: 'the iPhone',
+        input: wda,
+        readScreenMap: screenMapOf(raw, wda),
+        beforeInput,
+        baseURL,
+        cannotEmulate: { forcedColors: 'active' },
+      });
     },
   });
   return {
