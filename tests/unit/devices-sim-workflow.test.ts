@@ -416,3 +416,37 @@ describe('devices-sim.yml cache budget', () => {
     expect(total + OTHER_CACHES).toBeLessThan(STORE);
   });
 });
+
+describe('devices-sim.yml old emulator copies', () => {
+  // shyden-labs/playwright-devices#271: each save on main has a new key, so the copies before it stay in the 10 GB
+  // store until GitHub evicts something, and its eviction picks the least recently used entry, not the oldest copy.
+  const jobOf = (name: string) => new RegExp(`\\n {2}${name}:\\n((?: {4}.*\\n|\\n)+)`).exec(workflow)?.[1] ?? '';
+  const prune = jobOf('prune-emulator-caches');
+  const profiles =
+    /profile: \[([^\]]+)\]/
+      .exec(workflow)?.[1]
+      ?.split(',')
+      .map((p) => p.trim().replace(/'/g, '')) ?? [];
+
+  it('are deleted by a job of their own, only on main, once the emulator jobs have saved, whatever they ended with', () => {
+    expect(prune).toMatch(/^ {4}needs: android-emulator\n/);
+    expect(prune).toContain("    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'\n");
+  });
+
+  it('is the only job that may delete caches, and it checks nothing out', () => {
+    expect(prune).toContain('    permissions:\n      actions: write\n    steps:');
+    expect(prune).not.toContain('actions/checkout@');
+    expect(workflow.match(/actions: write/g)).toHaveLength(1);
+  });
+
+  it("keeps each profile's newest copy on main and deletes the rest", () => {
+    expect(profiles).toEqual(['pixel_9', 'pixel_tablet']);
+    expect(prune).toContain(`for profile in ${profiles.join(' ')}; do`);
+    expect(prune).toContain(
+      'gh cache list --ref refs/heads/main --key "avd-36-google_apis_playstore-x86_64-$profile-v1-" --sort created_at --order desc',
+    );
+    expect(prune).toContain('tail -n +2');
+    expect(prune).toContain('gh cache delete "$key"');
+    expect(prune).toContain('GH_TOKEN: ${{ github.token }}');
+  });
+});
