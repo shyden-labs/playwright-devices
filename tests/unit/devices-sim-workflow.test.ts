@@ -47,7 +47,7 @@ describe('devices-sim.yml emulator SDK', () => {
   it('restores the system image and emulator from a cache before the emulator action can download them', () => {
     // shyden-labs/playwright-devices#52: round 42 (run 45515452121) lost the pixel_tablet job 20 s in, before
     // the journey, when Google's emulator download ended in "Premature EOF". Shyden, 2026-11-25: cache the
-    // downloads; with no cache, a failed download fails fast (the action runs each sdkmanager install once).
+    // downloads (AC2, amended 2026-12-30: a failed download is tried again, see the next test).
     const steps = stepsOf(workflow);
     const cacheAt = steps.findIndex((step) => /- id: sdk-cache\n\s+uses: actions\/cache@v\d/.test(step));
     const emulatorAt = steps.findIndex((step) => step.includes('reactivecircus/android-emulator-runner@'));
@@ -63,6 +63,24 @@ describe('devices-sim.yml emulator SDK', () => {
     expect(cache).toMatch(/key: android-sdk-36-google_apis_playstore-x86_64-/);
     const evidence = steps.find((step) => step.includes('cache-hit=$CACHE_HIT'));
     expect(evidence).toContain(`${image}/package.xml`);
+  });
+
+  it('downloads what the cache lacks in a step of its own that tries a failed download again, before the emulator action', () => {
+    // shyden-labs/playwright-devices#52 AC2 (amended 2026-12-30 to Shyden's download rule of 2026-12-13): the
+    // action runs each sdkmanager install once, so the parts it would download are fetched first, with tries.
+    const steps = stepsOf(workflow);
+    const cacheAt = steps.findIndex((step) => step.includes('- id: sdk-cache'));
+    const fetchAt = steps.findIndex((step) => step.includes('research/devices/ci/fetch-android-sdk.sh'));
+    const emulatorAt = steps.findIndex((step) => step.includes('reactivecircus/android-emulator-runner@'));
+    expect(fetchAt).toBeGreaterThan(cacheAt);
+    expect(fetchAt).toBeLessThan(emulatorAt);
+    const fetch = steps[fetchAt] ?? '';
+    expect(fetch).toContain("if: steps.sdk-cache.outputs.cache-hit != 'true'");
+    expect(fetch).toContain(
+      "bash research/devices/ci/fetch-android-sdk.sh emulator 'system-images;android-36;google_apis_playstore;x86_64'",
+    );
+    // Three tries of at most 5 min each, 20 s apart (the script's defaults), fit inside the step's own limit.
+    expect(Number(/\btimeout-minutes: (\d+)/.exec(fetch)?.[1])).toBeGreaterThanOrEqual(16);
   });
 });
 

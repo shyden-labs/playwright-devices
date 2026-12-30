@@ -172,7 +172,8 @@ jobs:
 
   android-emulator:
     runs-on: ubuntu-26.04
-    timeout-minutes: 85
+    # 85 min, plus the 17 of the SDK download step a cache miss runs (shyden-labs/playwright-devices#52).
+    timeout-minutes: 102
     strategy:
       fail-fast: false
       matrix:
@@ -199,7 +200,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       # shyden-labs/playwright-devices#52: the emulator action downloads the system image and emulator from
       # Google on every run, and round 42 lost a job to "Premature EOF". Restored here, sdkmanager finds them
-      # installed. With no cache, a failed download fails the action's step at once (one attempt, no retry).
+      # installed. With no cache, the next step downloads them first, trying a failed download again.
       - id: sdk-cache
         uses: actions/cache@v6.1.0
         with:
@@ -207,6 +208,11 @@ jobs:
             /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
             /usr/local/lib/android/sdk/emulator
           key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
+      # shyden-labs/playwright-devices#52 AC2 (Shyden's download rule, 2026-12-13): the action runs each install once, so
+      # a cache miss downloads here, up to 3 tries of 5 min each, 20 s apart, each failure named.
+      - if: steps.sdk-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 17
+        run: bash research/devices/ci/fetch-android-sdk.sh emulator 'system-images;android-36;google_apis_playstore;x86_64'
       # shyden-labs/playwright-devices#56 (Shyden, 2026-12-26: "Saved updated emulator"): the emulator is kept saved
       # with Google Play's updates already in, as android-emulator-runner's README "AVD snapshot caching" does it.
       # Play updated itself mid-route and took Chrome down (rounds 50513679630, 51823447624). The newest saved
