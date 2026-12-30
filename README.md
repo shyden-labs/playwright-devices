@@ -91,6 +91,8 @@ These calls are Playwright's own and work the same on the phones, measured on a 
 | `page.addInitScript`, with an argument, before the page's own scripts | Works | Works | Works |
 | `page.on('pageerror')` | Works | Works | Works |
 | `page.clock.setFixedTime` | Works | Works | Works |
+| `page.emulateMedia`: `colorScheme`, `reducedMotion`, `contrast`, `media` (shyden-labs/playwright-devices#120) | Works | Works | Works |
+| `page.emulateMedia`: `forcedColors: 'active'` | Fails at once, naming the setting and the phone: Safari ignores it | Works | Works |
 
 On a phone project the test's `context` and `browser` are not the phone's, so anything asked of them fails at once by name, such as `not routed to the phone yet: context.addCookies` (shyden-labs/playwright-devices#132) or `not routed to the phone yet: browser.newPage` (shyden-labs/playwright-devices#207). `browser.newContext()` still answers, as Playwright itself calls it, but the context it gives refuses pages, cookies and the rest in the same way. On a desktop project both are Playwright's own.
 
