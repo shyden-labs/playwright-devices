@@ -49,7 +49,7 @@ describe('devices-sim.yml emulator SDK', () => {
     // the journey, when Google's emulator download ended in "Premature EOF". Shyden, 2026-11-25: cache the
     // downloads; with no cache, a failed download fails fast (the action runs each sdkmanager install once).
     const steps = stepsOf(workflow);
-    const cacheAt = steps.findIndex((step) => /- id: sdk-cache\n\s+uses: actions\/cache@v\d/.test(step));
+    const cacheAt = steps.findIndex((step) => /- id: sdk-cache\n\s+uses: actions\/cache\/restore@v\d/.test(step));
     const emulatorAt = steps.findIndex((step) => step.includes('reactivecircus/android-emulator-runner@'));
     expect(cacheAt).toBeGreaterThan(-1);
     expect(cacheAt).toBeLessThan(emulatorAt);
@@ -63,6 +63,25 @@ describe('devices-sim.yml emulator SDK', () => {
     expect(cache).toMatch(/key: android-sdk-36-google_apis_playstore-x86_64-/);
     const evidence = steps.find((step) => step.includes('cache-hit=$CACHE_HIT'));
     expect(evidence).toContain(`${image}/package.xml`);
+  });
+
+  it('saves the downloaded SDK only from main, after the first boot installed it, so every pull request restores it', () => {
+    // shyden-labs/playwright-devices#271: a cache saved on a pull request's ref serves no other pull request and only
+    // fills the 10 GB store, evicting the copies main saved.
+    const steps = stepsOf(workflow);
+    const restore = steps.find((step) => /- id: sdk-cache\n/.test(step)) ?? '';
+    const primeAt = steps.findIndex((step) => step.includes('- id: prime\n'));
+    const saveAt = steps.findIndex(
+      (step) => step.includes('actions/cache/save@') && step.includes('android-sdk-36-google_apis_playstore-x86_64-'),
+    );
+    expect(primeAt).toBeGreaterThan(-1);
+    expect(saveAt).toBeGreaterThan(primeAt);
+    const save = steps[saveAt];
+    expect(save).toContain(
+      "if: steps.sdk-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+    );
+    const pathsAndKey = (step: string) => /path: \|\n[\s\S]*?key: .+/.exec(step)?.[0];
+    expect(pathsAndKey(save)).toBe(pathsAndKey(restore));
   });
 });
 
