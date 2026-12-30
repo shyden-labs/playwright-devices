@@ -103,11 +103,28 @@ const KEYBOARD_BAR_ID = 'accessory_bar_contents';
 const KEYBOARD_VIEW_ID = 'keyboard_accessory';
 
 /**
+ * Chrome's bottom toolbar (Home, New tab, Tabs), drawn over the page area's bottom while it shows: a tap there reaches
+ * Chrome, not the page (pixel_9 emulator, round 52697361080: frame at y 142, page area 0,0-1080,2282, the toolbar
+ * 0,2051-1080,2282, so from screen y 2193; the Colour tap at 2216 opened a New Tab Page;
+ * shyden-labs/playwright-devices#279).
+ */
+const BOTTOM_TOOLBAR_ID = 'bottom_app_bar_container';
+
+/**
  * Chrome's page area, ending at the top of its bar above the keyboard when that bar is on the screen, with where
- * the bar's view starts taking the touches.
+ * the bar's view or the bottom toolbar starts taking the touches.
  */
 function pageAreaOf(listing: string): PageArea | undefined {
-  const views = chromeViews(listing, [PAGE_AREA_ID, KEYBOARD_BAR_ID, KEYBOARD_VIEW_ID, TOOLBAR_ID]);
+  const views = chromeViews(listing, [PAGE_AREA_ID, KEYBOARD_BAR_ID, KEYBOARD_VIEW_ID, TOOLBAR_ID, BOTTOM_TOOLBAR_ID]);
+  const area = keyboardAreaOf(views);
+  if (area === undefined) return undefined;
+  const bottomBar = views.get(BOTTOM_TOOLBAR_ID);
+  if (bottomBar === undefined || bottomBar.y <= area.y || bottomBar.y >= area.y + area.height) return area;
+  return { ...area, bottomBar, coveredFrom: Math.min(area.coveredFrom ?? bottomBar.y, bottomBar.y) };
+}
+
+/** The page area cut at the bar above the keyboard, with where the bar's view starts taking the touches. */
+function keyboardAreaOf(views: ReturnType<typeof chromeViews>): PageArea | undefined {
   const holder = views.get(PAGE_AREA_ID);
   if (holder === undefined) return undefined;
   // Chrome's toolbar box rides along, so each aim's notes show where it ends (shyden-labs/playwright-devices#240).
@@ -121,6 +138,15 @@ function pageAreaOf(listing: string): PageArea | undefined {
   const area = { ...whole, height: bar.y - whole.y, bar, whole: holder };
   const view = views.get(KEYBOARD_VIEW_ID);
   return view === undefined || view.y >= bar.y ? area : { ...area, coveredFrom: view.y };
+}
+
+/**
+ * What of Chrome's covers a screen point in a page area: its bottom toolbar from its top (shyden-labs/playwright-devices#279),
+ * else its bar above the keyboard from where that starts covering (shyden-labs/playwright-devices#240).
+ */
+function coverOf(area: PageArea | undefined, point: ScreenPoint): string | undefined {
+  if (area?.coveredFrom === undefined || point.y < area.coveredFrom) return undefined;
+  return area.bottomBar !== undefined && point.y >= area.bottomBar.y ? "Chrome's bottom toolbar" : "Chrome's bar above the keyboard";
 }
 
 /**
@@ -266,10 +292,7 @@ export function connectAndroidScreen({ adb, clock = realClock }: AndroidScreenOp
      * takes every touch from where it starts covering (pixel_tablet emulator, Chrome 159, round 52424709910: a tap at
      * 770 under the bar from 720 never reached the page; shyden-labs/playwright-devices#240).
      */
-    coverAt: (point: ScreenPoint): Promise<string | undefined> =>
-      Promise.resolve(
-        lastArea?.coveredFrom !== undefined && point.y >= lastArea.coveredFrom ? "Chrome's bar above the keyboard" : undefined,
-      ),
+    coverAt: (point: ScreenPoint): Promise<string | undefined> => Promise.resolve(coverOf(lastArea, point)),
 
     /** One real finger dragged from `from` to `to`, in the phone's pixels. */
     async swipe(from: ScreenPoint, to: ScreenPoint): Promise<void> {
