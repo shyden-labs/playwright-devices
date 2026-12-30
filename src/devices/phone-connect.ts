@@ -28,6 +28,8 @@ export interface AndroidPhone {
 
 /** Everything the connection does outside this process. */
 export interface ConnectEffects {
+  /** Ends Safari and launches it again through WebDriverAgent at `wdaUrl`, then waits for the proxy at `proxyUrl` to list its tab (shyden-labs/playwright-devices#252). */
+  restartSafari(wdaUrl: string, proxyUrl: string): Promise<void>;
   /** Waits until Safari has answered everything an earlier connection asked (shyden-labs/playwright-devices#188). */
   awaitLateAnswers(url: string): Promise<void>;
   webkitOverCDP(url: string): Promise<Browser>;
@@ -99,13 +101,15 @@ async function connectIphone(env: NodeJS.ProcessEnv, baseURL: string, files: Pho
   if (simulator) await effects.copyToSimulator(udid, runnerId, files.document);
   else await effects.copyToIphone(udid, runnerId, files.document);
   const proxy = env.IWDP_URL ?? DEFAULTS.IWDP_URL;
+  const wdaUrl = env.WDA_URL ?? DEFAULTS.WDA_URL;
+  await effects.restartSafari(wdaUrl, proxy);
   await effects.awaitLateAnswers(proxy);
   const browser = await effects.webkitOverCDP(proxy);
   const page = await onlyTab(browser);
   const safari = effects.safariTabs(proxy);
   const [tab] = await safari.list();
   if (tab === undefined) throw new Error(`the debug proxy at ${proxy} lists no Safari tab`);
-  const wda = await effects.connectWda(env.WDA_URL ?? DEFAULTS.WDA_URL);
+  const wda = await effects.connectWda(wdaUrl);
   const file = { folder: env.IOS_FILE_FOLDER ?? DEFAULTS.IOS_FILE_FOLDER, label: parse(files.document).name };
   // On a real iPhone, `start` uninstalls the runner and its Documents with it; a simulator's copy is removed here (shyden-labs/playwright-devices#73).
   const removeDocument = simulator ? () => effects.removeFromSimulator(udid, runnerId, files.document) : () => Promise.resolve();
