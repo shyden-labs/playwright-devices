@@ -67,6 +67,16 @@ describe('devices-sim.yml emulator SDK', () => {
 });
 
 describe('devices-sim.yml triggers', () => {
+  it('also runs on a push to main, with the same paths, so the emulator saved there serves every pull request', () => {
+    // shyden-labs/playwright-devices#271: only a run on main can save a cache that every pull request restores.
+    const on = /^on:\n((?: {2}.*\n|\n)+?)(?=\S)/m.exec(workflow)?.[1] ?? '';
+    const blockOf = (event: string) => new RegExp(`\n {2}${event}:\n((?: {4}.+\n)+)`).exec(`\n${on}`)?.[1] ?? '';
+    const pathsOf = (block: string) => [...block.matchAll(/ {6}- '(.+)'/g)].map((match) => match[1]);
+    expect(blockOf('push')).toMatch(/^ {4}branches: \[main\]\n/);
+    expect(pathsOf(blockOf('push'))).toEqual(pathsOf(blockOf('pull_request')));
+    expect(pathsOf(blockOf('push'))).toHaveLength(4);
+  });
+
   it('runs a round when the phone library changes, not only the research around it', () => {
     // The library moved from research/devices to src/devices (shyden-labs/playwright-devices#54); the paths stayed behind.
     const paths = /\n {4}paths:\n((?: {6}- .+\n)+)/.exec(workflow)?.[1] ?? '';
@@ -274,11 +284,15 @@ describe('devices-sim.yml saved emulator', () => {
     expect(prime).toContain('emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim\n');
   });
 
-  it('saves a new copy, under the restored paths, only when that boot found something to update', () => {
+  // shyden-labs/playwright-devices#271: a pull request's cache "cannot be restored by the base branch or other pull
+  // requests targeting that base branch", while every run can restore the default branch's (GitHub's "Dependency
+  // caching reference"). Saved from each pull request, two 6.8 GB copies per ref outgrew the 10 GB store and were
+  // evicted; saved from main alone, one copy per profile serves every pull request.
+  it('saves a new copy, under the restored paths, only from main and only when that boot found something to update', () => {
     expect(saveAt).toBeGreaterThan(primeAt);
     expect(saveAt).toBeLessThan(routesAt);
     const save = steps[saveAt] ?? '';
-    expect(save).toContain("if: steps.prime.outputs.refresh == 'true'");
+    expect(save).toContain("if: steps.prime.outputs.refresh == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'");
     expect(pathsOf(save)).toEqual(['~/.android/avd/*', '~/.android/adb*']);
     expect(save).toContain(`key: ${KEY}\${{ github.run_id }}-\${{ github.run_attempt }}`);
   });
