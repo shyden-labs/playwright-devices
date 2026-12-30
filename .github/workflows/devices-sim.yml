@@ -212,8 +212,9 @@ jobs:
       # shyden-labs/playwright-devices#52: the emulator action downloads the system image and emulator from
       # Google on every run, and round 42 lost a job to "Premature EOF". Restored here, sdkmanager finds them
       # installed. With no cache, a failed download fails the action's step at once (one attempt, no retry).
+      # Saved after the first boot, and only on main (shyden-labs/playwright-devices#271), as the emulator is below.
       - id: sdk-cache
-        uses: actions/cache@v6.1.0
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
@@ -247,6 +248,14 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: zsh research/devices/ci/prime-android-emulator.zsh emulator-5554
+      # The SDK the first boot installed, when none was restored; only on main, as the emulator below.
+      - if: steps.sdk-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
+            /usr/local/lib/android/sdk/emulator
+          key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
       # Saved before the routes, so a failed route still keeps the updated emulator; only when this boot changed it, and
       # only on main (shyden-labs/playwright-devices#271): a pull request's cache serves no other pull request, and two
       # 6.8 GB copies per pull request outgrew the 10 GB store, so each round found none.
