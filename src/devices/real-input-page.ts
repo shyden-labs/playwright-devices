@@ -162,7 +162,15 @@ export interface RealInputPageOptions {
   /** Resolves relative URLs: Playwright gives the iOS route no context of its own to hold it. */
   baseURL: string;
   clock?: WdaClock;
+  /**
+   * The `page.emulateMedia` settings this phone cannot show: Playwright's call takes them with no error, yet the page
+   * never sees them, so asking for one fails at once instead (shyden-labs/playwright-devices#120 AC4).
+   */
+  cannotEmulate?: EmulateMediaOptions;
 }
+
+/** What `page.emulateMedia` takes. */
+type EmulateMediaOptions = NonNullable<Parameters<Page['emulateMedia']>[0]>;
 
 /** Locator methods that make a locator, so the result stays on real input. */
 const LOCATOR_MAKERS = new Set([

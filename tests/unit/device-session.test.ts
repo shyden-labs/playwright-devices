@@ -88,6 +88,20 @@ describe('iosSession', () => {
     );
   });
 
+  it('refuses forced colours, which the real iPhone ignores (shyden-labs/playwright-devices#120)', async () => {
+    const asked: object[] = [];
+    const shown = {
+      on: () => shown,
+      emulateMedia: (options: object) => (asked.push(options), Promise.resolve()),
+    } as unknown as Page;
+    const session = iosSession({ page: shown, wda: fakeWda([]), baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
+
+    await expect(session.page.emulateMedia({ forcedColors: 'active' })).rejects.toThrow(
+      'page.emulateMedia({"forcedColors":"active"}) cannot run on the iPhone: it ignores forcedColors "active"',
+    );
+    expect(asked).toEqual([]);
+  });
+
   it('routes each native step through WebDriverAgent', async () => {
     const wda = fakeWda(['Choose File', 'Browse', 'On My iPhone']);
     const session = iosSession({ page, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
@@ -210,6 +224,19 @@ describe('androidSession', () => {
     await expect(session.page.setViewportSize({ width: 320, height: 640 })).rejects.toThrow(
       'cannot run on the Android phone: a real phone keeps its own width, 412 CSS pixels here',
     );
+  });
+
+  it('hands forced colours to Playwright, which reach the page on both Android routes (shyden-labs/playwright-devices#120)', async () => {
+    const asked: object[] = [];
+    const shown = {
+      on: () => shown,
+      emulateMedia: (options: object) => (asked.push(options), Promise.resolve()),
+    } as unknown as Page;
+    const session = await androidSession({ page: shown, adb: fakeAdb().adb, baseURL: 'http://127.0.0.1:4321', files });
+
+    await session.page.emulateMedia({ forcedColors: 'active' });
+
+    expect(asked).toEqual([{ forcedColors: 'active' }]);
   });
 
   it('stages the document in Downloads and the photo in Pictures before the test, so the pickers list them', async () => {
