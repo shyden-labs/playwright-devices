@@ -76,7 +76,7 @@ describe('devices-sim.yml emulator SDK', () => {
     );
     expect(primeAt).toBeGreaterThan(-1);
     expect(saveAt).toBeGreaterThan(primeAt);
-    const save = steps[saveAt];
+    const save = steps[saveAt] ?? '';
     expect(save).toContain(
       "if: steps.sdk-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'",
     );
