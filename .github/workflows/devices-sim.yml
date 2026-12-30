@@ -240,7 +240,13 @@ jobs:
           profile: ${{ matrix.profile }}
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: zsh research/devices/ci/prime-android-emulator.zsh emulator-5554
+          # MEASURING ONLY (shyden-labs/playwright-devices#271): how much of /data is in use, and whether a trim
+          # inside the emulator frees space the saved disk image can then drop.
+          script: |
+            zsh research/devices/ci/prime-android-emulator.zsh emulator-5554
+            adb -s emulator-5554 shell df -k /data || true
+            adb -s emulator-5554 shell sm fstrim || echo "sm fstrim failed: $?"
+            adb -s emulator-5554 shell df -k /data || true
       # MEASURING ONLY (shyden-labs/playwright-devices#271): what the saved emulator holds, file by file, on disk and
       # compressed the way actions/cache compresses (zstd -T0 --long=30).
       - if: always()
@@ -250,6 +256,13 @@ jobs:
             printf '%s\tapparent=%s\tdisk=%s\tzstd=%s\n' "$f" "$(stat -c %s "$f")" "$(du -B1 "$f" | cut -f1)" "$(zstd -q -T0 --long=30 -c "$f" | wc -c)"
           done
           tar --posix -cf - -C ~ .android/avd .android/adbkey .android/adbkey.pub 2>/dev/null | zstd -q -T0 --long=30 | wc -c
+          df -h / /mnt || true
+          qi=/usr/local/lib/android/sdk/emulator/qemu-img
+          img=~/.android/avd/test.avd/userdata-qemu.img.qcow2
+          "$qi" info "$img" || true
+          sudo mkdir -p /mnt/m271 && sudo chown "$USER" /mnt/m271
+          "$qi" convert -O qcow2 "$img" /mnt/m271/compact.qcow2 && printf 'compact\tapparent=%s\tzstd=%s\n' "$(stat -c %s /mnt/m271/compact.qcow2)" "$(zstd -q -T0 --long=30 -c /mnt/m271/compact.qcow2 | wc -c)" || echo "convert failed: $?"
+          rm -rf /mnt/m271
       # Saved before the routes, so a failed route still keeps the updated emulator; only when this boot changed it.
       - if: steps.prime.outputs.refresh == 'true'
         uses: actions/cache/save@v6.1.0
