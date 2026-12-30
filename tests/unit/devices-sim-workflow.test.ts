@@ -232,8 +232,9 @@ describe('devices-sim.yml journey evidence', () => {
     // which a cancelled job loses.
     const step = steps[journey] ?? '';
     expect(step).toContain('shell: bash');
-    expect(step).toContain(
-      'run: zsh research/devices/run-journey.zsh ios-sim "$UDID" 2>&1 | tee "research/devices/evidence/ios-sim-$UDID-console.log"',
+    // The journey is the step's last command, so its exit (through pipefail) is the step's.
+    expect(step.replace(/(\n\s*#.*)+\s*$/, '')).toMatch(
+      /\n {10}zsh research\/devices\/run-journey\.zsh ios-sim "\$UDID" 2>&1 \| tee "research\/devices\/evidence\/ios-sim-\$UDID-console\.log"$/,
     );
   });
 

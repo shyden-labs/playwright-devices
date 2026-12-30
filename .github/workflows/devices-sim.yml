@@ -116,17 +116,36 @@ jobs:
         timeout-minutes: 20
         # bash's step shell runs with pipefail, so the journey's exit still fails the step through tee.
         shell: bash
-        run: zsh research/devices/run-journey.zsh ios-sim "$UDID" 2>&1 | tee "research/devices/evidence/ios-sim-$UDID-console.log"
+        # What WebDriverAgent's runner does while it logs nothing (23.5 s after a 0.4 s snapshot in round
+        # 52688155148): macOS `sample` takes 3 s of the runner's stacks every 5 s through the journey, each file
+        # named by its UTC start to line up with WebDriverAgent's log; the next step stops it
+        # (shyden-labs/playwright-devices#55).
+        run: |
+          samples="research/devices/evidence/ios-sim-$UDID-wda-samples"
+          mkdir -p "$samples"
+          nohup bash -c '
+            while :; do
+              if pid=$(pgrep -n -f WebDriverAgentRunner-Runner); then
+                sample "$pid" 3 10 -mayDie -file "$1/sample-$(date -u +%H%M%S).txt" > /dev/null 2>&1
+                sleep 2
+              else
+                sleep 1
+              fi
+            done' sampler "$samples" > /dev/null 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/wda-sampler.pid"
+          zsh research/devices/run-journey.zsh ios-sim "$UDID" 2>&1 | tee "research/devices/evidence/ios-sim-$UDID-console.log"
       # The simulator's own log of Safari, its web pages, the inspector and crashes, which says why a page went away
       # (round 51828486102); the Android job's logcat does the same there.
       - if: always()
         timeout-minutes: 3
         env:
           UDID: ${{ steps.sim.outputs.udid }}
-        run: >-
-          xcrun simctl spawn "$UDID" log show --last 25m --style compact
-          --predicate 'process == "MobileSafari" OR process == "com.apple.WebKit.WebContent" OR process == "webinspectord" OR process == "ReportCrash"'
-          > "research/devices/evidence/ios-sim-$UDID-simulator-log.txt"
+        # It first ends the journey's WebDriverAgent sampler, so the probes after it run unsampled.
+        run: |
+          if [ -f "$RUNNER_TEMP/wda-sampler.pid" ]; then kill "$(cat "$RUNNER_TEMP/wda-sampler.pid")" || echo "The WebDriverAgent sampler had already ended."; fi
+          xcrun simctl spawn "$UDID" log show --last 25m --style compact \
+            --predicate 'process == "MobileSafari" OR process == "com.apple.WebKit.WebContent" OR process == "webinspectord" OR process == "ReportCrash"' \
+            > "research/devices/evidence/ios-sim-$UDID-simulator-log.txt"
       # The journey's own evidence, kept before the probes run: round 51815627784 was cancelled mid-upload after
       # them and kept nothing (shyden-labs/playwright-devices#38).
       - if: always()
