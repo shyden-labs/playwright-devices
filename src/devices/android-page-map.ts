@@ -53,6 +53,8 @@ export interface PageArea extends ScreenRect {
   whole?: ScreenRect;
   /** Chrome's toolbar above the page, listed only while it shows: the page then starts at its bottom. */
   toolbar?: ScreenRect;
+  /** Chrome's bottom toolbar, when it shows over the page: kept for the notes; it covers from its top (coveredFrom). */
+  bottomBar?: ScreenRect;
 }
 
 /** The part of Playwright's `Page` the map needs. */
