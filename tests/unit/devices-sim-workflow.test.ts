@@ -232,8 +232,9 @@ describe('devices-sim.yml journey evidence', () => {
     // which a cancelled job loses.
     const step = steps[journey] ?? '';
     expect(step).toContain('shell: bash');
-    expect(step).toContain(
-      'run: zsh research/devices/run-journey.zsh ios-sim "$UDID" 2>&1 | tee "research/devices/evidence/ios-sim-$UDID-console.log"',
+    // The journey is the step's last command, so its exit (through pipefail) is the step's.
+    expect(step.replace(/(\n\s*#.*)+\s*$/, '')).toMatch(
+      /\n {10}zsh research\/devices\/run-journey\.zsh ios-sim "\$UDID" 2>&1 \| tee "research\/devices\/evidence\/ios-sim-\$UDID-console\.log"$/,
     );
   });
 
@@ -345,5 +346,21 @@ describe('devices-sim.yml emulator prime limit', () => {
     expect(primeMinutes * 60).toBeGreaterThan(waits + 4 * probeWait + hygieneWait + 2 * 15);
     const stepMinutes = [...job.matchAll(/\n {8}timeout-minutes: (\d+)/g)].reduce((sum, match) => sum + Number(match[1]), 0);
     expect(Number(/\n {4}timeout-minutes: (\d+)/.exec(job)?.[1])).toBeGreaterThan(stepMinutes);
+  });
+});
+
+describe('devices-sim.yml WebDriverAgent sampler', () => {
+  it("samples WebDriverAgent's runner through the iOS journey into its evidence, and stops it right after", () => {
+    // shyden-labs/playwright-devices#55, round 52688155148: WebDriverAgent logged nothing for 23.5 s after a
+    // 0.4 s snapshot; only a sample of the runner process can say what it was doing. No step of its own: the
+    // job's step limits leave no minute spare.
+    const steps = stepsOf(workflow);
+    const journey = steps.findIndex((step) => step.includes('-console.log'));
+    expect(journey).toBeGreaterThan(-1);
+    expect(steps[journey]).toContain('sample "$pid"');
+    expect(steps[journey]).toContain('WebDriverAgentRunner-Runner');
+    expect(steps[journey]).toContain('research/devices/evidence/ios-sim-$UDID-wda-samples');
+    expect(steps[journey + 1]).toMatch(/- if: always\(\)\n/);
+    expect(steps[journey + 1]).toMatch(/kill "\$\(cat "\$RUNNER_TEMP\/wda-sampler\.pid"\)"/);
   });
 });
