@@ -16,6 +16,7 @@ import {
 } from './android-native.ts';
 import { androidScreenMapOf } from './android-page-map.ts';
 import { androidFingerScroll, iosFingerScroll, type Adb, type IosSwiper } from './finger-scroll.ts';
+import { shotMarkerReader } from './marker-in-shot.ts';
 import { screenMapOf, type MarkerReader } from './screen-marker.ts';
 import { iosChooseFile, iosChooseOption, iosChoosePhoto, iosClosePicker, type FileInFiles, type NativeScreen } from './ios-native.ts';
 import { androidTabs } from './android-tabs.ts';
@@ -95,7 +96,7 @@ export function iosSession({ page, tab, safari, wda, baseURL, file }: IosSession
       return realInputPage(raw, {
         phone: 'the iPhone',
         input: wda,
-        readScreenMap: screenMapOf(raw, wda),
+        readScreenMap: screenMapOf(raw, shotMarkerReader(wda)),
         beforeInput,
         underStatusBar: STATUS_BAR_POINTS,
         baseURL,

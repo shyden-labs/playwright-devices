@@ -1,9 +1,22 @@
 import type { Page } from '@playwright/test';
+import { PNG } from 'pngjs';
 import { describe, expect, it } from 'vitest';
 import { androidSession, iosSession, touchesSeen, withNamedSteps } from '../../src/devices/device-session.ts';
 import { PHOTO_GRID_IMAGE } from '../../src/devices/ios-native.ts';
 import { visibility } from '../../src/devices/ios-tabs.ts';
 import type { Place } from '../../src/devices/real-input-page.ts';
+
+/**
+ * A screenshot of the stand-in's 400 by 800 point window, drawn at a quarter scale (100 by 200 pixels, small enough
+ * for a unit test's second), showing the magenta marker at the given box in points (marker-in-shot.ts).
+ */
+function markerShot(box = { x: 0, y: 0, width: 100, height: 100 }): Buffer {
+  const shot = new PNG({ width: 100, height: 200 });
+  for (let y = box.y / 4; y < (box.y + box.height) / 4; y += 1) {
+    for (let x = box.x / 4; x < (box.x + box.width) / 4; x += 1) shot.data.set([255, 0, 255, 255], (y * 100 + x) * 4);
+  }
+  return PNG.sync.write(shot);
+}
 
 /** A WebDriverAgent stand-in recording each step; `shown` is what the screen lists. */
 function fakeWda(shown: string[] = []) {
@@ -131,7 +144,7 @@ describe('iosSession', () => {
   });
 
   it('never taps in the 65 points under the status bar, where Safari presses nothing (shyden-labs/playwright-devices#215)', async () => {
-    const wda = fakeWda();
+    const wda = { ...fakeWda(), screenshot: () => Promise.resolve(markerShot()) };
     const place: Place = { box: { x: 0, y: 1, width: 40, height: 20 }, centreY: 11, view: { left: 0, top: 0, width: 400, height: 300 } };
     const button = { toString: () => 'the button', evaluate: () => Promise.resolve(place) };
     const topPage = {
@@ -150,6 +163,36 @@ describe('iosSession', () => {
 
     await expect(session.page.getByRole('button').tap()).rejects.toThrow('under the status bar (the top 65 points of the screen)');
     expect(wda.steps).toEqual(['swipe 200,75 -> 200,225']);
+  });
+
+  it("aims by where the screenshot shows the marker, not where WebDriverAgent's tree lists it, 21 pt off on the real Air (shyden-labs/playwright-devices#228)", async () => {
+    const taps: string[] = [];
+    const wda = {
+      ...fakeWda(),
+      rectOf: () => Promise.resolve({ x: 0, y: 89, width: 100, height: 100 }),
+      screenshot: () => Promise.resolve(markerShot({ x: 0, y: 68, width: 100, height: 100 })),
+      tapAt: (point: { x: number; y: number }) => {
+        taps.push(`tap ${point.x},${point.y}`);
+        return Promise.reject(new Error('tapped'));
+      },
+    };
+    const place: Place = { box: { x: 0, y: 100, width: 40, height: 20 }, centreY: 110, view: { left: 0, top: 0, width: 400, height: 300 } };
+    const button = { toString: () => 'the button', evaluate: () => Promise.resolve(place), evaluateHandle: () => Promise.resolve({}) };
+    const topPage = {
+      on: () => topPage,
+      isClosed: () => false,
+      evaluate: (read: unknown) => {
+        if (read === visibility) return Promise.resolve('visible');
+        if ((read as { name?: string }).name === 'whatShows') return Promise.resolve('[400,300,0,0,400,300,1]');
+        if ((read as { name?: string }).name === 'pageAt') return Promise.resolve('[0,0,400,300,0,0,400,300,1]');
+        return Promise.resolve({ cssLeft: 0, cssTop: 0, width: 400, height: 300 });
+      },
+      getByRole: () => button,
+    } as unknown as Page;
+    const session = iosSession({ page: topPage, wda, baseURL: 'http://mac.local:4321', file, ...fakeSafari() });
+
+    await expect(session.page.getByRole('button').tap()).rejects.toThrow('tapped');
+    expect(taps).toEqual(['tap 20,178']);
   });
 
   it('close shuts a picker left open, then ends the WebDriverAgent session', async () => {
@@ -188,6 +231,7 @@ describe('iosSession', () => {
       ...fakeWda(),
       dismissSafariBanners: () => Promise.resolve(void steps.push('clear banners')).then(() => []),
       tapAt: () => Promise.resolve(void steps.push('tap')),
+      screenshot: () => Promise.resolve(markerShot()),
     };
     const shownPage = {
       evaluate: (run: () => unknown) => {
