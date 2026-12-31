@@ -11,6 +11,14 @@ on:
       - 'research/devices/**'
       - 'playwright.devices.config.ts'
       - '.github/workflows/devices-sim.yml'
+  # shyden-labs/playwright-devices#271: a cache saved here, on the default branch, is one every pull request restores.
+  push:
+    branches: [main]
+    paths:
+      - 'src/devices/**'
+      - 'research/devices/**'
+      - 'playwright.devices.config.ts'
+      - '.github/workflows/devices-sim.yml'
 
 permissions:
   contents: read
@@ -182,6 +190,10 @@ jobs:
       fail-fast: false
       matrix:
         profile: ['pixel_9', 'pixel_tablet']
+    # actions: read lets the job list and download the artifacts of other runs (the saved emulators below).
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -204,9 +216,10 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       # shyden-labs/playwright-devices#52: the emulator action downloads the system image and emulator from
       # Google on every run, and round 42 lost a job to "Premature EOF". Restored here, sdkmanager finds them
-      # installed. With no cache, the next step downloads them first, trying a failed download again.
+      # installed. With no cache, the next step downloads them first, trying a failed download again. Saved after the
+      # first boot, and only on main (shyden-labs/playwright-devices#271), as the emulator is below.
       - id: sdk-cache
-        uses: actions/cache@v6.1.0
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
@@ -220,15 +233,29 @@ jobs:
       # shyden-labs/playwright-devices#56 (Shyden, 2026-12-26: "Saved updated emulator"): the emulator is kept saved
       # with Google Play's updates already in, as android-emulator-runner's README "AVD snapshot caching" does it.
       # Play updated itself mid-route and took Chrome down (rounds 50513679630, 51823447624). The newest saved
-      # copy is restored; each save has its own key, as a cache key cannot be written twice.
-      - id: avd-cache
-        uses: actions/cache/restore@v6.1.0
+      # copy is downloaded: a workflow artifact, as two 7 to 8 GB copies outgrew the 10 GB Actions cache
+      # (shyden-labs/playwright-devices#271). Only a run on main of this repository counts: a fork's pull request may
+      # name its branch main, but its head repository is the fork.
+      - id: avd-find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PROFILE: ${{ matrix.profile }}
+        # Named, so GitHub runs it with pipefail and a failed list fails the step.
+        shell: bash
+        run: |
+          run_id=$(gh api "repos/$GH_REPO/actions/artifacts?name=avd-$PROFILE&per_page=100" --jq '
+            [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | sort_by(.created_at) | last | .workflow_run.id // empty')
+          echo "Saved emulator for $PROFILE: ${run_id:-none, a fresh one is made} (run ${run_id:-})"
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+      - if: steps.avd-find.outputs.run-id != ''
+        uses: actions/download-artifact@v8.0.2
         with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-
+          name: avd-${{ matrix.profile }}
+          run-id: ${{ steps.avd-find.outputs.run-id }}
+          github-token: ${{ github.token }}
+          path: ~/.android
       # Boots it with its snapshot kept, until Play Store and Play services have updated, the announced updates of Chrome,
       # WebView, Play Store and Play services are in, and Play is quiet. The script's ceilings are 25 min for the updates and
       # 15 min for the quiet wait, and the probe for Play's deferred update job can add 9.5 min past the first, so 52 min
@@ -245,14 +272,29 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: zsh research/devices/ci/prime-android-emulator.zsh emulator-5554
-      # Saved before the routes, so a failed route still keeps the updated emulator; only when this boot changed it.
-      - if: steps.prime.outputs.refresh == 'true'
+      # The SDK the first boot installed, when none was restored; only on main, as the emulator below.
+      - if: steps.sdk-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6.1.0
         with:
           path: |
+            /usr/local/lib/android/sdk/system-images/android-36/google_apis_playstore/x86_64
+            /usr/local/lib/android/sdk/emulator
+          key: android-sdk-36-google_apis_playstore-x86_64-${{ runner.os }}-v1
+      # Saved before the routes, so a failed route still keeps the updated emulator; only when this boot changed it, and
+      # only on main, the one source the download above trusts (shyden-labs/playwright-devices#271). The emulator lives
+      # in a hidden folder, which upload-artifact leaves out unless told; level 1 is zlib's fastest, and a disk image's
+      # empty blocks still shrink.
+      - if: steps.prime.outputs.refresh == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: avd-${{ matrix.profile }}
+          path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-36-google_apis_playstore-x86_64-${{ matrix.profile }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 1
       # Its own limit, so the evidence steps after it still run (see the iOS journey step).
       - uses: reactivecircus/android-emulator-runner@v2.38.0
         timeout-minutes: 25
@@ -285,3 +327,30 @@ jobs:
             research/devices/evidence/android-emulator-packages-*.txt
             research/devices/evidence/android-emulator-logcat.txt
           if-no-files-found: warn
+  # Each save on main is a new artifact, kept 90 days, and only the newest is ever downloaded: this job deletes each
+  # profile's others. It alone may delete artifacts, and it runs none of the repository's code.
+  prune-saved-emulators:
+    needs: android-emulator
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # Named, so GitHub runs it with pipefail and a failed list or delete fails the step.
+        shell: bash
+        run: |
+          for profile in pixel_9 pixel_tablet; do
+            gh api --paginate "repos/$GH_REPO/actions/artifacts?name=avd-$profile&per_page=100" --jq '.artifacts[]' |
+              jq -rs '
+                (map(select(.workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id))
+                 | sort_by(.created_at) | last | .id) as $keep
+                | .[] | select(.id != $keep) | .id' |
+              while read -r id; do
+                echo "Deleting the older saved emulator avd-$profile, artifact $id"
+                gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+              done
+          done
