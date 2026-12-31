@@ -52,6 +52,10 @@ save_play_log() {
   kill $play_log_pid 2>/dev/null
   kill $installs_log_pid 2>/dev/null
   adb -s $serial logcat -d -s Finsky Finsky-background GmsCore PackageInstaller >$evidence/android-emulator-prime-logcat.txt
+  # Why a started job installed nothing (issuecomment-8214013321): the downloads, WebView's state and every job.
+  adb -s $serial logcat -d -s DownloadManager PackageInstaller >$evidence/android-emulator-prime-downloads.txt
+  adb -s $serial shell dumpsys package com.google.android.webview >$evidence/android-emulator-prime-webview.txt
+  adb -s $serial shell dumpsys jobscheduler >$evidence/android-emulator-prime-jobs.txt
 }
 
 # The installed versionCode of a package, the first entry dumpsys prints.

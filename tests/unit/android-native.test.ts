@@ -157,9 +157,14 @@ function chromeScreen({
   focused = true,
   message,
   toolbar,
+  bottomBar,
+  bottomBarShown = true,
 }: {
   /** Chrome's toolbar view (control_container), as its box inside the frame. */
   toolbar?: string;
+  /** Chrome's bottom toolbar (bottom_app_bar_container), as its box inside the frame. */
+  bottomBar?: string;
+  bottomBarShown?: boolean;
   holder?: string;
   bar?: string;
   barContents?: string;
@@ -191,6 +196,11 @@ function chromeScreen({
     lines.push(
       `          org.chromium.KeyboardAccessoryView{90436de ${barShown ? 'V' : 'G'}FE...... ......ID ${bar} #7f01073e app:id/keyboard_accessory alpha=1.0 viewInfo = }`,
       `            android.widget.LinearLayout{5051254 V.E...... ......ID ${barContents} #7f010052 app:id/accessory_bar_contents alpha=1.0 viewInfo = }`,
+    );
+  }
+  if (bottomBar !== undefined) {
+    lines.push(
+      `          org.chromium.chrome.browser.toolbar.bottom.ScrollingBottomViewResourceFrameLayout{7e8869e ${bottomBarShown ? 'V' : 'G'}.E...... ........ ${bottomBar} #7f010219 app:id/bottom_app_bar_container alpha=1.0 viewInfo = }`,
     );
   }
   if (message !== undefined) {
@@ -269,6 +279,64 @@ describe('real input on Android', () => {
       const screen = connectAndroidScreen({ adb: device.adb, clock: fakeClock() });
       expect(await screen.coverAt({ x: 540, y: 1314 })).toBeUndefined();
       expect(device.calls).toEqual([]);
+    });
+  });
+
+  describe("Chrome's bottom toolbar covers the page from its top (shyden-labs/playwright-devices#279)", () => {
+    // pixel_9 emulator, round 52697361080: the Colour tap at screen y 2216 landed on the toolbar's New tab button;
+    // dumpsys listed the frame at y 142, the page area 0,0-1080,2282 and the toolbar 0,2051-1080,2282 (screen y 2193).
+    const WITH_TOOLBAR = chromeScreen({ holder: '0,0-1080,2140', bottomBar: '0,1931-1080,2140' });
+
+    it('pageArea answers coveredFrom at its top and its box, when it shows inside the area', async () => {
+      const screen = connectAndroidScreen({ adb: fakeScreens([WITH_TOOLBAR]).adb, clock: fakeClock() });
+      expect(await screen.pageArea()).toEqual({
+        x: 0,
+        y: 120,
+        width: 1080,
+        height: 2140,
+        coveredFrom: 2051,
+        bottomBar: { x: 0, y: 2051, width: 1080, height: 209 },
+      });
+    });
+
+    it.each([
+      ['hidden', chromeScreen({ holder: '0,0-1080,2140', bottomBar: '0,1931-1080,2140', bottomBarShown: false })],
+      ["listed at the area's bottom edge", chromeScreen({ holder: '0,0-1080,2140', bottomBar: '0,2140-1080,2349' })],
+      ['listed above the area', chromeScreen({ holder: '0,100-1080,2140', bottomBar: '0,0-1080,100' })],
+    ])('pageArea counts nothing of it when it is %s', async (_where, listing) => {
+      const screen = connectAndroidScreen({ adb: fakeScreens([listing]).adb, clock: fakeClock() });
+      const area = await screen.pageArea();
+      expect(area.coveredFrom).toBeUndefined();
+      expect(area.bottomBar).toBeUndefined();
+    });
+
+    it('pageArea answers the smaller coveredFrom when the keyboard bar shows too', async () => {
+      const listing = chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', bottomBar: '0,1100-1080,1383' });
+      const screen = connectAndroidScreen({ adb: fakeScreens([listing]).adb, clock: fakeClock() });
+      expect((await screen.pageArea()).coveredFrom).toBe(1220);
+    });
+
+    it("pageArea keeps the keyboard bar's coveredFrom when the toolbar starts below it", async () => {
+      const listing = chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', bottomBar: '0,1200-1080,1383' });
+      const screen = connectAndroidScreen({ adb: fakeScreens([listing]).adb, clock: fakeClock() });
+      expect((await screen.pageArea()).coveredFrom).toBe(1314);
+    });
+
+    it.each([
+      ['at its top', 2051, "Chrome's bottom toolbar"],
+      ['below its top', 2216, "Chrome's bottom toolbar"],
+      ['just above it', 2050, undefined],
+    ])('coverAt names it %s', async (_where, y, cover) => {
+      const screen = connectAndroidScreen({ adb: fakeScreens([WITH_TOOLBAR]).adb, clock: fakeClock() });
+      await screen.pageArea();
+      expect(await screen.coverAt({ x: 391, y })).toBe(cover);
+    });
+
+    it('coverAt still names the keyboard bar over its own part when the toolbar starts below it', async () => {
+      const listing = chromeScreen({ holder: '0,0-1080,1383', bar: '0,1194-1080,1383', bottomBar: '0,1200-1080,1383' });
+      const screen = connectAndroidScreen({ adb: fakeScreens([listing]).adb, clock: fakeClock() });
+      await screen.pageArea();
+      expect(await screen.coverAt({ x: 540, y: 1314 })).toBe("Chrome's bar above the keyboard");
     });
   });
 
