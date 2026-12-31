@@ -36,6 +36,18 @@ describe('prime-android-emulator.zsh measures what Play does on the boot it prim
   });
 
   /**
+   * shyden-labs/playwright-devices#241, issuecomment-8214013321: on the tablet's stall Play started job 1-1337 and
+   * nothing installed, with no reason logged, and the saved logcat held only Play's tags. So the end of the script
+   * also keeps the download and installer lines, WebView's package state and every scheduled job.
+   */
+  it("saves the download manager's lines, WebView's package state and every scheduled job when the script ends", () => {
+    const body = /save_play_log\(\) \{([^}]*)\}/.exec(script)?.[1] ?? '';
+    expect(body).toContain('adb -s $serial logcat -d -s DownloadManager PackageInstaller >$evidence/android-emulator-prime-downloads.txt');
+    expect(body).toContain('adb -s $serial shell dumpsys package com.google.android.webview >$evidence/android-emulator-prime-webview.txt');
+    expect(body).toContain('adb -s $serial shell dumpsys jobscheduler >$evidence/android-emulator-prime-jobs.txt');
+  });
+
+  /**
    * Round 52430138301: Play's log names no WebView install, in a round where WebView never came and in round
    * 52343772156, where it did. Android logs each install under its own tags, so the prime keeps those from the start.
    */
