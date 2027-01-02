@@ -24,12 +24,6 @@ build_wda() {
     $wda/src/WebDriverAgent.xcodeproj/project.pbxproj
   grep -q 'uk.co.shyden.WebDriverAgentRunner;' $wda/src/WebDriverAgent.xcodeproj/project.pbxproj
 
-  # Memory and disk every 30 s while the build runs: the setup was cancelled with no output twice
-  # (shyden-labs/playwright-devices#46), and these lines are the last evidence before a cancel.
-  ( while :; do print "resources: $(memory_pressure -Q | tail -1); $(df -h / | awk 'NR==2 {print $4 " free on /"}')"; sleep 30; done ) &
-  monitor=$!
-  trap 'kill $monitor 2>/dev/null' EXIT
-
   # For any simulator: asked for one by id, xcodebuild listed none for 14 minutes and failed (round 50501941368).
   # Ad-hoc signed: unsigned, the runner is refused at launch with "Application failed preflight checks"
   # (measured 2026-11-18, Xcode 27.2).
@@ -52,6 +46,15 @@ build_wda() {
     codesign -f -s - --preserve-metadata=identifier,flags $app
   fi
 }
+
+# The runner's resources every 30 s for the whole setup, not only the build: the setup was cancelled with no output
+# twice (shyden-labs/playwright-devices#46), and the iPhone 18 Pro's runner was lost in it (shyden-labs/playwright-devices#293).
+source ${0:A:h}/resources.zsh
+sample_resources
+trap 'kill $resources_pid 2>/dev/null' EXIT
+# zsh runs no EXIT trap on a signal it does not trap: a step stopped on its limit left the sampler running.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 find_runner
 if [[ -n ${runner[1]:-} ]]; then
