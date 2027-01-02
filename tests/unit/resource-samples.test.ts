@@ -11,17 +11,27 @@ const helperPath = 'research/devices/ci/resources.zsh';
 const helper = existsSync(helperPath) ? readFileSync(helperPath, 'utf8') : '';
 const setup = readFileSync('research/devices/ci/setup-ios-sim.zsh', 'utf8');
 const journey = readFileSync('research/devices/run-journey.zsh', 'utf8');
+const workflow = readFileSync('.github/workflows/devices-sim.yml', 'utf8');
 const body = (name: string) => new RegExp(String.raw`^${name}\(\) \{\n([\s\S]*?)\n\}`, 'm').exec(helper)?.[1] ?? '';
 
 describe('resource samples', () => {
   it.each([
     ['memory pressure', 'memory_pressure -Q'],
     ['swap in use', 'sysctl -n vm.swapusage'],
+    ['the load average', 'sysctl -n vm.loadavg'],
     ['free disk', 'df -h /'],
     ['the five processes using most CPU', 'ps -Aco pcpu=,comm= -r'],
     ['the five processes using most memory', 'ps -Aco rss=,comm= -m'],
   ])('a sample line names %s', (_, command) => {
     expect(body('resources_line')).toContain(command);
+  });
+
+  it("names the simulator's state by its UDID, so a lost device shows in the sample", () => {
+    expect(body('resources_line')).toMatch(/xcrun simctl list devices \| grep -F "\$\{UDID:-none\}"/);
+  });
+
+  it("gives the setup step the simulator's UDID, so its samples name the device too", () => {
+    expect(workflow).toContain('- id: setup\n        env:\n          UDID: ${{ steps.sim.outputs.udid }}\n');
   });
 
   it('samples every 30 s to standard error in the background, keeping the sampler id', () => {
