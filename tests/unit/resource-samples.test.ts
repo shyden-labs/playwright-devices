@@ -51,6 +51,15 @@ describe('resource samples', () => {
     expect(setup).not.toContain('monitor=$!');
   });
 
+  // zsh runs no EXIT trap on a signal it does not trap, so a step GitHub stopped on its limit left the sampler running
+  // (orphans at round 53274371406's clean-up; measured locally: the sampler outlived INT and TERM to its script).
+  it.each([
+    ['the setup', setup],
+    ['the journey', journey],
+  ])('%s exits on INT and TERM, so its EXIT clean-up stops the sampler', (_, script) => {
+    expect(script).toContain("trap 'exit 130' INT\ntrap 'exit 143' TERM\n");
+  });
+
   it('samples the simulator journey from before the boot wait until the run stops', () => {
     expect(journey).toContain('source $repo/research/devices/ci/resources.zsh');
     const lines = journey.split('\n').map((line) => line.trim());
