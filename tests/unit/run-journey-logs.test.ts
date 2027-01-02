@@ -47,4 +47,22 @@ describe('run-journey.zsh logs', () => {
       /screen-\$stamp-\$\$-\$\{second\}s\.png \|\| print "run-journey: screenshot at \$\{second\} s failed, exit \$\?"/,
     );
   });
+
+  // Round 53244701806: the iPhone 18 Pro journey step printed nothing in its 20 minutes, so the console could not say
+  // whether the boot wait, addmedia or WebDriverAgent's start hung (addmedia took up to 12.5 min, shyden-labs/playwright-devices#38).
+  it.each([
+    ['the boot wait', 'boot', 'xcrun simctl bootstatus $udid -b'],
+    ['addmedia', 'addmedia', 'xcrun simctl addmedia $udid $fixtures/device-journey.png'],
+    ["WebDriverAgent's start", 'WebDriverAgent start', 'start_wda $udid $wda/derived-sim $wda/logs-sim'],
+  ])('names %s on the simulator as it starts and how long it took', (_, name, command) => {
+    const lines = script.split('\n').filter((line) => line.includes(command));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.trim()).toMatch(new RegExp(String.raw`^timed '${name}' ${command.replaceAll('$', String.raw`\$`)}`));
+  });
+
+  it('prints each timed step to standard error, so a redirect of its output keeps the names', () => {
+    const timed = /^timed\(\) \{\n([\s\S]*?)\n\}/m.exec(script)?.[1] ?? '';
+    expect(timed).toMatch(/print -u2 "run-journey: \$what started"/);
+    expect(timed).toMatch(/print -u2 "run-journey: \$what took \$\(\( SECONDS - began \)\) s"/);
+  });
 });
