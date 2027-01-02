@@ -28,6 +28,16 @@ pids=()
 
 die() { print -u2 "run-journey: $*"; exit 2; }
 
+# Runs a start-up step named `what`, printing as it begins and how long it took, so a step that hangs is named in the
+# console (round 53244701806 printed nothing in 20 min). To standard error, which a redirect of the step's output keeps.
+timed() {
+  local what=$1 began=$SECONDS
+  shift
+  print -u2 "run-journey: $what started"
+  "$@"
+  print -u2 "run-journey: $what took $(( SECONDS - began )) s"
+}
+
 cleanup() {
   for pid in $pids; do kill $pid 2>/dev/null || true; done
 }
@@ -90,9 +100,9 @@ case $target in
   ios-sim)
     udid=${2:-}; [[ -n $udid ]] || die "usage: run-journey.zsh ios-sim <udid>"
     route=ios-webkit label=ios-sim-$udid project=iphone launcher=()
-    xcrun simctl bootstatus $udid -b >/dev/null
-    xcrun simctl addmedia $udid $fixtures/device-journey.png
-    start_wda $udid $wda/derived-sim $wda/logs-sim
+    timed 'boot' xcrun simctl bootstatus $udid -b >/dev/null
+    timed 'addmedia' xcrun simctl addmedia $udid $fixtures/device-journey.png
+    timed 'WebDriverAgent start' start_wda $udid $wda/derived-sim $wda/logs-sim
     wait_for http://127.0.0.1:8100/status '"ready"' 300 WebDriverAgent $wda_pid $wda_log
     socket=$(xcrun simctl getenv $udid RWI_LISTEN_SOCKET)
     require_pf_rule
