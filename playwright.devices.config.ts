@@ -13,8 +13,10 @@ export default defineConfig({
   projects: phoneProjects(),
   workers: 1,
   retries: 0,
-  // The slowest native picker took 26 s to open on the simulator; three pickers and their ceilings fit.
-  timeout: 5 * 60_000,
+  // Twice the slowest measured passing journey: the iPhone Duo simulator took 4.9 min (round 52935411891),
+  // and two of six rounds failed on the old 5-minute limit (shyden-labs/playwright-devices#289). Real
+  // phones take 2 to 2.5 min. It stays under the CI journey step's own 20 minutes.
+  timeout: 10 * 60_000,
   // A loaded simulator took about 14 s to show a chosen file (evidence 2026-11-19, and the iPad run of
   // 2026-11-20 18:15, whose photo showed after the 5 s default had passed): about twice that.
   expect: { timeout: 30_000 },
