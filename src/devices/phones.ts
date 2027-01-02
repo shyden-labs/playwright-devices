@@ -7,7 +7,7 @@
  */
 import { fileURLToPath } from 'node:url';
 import { test as base, type Page } from '@playwright/test';
-import { withNamedSteps, type DeviceSession } from './device-session.ts';
+import { touchesSeen, withNamedSteps, type DeviceSession } from './device-session.ts';
 import { desktopPage, desktopSession } from './desktop-session.ts';
 import { connectPhone, type PhoneFiles } from './phone-connect.ts';
 import { refusingBrowser, refusingContext } from './phone-context.ts';
@@ -58,6 +58,15 @@ export const test = base.extend<PhoneFixtures>({
       // The phone's own screen, before teardown closes anything: Playwright's screenshot shows only the page.
       if (testInfo.status !== testInfo.expectedStatus) {
         await testInfo.attach('device screen at failure', { body: await session.screenshot(), contentType: 'image/png' });
+        await testInfo.attach('device screen source at failure', { body: await session.screenSource(), contentType: 'text/xml' });
+        // The touches a page records as `window.touchesSeen` (the journey does), so a missed tap shows where it went.
+        const touches = await session.page.evaluate(touchesSeen, undefined).then(
+          (seen) => seen.join('\n'),
+          (error: unknown) => `the page could not be read: ${String(error)}`,
+        );
+        await testInfo.attach('touches the page saw', { body: touches, contentType: 'text/plain' });
+        const more = await session.moreEvidence();
+        await Promise.all(more.map(({ name, body }) => testInfo.attach(name, { body, contentType: 'text/plain' })));
       }
     } finally {
       try {

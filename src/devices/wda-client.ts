@@ -2,6 +2,7 @@
  * A small WebDriverAgent client: real touches and keys on an iPhone, an iPad
  * or the iOS Simulator (shyden-labs/playwright-devices#7).
  */
+import { debuglog } from 'node:util';
 import { realClock } from './clock.ts';
 
 /** Time, passed in so tests can move it. */
@@ -17,6 +18,11 @@ export interface WdaOptions {
   clock?: WdaClock;
   /** How long one request may go unanswered before it fails naming itself. */
   requestCeilingMs?: number;
+  /**
+   * Where each call and how long it took is written. Off unless `NODE_DEBUG` names `playwright-devices` (Node's
+   * `util.debuglog`), as on the CI simulators (shyden-labs/playwright-devices#55).
+   */
+  log?: (line: string) => void;
 }
 
 /**
@@ -29,6 +35,8 @@ const REQUEST_CEILING_MS = 30_000;
 
 /** How often a wait asks WebDriverAgent again. */
 const POLL_MS = 100;
+/** A cell still moving after this is not sliding in; something keeps moving it. */
+const SETTLE_CEILING_MS = 10_000;
 
 /**
  * The keyboard showed 0.3-1.3 s after the tap on the iPad simulator; a slow
@@ -88,8 +96,15 @@ const W3C_ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 interface Listed {
   [W3C_ELEMENT]?: string;
   ELEMENT?: string;
+  label?: string;
   rect?: ScreenRect;
 }
+
+/** Safari's tab button, whose top is the top of its floating bottom bar (shyden-labs/playwright-devices#229). */
+const TAB_BUTTON = 'TabOverviewButton';
+
+/** The calls that only read the screen or set how answers come: any other may move what shows. */
+const READS_ONLY = /\/(elements|element|appium\/settings)$/;
 
 /** One finger's W3C pointer actions. */
 function finger(actions: object[]) {
@@ -127,7 +142,20 @@ const SMALL_ADDRESS = 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOth
 /** The Done button of the keyboard's own toolbar, which covers Safari's (same phone and day); never a page's own Done. */
 const KEYBOARD_DONE = '**/XCUIElementTypeToolbar[`name == "Toolbar"`]/**/XCUIElementTypeButton[`name == "Done"`]';
 
-export async function connectWda({ url, fetchFn = fetch, clock = realClock, requestCeilingMs = REQUEST_CEILING_MS }: WdaOptions) {
+export async function connectWda({
+  url,
+  fetchFn = fetch,
+  clock = realClock,
+  requestCeilingMs = REQUEST_CEILING_MS,
+  log = debuglog('playwright-devices'),
+}: WdaOptions) {
+  /**
+   * The top of Safari's bottom bar as the last look for an element saw it, undefined where it listed none; unset once
+   * any input has gone in since, as a touch can move the bar (shyden-labs/playwright-devices#228).
+   */
+  let barSeen: { top: number | undefined } | undefined;
+  /** The bar as the marker's last look listed it, kept through inputs, for an aim whose map was kept since. */
+  let barWithMap: { top: number | undefined } | undefined;
   /**
    * Set once `close` starts: a call after it, or one in flight that WebDriverAgent refuses once the session is gone,
    * names the close, as its refusal read as a second failure beside the test's time-out (real iPhone Air, 11 of 24
@@ -144,6 +172,8 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     }, requestCeilingMs);
     let parsed: { value: unknown };
     let response: Response;
+    const sent = clock.now();
+    if (method !== 'GET' && !READS_ONLY.test(path)) barSeen = undefined;
     try {
       response = await fetchFn(new URL(path, url), {
         method,
@@ -152,9 +182,13 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
         signal: unanswered.signal,
       });
       parsed = (await response.json()) as { value: unknown };
+    } catch (error) {
+      log(`${method} ${path} got no answer after ${clock.now() - sent} ms: ${String(error)}`);
+      throw error;
     } finally {
       clearTimeout(timer);
     }
+    log(`${method} ${path} answered ${response.status} after ${clock.now() - sent} ms`);
     if (!response.ok) {
       if (closed) throw closedAs(`${method} ${path} was in flight at the close`);
       const message =
@@ -199,6 +233,17 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
     } catch (error) {
       if (error instanceof Error && error.message.includes(VIEW_CHANGING)) return [];
       throw error;
+    }
+  }
+
+  /** The top of Safari's tab button, by its own look, undefined when it is not listed. */
+  async function tabButtonTop(): Promise<number | undefined> {
+    await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'rect' });
+    try {
+      const [button] = await look('accessibility id', TAB_BUTTON);
+      return button?.rect?.y;
+    } finally {
+      await set({ shouldUseCompactResponses: true });
     }
   }
 
@@ -308,6 +353,11 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
       return Buffer.from((await call('GET', `${base}/screenshot`)) as string, 'base64');
     },
 
+    /** WebDriverAgent's description of the whole screen: kept with the screenshot when a test fails. */
+    async source(): Promise<string> {
+      return (await call('GET', `${base}/source`)) as string;
+    },
+
     /** Types `text` once the on-screen keyboard is listed: keys sent before it shows are lost. */
     async typeText(text: string): Promise<void> {
       await waitFor(
@@ -344,28 +394,48 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
       await call('POST', `${base}/wda/keys`, { value: [typed] });
     },
 
-    /** The screen rectangle, in points, of the element with this accessibility id, once it is listed. */
-    async rectOf(accessibilityId: string): Promise<ScreenRect> {
+    /**
+     * The screen rectangle, in points, of the element with this name, once it is listed. The same look lists Safari's
+     * tab button, for `coverAt`: one look for both took 395 to 418 ms on the real iPhone Air, the element's alone 403
+     * to 470 ms and the button's 211 to 215 ms more (2026-12-28, shyden-labs/playwright-devices#228).
+     */
+    async rectOf(name: string): Promise<ScreenRect> {
       let element: Listed | undefined;
+      let tabButton: Listed | undefined;
       const listed = async (): Promise<boolean> => {
-        [element] = await look('accessibility id', accessibilityId);
+        const found = await look('predicate string', `name IN {"${name}", "${TAB_BUTTON}"}`);
+        element = found.find((each) => each.label === name);
+        tabButton = found.find((each) => each.label !== name);
         return element !== undefined;
       };
       // The rectangle comes with the look: asked for afterwards, it took 0.2 s more each time (real iPhone Air,
       // 2026-12-19, shyden-labs/playwright-devices#161). Not for every look: one can list a whole grid of photos.
-      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'rect' });
+      await set({ shouldUseCompactResponses: false, elementResponseAttributes: 'label,rect' });
       try {
-        await waitFor(
-          listed,
-          ELEMENT_CEILING_MS,
-          `no element with accessibility id "${accessibilityId}" showed within ${ELEMENT_CEILING_MS} ms`,
-        );
+        await waitFor(listed, ELEMENT_CEILING_MS, `no element named "${name}" showed within ${ELEMENT_CEILING_MS} ms`);
       } finally {
         await set({ shouldUseCompactResponses: true });
       }
       const { rect } = element as Listed;
-      if (rect === undefined) throw new Error(`WebDriverAgent listed "${accessibilityId}" with no rectangle: ${JSON.stringify(element)}`);
+      if (rect === undefined) throw new Error(`WebDriverAgent listed "${name}" with no rectangle: ${JSON.stringify(element)}`);
+      barSeen = { top: tabButton?.rect?.y };
+      barWithMap = barSeen;
       return rect;
+    },
+
+    /**
+     * Names Safari's floating bottom bar when `point` lies at or below its top, where a touch goes to Safari, not the
+     * page; else undefined. The bar's top is its tab button's: on the iPhone Duo simulator it stayed at y 596 while
+     * the address capsule beside it grew to the same top (round 51914540230). Taken from the marker's look when no
+     * input went in since; else found by accessibility id, as a predicate look for every control took 1.7 to 3.6 s
+     * a tap on a long page (round 51954346415, shyden-labs/playwright-devices#229). After an input, an aim whose screen
+     * map was kept takes the bar from the marker's look too, as what shows has not moved: its own look took 232 ms
+     * before such a tap on the real iPhone Air (2026-12-29, shyden-labs/playwright-devices#228).
+     */
+    async coverAt(point: ScreenPoint, { mapKept } = { mapKept: false }): Promise<string | undefined> {
+      const seen = barSeen ?? (mapKept ? barWithMap : undefined);
+      const top = seen === undefined ? await tabButtonTop() : seen.top;
+      return top !== undefined && point.y >= top ? `Safari's bottom bar (from screen y ${top}, the top of its tab button)` : undefined;
     },
 
     /** The screen's size, in points. */
@@ -440,13 +510,27 @@ export async function connectWda({ url, fetchFn = fetch, clock = realClock, requ
      */
     async tapCellIcon(name: string): Promise<void> {
       const predicate = `type == 'XCUIElementTypeCell' AND label BEGINSWITH '${name}, '`;
-      let ids: string[] = [];
+      let id = '';
       const listed = async (): Promise<boolean> => {
-        ids = await find('predicate string', predicate);
-        return ids.length > 0;
+        const [first] = await find('predicate string', predicate);
+        if (first === undefined) return false;
+        id = first;
+        return true;
       };
       await waitFor(listed, NATIVE_CEILING_MS, `no cell named "${name}" showed within ${NATIVE_CEILING_MS} ms; nothing was tapped`);
-      const cell = (await call('GET', `${base}/element/${encodeURIComponent(ids[0] as string)}/rect`)) as ScreenRect;
+      // A view sliding in moves its cells: tap only once two looks agree (shyden-labs/playwright-devices#38).
+      const rectPath = `${base}/element/${encodeURIComponent(id)}/rect`;
+      let cell = (await call('GET', rectPath)) as ScreenRect;
+      const started = clock.now();
+      for (;;) {
+        await clock.sleep(POLL_MS);
+        const again = (await call('GET', rectPath)) as ScreenRect;
+        if (again.x === cell.x && again.y === cell.y && again.width === cell.width && again.height === cell.height) break;
+        cell = again;
+        if (clock.now() - started >= SETTLE_CEILING_MS) {
+          throw new Error(`the cell named "${name}" was still moving after ${SETTLE_CEILING_MS} ms; nothing was tapped`);
+        }
+      }
       await tapAt({ x: cell.x + cell.width / 2, y: cell.y + cell.height / 4 });
     },
 

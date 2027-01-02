@@ -5,7 +5,8 @@
  * OnePlus CPH2653, 2026-11-20), so no marker can be found there. Instead Chrome's
  * own views give its page area, whose bottom edge is the page's; the page
  * reports its visual viewport; and the content's top is the area's bottom less
- * the viewport's height on screen. Both are read afresh for every action, and
+ * the viewport's height on screen, or the bottom of Chrome's toolbar while that
+ * is listed (shyden-labs/playwright-devices#240). Both are read afresh for every action, and
  * again within one when what shows changes size, as Chrome's toolbar hides and
  * shows while the page scrolls.
  */
@@ -23,18 +24,37 @@ export interface PageViewport {
 }
 
 /**
- * The centre of `box` in the phone's pixels. Playwright's box on Android Chrome is already measured from what
- * shows, the visual viewport's offset taken off (OnePlus CPH2653, 2026-11-27: panned 279.43 px under the
- * keyboard, a box at page y 454.23 read 174.80), so the offset is not taken off again
- * (shyden-labs/playwright-devices#67).
+ * The centre of `box` in the phone's pixels. Chrome's boxes are already relative to what shows (the visual
+ * viewport): after a finger drag panned the pixel_tablet emulator's page 176.5 px, subtracting the pan again
+ * put the touch 175 px above its target (run 44993134413).
  */
-export function androidPagePoint(box: Box, viewport: PageViewport, area: ScreenRect): ScreenPoint {
+export function androidPagePoint(box: Box, viewport: PageViewport, area: PageArea): ScreenPoint {
   const pixels = viewport.scale * viewport.devicePixelRatio;
-  const contentTop = area.y + area.height - viewport.height * pixels;
+  // Chrome lists its toolbar only while it shows, and the page then starts under it: counting up from the area's
+  // bottom missed by 64 px on the pixel_tablet with the keyboard bar up and by 63 px on the pixel_9 without it
+  // (Chrome 159, round 52405167678; the toolbar's bottom was within 3 px of where the touches landed).
+  const contentTop = area.toolbar === undefined ? area.y + area.height - viewport.height * pixels : area.toolbar.y + area.toolbar.height;
+  const top = contentTop + box.y * pixels;
+  const bottom = top + box.height * pixels;
+  // Only the part above Chrome's keyboard accessory view takes a touch for the page.
+  const reachable = area.coveredFrom !== undefined && area.coveredFrom > top ? Math.min(bottom, area.coveredFrom) : bottom;
   return {
     x: area.x + (box.x + box.width / 2) * pixels,
-    y: contentTop + (box.y + box.height / 2) * pixels,
+    y: (top + reachable) / 2,
   };
+}
+
+/** Where Chrome draws the page, and where on the screen its keyboard accessory view starts covering it, if it does. */
+export interface PageArea extends ScreenRect {
+  coveredFrom?: number;
+  /** Chrome's bar above the keyboard, when it shows: kept for the notes, not used to aim. */
+  bar?: ScreenRect;
+  /** Chrome's whole page view, before the cut at the bar, when the bar shows: kept for the notes, not used to aim. */
+  whole?: ScreenRect;
+  /** Chrome's toolbar above the page, listed only while it shows: the page then starts at its bottom. */
+  toolbar?: ScreenRect;
+  /** Chrome's bottom toolbar, when it shows over the page: kept for the notes; it covers from its top (coveredFrom). */
+  bottomBar?: ScreenRect;
 }
 
 /** The part of Playwright's `Page` the map needs. */
@@ -44,10 +64,13 @@ export interface ViewportPage {
 
 /** The part of the Android screen the map needs. */
 export interface PageAreaReader {
-  pageArea(): Promise<ScreenRect>;
+  pageArea(): Promise<PageArea>;
+  /** Kept beside the touches sent, when the screen keeps them. */
+  note?(what: string): void;
 }
 
-function readViewport(): PageViewport {
+/** The page's viewport, read inside the page (passed to `page.evaluate`). */
+export function readViewport(): PageViewport {
   const viewport = window.visualViewport;
   return {
     devicePixelRatio: window.devicePixelRatio,
@@ -97,8 +120,13 @@ export function androidScreenMapOf(
     const settle = async (previous: string): Promise<(box: Box) => ScreenPoint> => {
       const current = await read();
       if (current === previous) {
-        const { viewport, area } = JSON.parse(current) as { viewport: PageViewport; area: ScreenRect };
-        const toScreen = (box: Box) => androidPagePoint(box, viewport, area);
+        const { viewport, area } = JSON.parse(current) as { viewport: PageViewport; area: PageArea };
+        const toScreen = (box: Box) => {
+          screen.note?.(
+            `aim at box ${JSON.stringify(box)} from viewport ${JSON.stringify(viewport)} and page area ${JSON.stringify(area)}`,
+          );
+          return androidPagePoint(box, viewport, area);
+        };
         kept = { size: sizeOf(viewport), toScreen };
         return toScreen;
       }

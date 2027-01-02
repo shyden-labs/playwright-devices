@@ -6,7 +6,7 @@
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { networkInterfaces } from 'node:os';
+import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { lanAddress } from '../../src/devices/lan.ts';
 
 export interface JourneyResponse {
@@ -23,15 +23,24 @@ export function journeyResponse(path: string, html: string): JourneyResponse {
   return { status: 404, headers: { 'content-type': 'text/plain' }, body: 'not found' };
 }
 
-/** Starts serving `htmlPath` on the Wi-Fi address and a free port; answers the page's URL and how to stop. */
 /**
- * Serves the journey at `host`: the Mac's Wi-Fi address by default, which the phones reach; a desktop
+ * The host in the URL the device opens: the Mac's Wi-Fi address by default, or `JOURNEY_HOST_ALIAS` (an Android
+ * emulator's 10.0.2.2, its alias for the host's loopback) on a CI runner with no Wi-Fi
+ * (shyden-labs/playwright-devices#38).
+ */
+export function journeyHost(env: NodeJS.ProcessEnv, interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): string {
+  const alias = env.JOURNEY_HOST_ALIAS;
+  return alias === undefined || alias === '' ? lanAddress(interfaces) : alias;
+}
+
+/**
+ * Serves the journey at `host`: where `journeyHost` says by default, which the phones reach; a desktop
  * browser on the same machine opens it on loopback (shyden-labs/playwright-devices#68). It listens on every
  * address, so the Android routes reach it at localhost through adb reverse (shyden-labs/playwright-devices#169).
  */
 export async function startJourneyServer(
   htmlPath: string,
-  host: string = lanAddress(networkInterfaces()),
+  host: string = journeyHost(process.env, networkInterfaces()),
 ): Promise<{ baseURL: string; close: () => Promise<void> }> {
   const html = await readFile(htmlPath, 'utf8');
   const server = createServer((request, response) => {
