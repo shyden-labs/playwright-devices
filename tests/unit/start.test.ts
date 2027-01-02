@@ -25,6 +25,11 @@ interface Script {
   /** True: WebDriverAgent answers the tab button lookup with an error, not a miss. */
   lookupRefused?: boolean;
   safariLeft?: 'overview' | 'scrolled' | 'stuck-overview' | 'stuck-scrolled' | 'no-position';
+  /**
+   * Safari opens the test's page but keeps showing its tab overview over it, as the real iPhone Air did after a run
+   * left the overview (2027-01-02, shyden-labs/playwright-devices#251): 'leaves' on a touch of the tab card, 'stays' not.
+   */
+  pageUnderOverview?: 'leaves' | 'stays';
   /** Safari shows no tab button once the command has run. */
   tabButtonGoesAfterRun?: boolean;
   /** False: the long press never shows the tab menu. */
@@ -64,6 +69,8 @@ function fakeSpawner(script: Script) {
   let closeAllLooks = 0;
   let commandRan = false;
   let tabButtonBack = false;
+  let pageOpened = false;
+  let overviewLeft = false;
   const spawned: { name: string; settle: (code: number) => void }[] = [];
   /** Each signal sent, as "<command> <signal>", in order. */
   const signals: string[] = [];
@@ -139,6 +146,8 @@ function fakeSpawner(script: Script) {
         return Promise.resolve(script.safariLeft === 'no-position' ? null : '{"value":{"x":70,"y":128,"width":280,"height":417.4}}');
       if (url.endsWith('/session/s1/actions') && script.safariLeft === 'overview') tabButtonBack = true;
       if (url.endsWith('/element/address/click') && script.safariLeft === 'scrolled') tabButtonBack = true;
+      if (url.endsWith('/session/s1/url')) pageOpened = true;
+      if (url.endsWith('/session/s1/actions') && pageOpened && script.pageUnderOverview === 'leaves') overviewLeft = true;
       if (url.endsWith('/element')) {
         const { value } = body as { value: string };
         const found = (id: string) => Promise.resolve(`{"value":{"ELEMENT":"${id}"}}`);
@@ -149,12 +158,17 @@ function fakeSpawner(script: Script) {
           if (script.safariLeft !== undefined && !tabButtonBack) return missing;
           return script.tabButton === false || (commandRan && script.tabButtonGoesAfterRun === true) ? missing : found('tabs');
         }
-        if (value === "name == 'TabOverviewButton'") return tabButtonBack ? found('tabs') : missing;
+        if (value === "name == 'TabOverviewButton'") {
+          if (pageOpened && script.pageUnderOverview !== undefined) return overviewLeft ? found('tabs') : missing;
+          return tabButtonBack ? found('tabs') : missing;
+        }
         // The real iPhone Air's WebDriverAgent, 2026-12-30: a predicate on `identifier` is refused, never matched.
         if (value.startsWith('identifier '))
           return Promise.resolve(
             '{"value":{"error":"unknown error","message":"The attribute \'identifier\' is unknown. Valid attribute names are: (UID, label, name, type, value)"}}',
           );
+        if (value === "name BEGINSWITH 'TabOverviewItemView'" && pageOpened)
+          return script.pageUnderOverview !== undefined && !overviewLeft ? found('card') : missing;
         if (value === "name BEGINSWITH 'TabOverviewItemView'")
           return ['overview', 'stuck-overview', 'no-position'].includes(script.safariLeft ?? '') ? found('card') : missing;
         if (value === 'name == "TabBarItemTitle" AND type == "XCUIElementTypeOther"')
@@ -265,6 +279,7 @@ describe('start iphone', () => {
       'spawn ios_webkit_debug_proxy -c U:9222 > /logs/iwdp-2026-11-26-0100-42.log',
       'POST http://127.0.0.1:8100/session {"capabilities":{}}',
       'POST http://127.0.0.1:8100/session/s1/url {"url":"http://127.0.0.1:9/"}',
+      `POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"name BEGINSWITH 'TabOverviewItemView'"}`,
       'DELETE http://127.0.0.1:8100/session/s1',
       'GET http://127.0.0.1:9222/json',
       'spawn npx playwright test',
@@ -370,7 +385,9 @@ describe('start iphone', () => {
     // alone, and the 2 s request ceiling gave up on a menu that was showing.
     const fake = fakeSpawner({});
     await start(options({}, fake.signal), fake.spawner);
-    expect([...fake.ceilings]).toEqual(CLOSE_TABS_WITH_ONE_OPEN.map((call) => [call, 20_000]));
+    // The look for a tab overview over the opened page is slow on a long page too (shyden-labs/playwright-devices#251).
+    const lookForOverview = `POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"name BEGINSWITH 'TabOverviewItemView'"}`;
+    expect([...fake.ceilings]).toEqual([...CLOSE_TABS_WITH_ONE_OPEN, lookForOverview].map((call) => [call, 20_000]));
   });
 
   it("fails naming WebDriverAgent's error when it refuses a lookup, never calling it a missing tab button", async () => {
@@ -455,6 +472,28 @@ describe('start iphone', () => {
       expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
       expect(fake.printed).toContain(
         "playwright-devices: Safari's tab button (TabOverviewButton) did not come back within 5 s of a tap on its small address",
+      );
+      expect(fake.clock()).toBe(5_000);
+    });
+
+    it('touches the tab card when Safari opens the page under its tab overview, so the test sees the page', async () => {
+      const fake = fakeSpawner({ pageUnderOverview: 'leaves' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(0);
+      const from = fake.calls.indexOf('POST http://127.0.0.1:8100/session/s1/url {"url":"http://127.0.0.1:9/"}');
+      expect(fake.calls.slice(from + 1, from + 6)).toEqual([
+        LOOK_CARD,
+        'GET http://127.0.0.1:8100/session/s1/element/card/rect',
+        TOUCH_CARD,
+        LOOK_BACK,
+        'DELETE http://127.0.0.1:8100/session/s1',
+      ]);
+    });
+
+    it('fails at 5 s naming it when the tab overview stays over the opened page', async () => {
+      const fake = fakeSpawner({ pageUnderOverview: 'stays' });
+      expect(await start(options({}, fake.signal), fake.spawner)).toBe(2);
+      expect(fake.printed).toContain(
+        "playwright-devices: Safari's tab overview stayed over the test's page for 5 s after a touch on its tab card",
       );
       expect(fake.clock()).toBe(5_000);
     });

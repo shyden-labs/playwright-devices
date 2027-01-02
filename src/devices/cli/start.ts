@@ -216,6 +216,22 @@ function session(options: StartOptions, spawner: Spawner) {
   }
 
   /**
+   * Leaves Safari's tab overview when it still shows over the page just opened: a run that left the overview had the
+   * real iPhone Air open the test's page under it, so the test found nothing on the screen (2027-01-02,
+   * shyden-labs/playwright-devices#251).
+   */
+  async function leaveOverview(session: string): Promise<void> {
+    const card = await element(session, 'predicate string', TAB_CARD);
+    if (card === undefined) return;
+    await touch(session, card);
+    await shown(
+      session,
+      TAB_BUTTON_BACK,
+      `Safari's tab overview stayed over the test's page for ${MENU_CEILING_S} s after a touch on its tab card`,
+    );
+  }
+
+  /**
    * Closes every Safari tab through its own tab menu: Playwright's connect waits for every tab Safari lists, and a
    * background tab never answers, so two tabs hung the start for 30 s (shyden-labs/playwright-devices#76).
    */
@@ -306,6 +322,7 @@ function session(options: StartOptions, spawner: Spawner) {
     if (opened === null) throw new NotStarted(`WebDriverAgent opened no session at ${WDA}/session, so Safari has no tab`);
     const { sessionId } = JSON.parse(opened) as { sessionId: string };
     await spawner.request('POST', `${WDA}/session/${sessionId}/url`, { url: 'http://127.0.0.1:9/' });
+    await leaveOverview(`${WDA}/session/${sessionId}`);
     await spawner.request('DELETE', `${WDA}/session/${sessionId}`);
     const tabList = await waitFor(`${IWDP}/json`, 'webSocketDebuggerUrl', IWDP_CEILING_S, 'ios_webkit_debug_proxy (a Safari tab)');
     const listed = (JSON.parse(tabList) as unknown[]).length;
