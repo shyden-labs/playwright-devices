@@ -95,6 +95,8 @@ jobs:
       # Its own limit (round 52637044141: 58 minutes with none, then the job's limit, and no log kept); setups that
       # passed took 5 s to 7 min, a WebDriverAgent build 4 to 13.
       - id: setup
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
         timeout-minutes: 20
         run: zsh research/devices/ci/setup-ios-sim.zsh
       # Saved here, not at the job's end: the cache action saves only a job that passed.
