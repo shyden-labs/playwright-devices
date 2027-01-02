@@ -31,8 +31,8 @@ jobs:
         # No iPads (Shyden, 2026-11-24, shyden-labs/playwright-devices#38): 5 of 22 iPad boots froze as
         # SimRenderServer reached about 6.3 GB of the runner's 7 GB (shyden-labs/playwright-devices#46); the laptop's simulator runs them.
         include:
-          - { device: 'iPhone 18 Pro', runtime: 'iOS-27-1' } # MEASURING ONLY (shyden-labs/playwright-devices#293), never merged
-          - { device: 'iPhone Duo', runtime: 'iOS-27-1' }
+          - { device: 'iPhone 18 Pro', runtime: 'iOS-27-2' } # MEASURING ONLY (shyden-labs/playwright-devices#293), never merged
+          - { device: 'iPhone Duo', runtime: 'iOS-27-0' } # MEASURING ONLY (shyden-labs/playwright-devices#293), never merged
     steps:
       - uses: actions/checkout@v7.0.1
         with:
