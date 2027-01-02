@@ -385,7 +385,9 @@ describe('start iphone', () => {
     // alone, and the 2 s request ceiling gave up on a menu that was showing.
     const fake = fakeSpawner({});
     await start(options({}, fake.signal), fake.spawner);
-    expect([...fake.ceilings]).toEqual(CLOSE_TABS_WITH_ONE_OPEN.map((call) => [call, 20_000]));
+    // The look for a tab overview over the opened page is slow on a long page too (shyden-labs/playwright-devices#251).
+    const lookForOverview = `POST http://127.0.0.1:8100/session/s1/element {"using":"predicate string","value":"name BEGINSWITH 'TabOverviewItemView'"}`;
+    expect([...fake.ceilings]).toEqual([...CLOSE_TABS_WITH_ONE_OPEN, lookForOverview].map((call) => [call, 20_000]));
   });
 
   it("fails naming WebDriverAgent's error when it refuses a lookup, never calling it a missing tab button", async () => {
