@@ -414,12 +414,12 @@ export function realInputPage(
 
   /**
    * One real tap at a point of what shows, in Playwright's viewport coordinates, which the screen map takes too
-   * (shyden-labs/playwright-devices#118). A point outside what shows cannot be touched, so it fails naming both.
+   * (shyden-labs/playwright-devices#118). A point outside what shows cannot be touched, so it fails naming the point, the phone and what shows.
    */
   async function tapPoint(x: number, y: number): Promise<void> {
     const { width, height } = await page.evaluate(readView);
     if (x < 0 || y < 0 || x > width || y > height) {
-      throw new Error(`cannot tap page point (${x}, ${y}): outside what shows (x 0 to ${width}, y 0 to ${height})`);
+      throw new Error(`cannot tap page point (${x}, ${y}) on ${phone}: outside what shows (x 0 to ${width}, y 0 to ${height})`);
     }
     // A point names no element, so it may be a field: the keyboard is waited for.
     await input.tapAt((await readScreenMap())(pointBox(x, y)), { raisesKeyboard: true });
