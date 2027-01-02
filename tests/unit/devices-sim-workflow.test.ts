@@ -30,6 +30,26 @@ describe('devices-sim.yml simulators', () => {
   });
 });
 
+describe('devices-sim.yml evidence-only iPhone', () => {
+  // Shyden, 2027-01-02 (shyden-labs/playwright-devices#287): "Run it, not required": the iPhone 18 Pro job failed
+  // 4 of 4 rounds on GitHub's image (shyden-labs/playwright-devices#55), so it runs for evidence only until it
+  // passes 5 rounds in a row; every other device still fails the round.
+  const iosJob = /\n {2}ios-sim:\n([\s\S]*?)\n {2}[a-z-]+:\n/.exec(workflow)?.[1] ?? '';
+
+  it('lets only the iPhone 18 Pro entry fail without failing the round', () => {
+    expect(iosJob).toMatch(/\n {4}continue-on-error: \$\{\{ matrix\.evidence-only \}\}\n/);
+    const entries = [...iosJob.matchAll(/- \{ device: '([^']+)'.*?evidence-only: (true|false) \}/g)].map((match) => [match[1], match[2]]);
+    expect(entries).toEqual([
+      ['iPhone 18 Pro', 'true'],
+      ['iPhone Duo', 'false'],
+    ]);
+  });
+
+  it('lets no other job in the workflow fail without failing the round', () => {
+    expect(workflow.match(/continue-on-error/g)).toHaveLength(1);
+  });
+});
+
 describe('devices-sim.yml simulator boot', () => {
   it('fails a hung simulator boot at its own limit, naming it, rather than leaving it to a silent cancel', () => {
     // shyden-labs/playwright-devices#46: run 45054025779's iPad Pro boot took 9.1 min (others 1.5-3.6 min),
