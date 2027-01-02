@@ -1,0 +1,9 @@
+# shyden-labs/playwright-devices#27 AC3, iPhone Air after restart with Xcode closed, 2026-12-30 02:09:03 WIB, branch 27-iphone-state-check acf10da
+$ xcrun devicectl list devices
+Name                          Hostname   Identifier                                    State                Model                              Fidelity 
+Sean’s iPhone                            00008150-000954D90A20401C (UDID)              available (paired)   iPhone Air (iPhone18,4)            physical 
+tunnelState disconnected ddiServicesAvailable False bootedSince booted
+
+$ playwright-devices start iphone 00008150-000954D90A20401C -- true   (02:09:36)
+exit 0 after 27 s
+after the run (02:10:10): tunnelState connected ddiServicesAvailable True
