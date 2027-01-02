@@ -22,6 +22,9 @@ jobs:
     runs-on: xcode-27
     # The step limits (setup 20) plus 8 minutes for the evidence.
     timeout-minutes: 82
+    # An evidence-only entry runs and uploads as usual, but its failure does not fail the round
+    # (Shyden, 2027-01-02, shyden-labs/playwright-devices#287).
+    continue-on-error: ${{ matrix.evidence-only }}
     strategy:
       fail-fast: false
       matrix:
@@ -30,9 +33,12 @@ jobs:
         # press at all (run 44887028405), while 27.1 opened it at the first tap.
         # No iPads (Shyden, 2026-11-24, shyden-labs/playwright-devices#38): 5 of 22 iPad boots froze as
         # SimRenderServer reached about 6.3 GB of the runner's 7 GB (shyden-labs/playwright-devices#46); the laptop's simulator runs them.
+        # The iPhone 18 Pro is evidence-only: it failed 4 of 4 rounds on this image (lost runners, a silent
+        # WebDriverAgent stop, the job limit; shyden-labs/playwright-devices#55). It is required again once it
+        # passes 5 rounds in a row (shyden-labs/playwright-devices#287).
         include:
-          - { device: 'iPhone 18 Pro', runtime: 'iOS-27-0' }
-          - { device: 'iPhone Duo', runtime: 'iOS-27-1' }
+          - { device: 'iPhone 18 Pro', runtime: 'iOS-27-0', evidence-only: true }
+          - { device: 'iPhone Duo', runtime: 'iOS-27-1', evidence-only: false }
     steps:
       - uses: actions/checkout@v7.0.1
         with:
