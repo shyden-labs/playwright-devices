@@ -51,7 +51,7 @@ export interface NextItem {
 const key = (r: IssueRef): string => `${r.repo}#${r.number}`;
 
 /** `#n` within `home`'s repository, `owner/name#n` outside it. */
-export const label = (r: IssueRef, home: string): string => (r.repo === home ? `#${r.number}` : key(r));
+const label = (r: IssueRef, home: string): string => (r.repo === home ? `#${r.number}` : key(r));
 
 const LEVELS: readonly string[] = PRIORITY_OPTIONS.map((o) => o.name);
 

@@ -11,7 +11,7 @@ const START = 0.45;
 const END = 0.15;
 
 /** The measured Android swipe took 400 ms. */
-export const ANDROID_SWIPE_MS = 400;
+const ANDROID_SWIPE_MS = 400;
 
 export function scrollSpan({ width, height }: ScreenSize): { from: ScreenPoint; to: ScreenPoint } {
   const x = Math.round(width / 2);
