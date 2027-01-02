@@ -777,10 +777,12 @@ describe('a tap at a page point (shyden-labs/playwright-devices#118)', () => {
     ['below', 10, 801],
     ['left of', -1, 10],
     ['right of', 401, 10],
-  ])('refuses a point %s what shows, naming the point and what shows, and taps nothing', async (_where, x, y) => {
+  ])('refuses a point %s what shows, naming the point, the phone and what shows, and taps nothing', async (_where, x, y) => {
     const { calls, page } = build();
 
-    await expect(page.mouse.click(x, y)).rejects.toThrow(`cannot tap page point (${x}, ${y}): outside what shows (x 0 to 400, y 0 to 800)`);
+    await expect(page.mouse.click(x, y)).rejects.toThrow(
+      `cannot tap page point (${x}, ${y}) on the iPhone: outside what shows (x 0 to 400, y 0 to 800)`,
+    );
     expect(calls).toEqual([]);
   });
 
