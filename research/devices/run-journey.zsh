@@ -43,6 +43,9 @@ cleanup() {
   for pid in $pids; do kill $pid 2>/dev/null || true; done
 }
 trap cleanup EXIT
+# zsh runs no EXIT trap on a signal it does not trap: a step stopped on its limit left the sampler running.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Waits for `url` to answer with a body matching `pattern`, failing at `ceiling` seconds naming `what`. Given its process
 # and log, it fails at once when that process stops first: four dead launches were each waited for 300 s (round 50506447537).

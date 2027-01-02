@@ -52,6 +52,9 @@ build_wda() {
 source ${0:A:h}/resources.zsh
 sample_resources
 trap 'kill $resources_pid 2>/dev/null' EXIT
+# zsh runs no EXIT trap on a signal it does not trap: a step stopped on its limit left the sampler running.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 find_runner
 if [[ -n ${runner[1]:-} ]]; then
