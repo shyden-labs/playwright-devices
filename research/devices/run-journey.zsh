@@ -22,6 +22,7 @@ repo=${0:A:h:h:h}
 wda=$HOME/Library/Caches/playwright-devices/wda-sim
 runner_id=uk.co.shyden.WebDriverAgentRunner.xctrunner
 fixtures=$repo/src/devices/phone-files
+source $repo/research/devices/ci/resources.zsh
 evidence=$repo/research/devices/evidence
 stamp=$(date +%F-%H%M)
 pids=()
@@ -100,6 +101,8 @@ case $target in
   ios-sim)
     udid=${2:-}; [[ -n $udid ]] || die "usage: run-journey.zsh ios-sim <udid>"
     route=ios-webkit label=ios-sim-$udid project=iphone launcher=()
+    # The runner's resources every 30 s until the run stops (shyden-labs/playwright-devices#293).
+    sample_resources; pids+=$resources_pid
     timed 'boot' xcrun simctl bootstatus $udid -b >/dev/null
     timed 'addmedia' xcrun simctl addmedia $udid $fixtures/device-journey.png
     timed 'WebDriverAgent start' start_wda $udid $wda/derived-sim $wda/logs-sim
